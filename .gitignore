@@ -1,0 +1,17 @@
+# Build trees, UART captures and fetched references (design.md §6).
+build/
+out/
+reference/
+
+# The CoCo 3's ROM is copyrighted and not distributed (design.md §5,
+# pico-coco D10): roms/ will be a staging area, and only its README in git.
+roms/*
+!roms/README.md
+
+# The owner's cartridges, tapes and disks, for host tests that load real
+# software: not ours to distribute either.
+media/*
+!media/README.md
+
+.DS_Store
+__pycache__/

@@ -1,0 +1,208 @@
+# pico-coco3: design
+
+A **Tandy Color Computer 3** emulator for the **ClockworkPi PicoCalc**,
+written in C against the Raspberry Pi Pico SDK. It is a member of the
+pico-atom family, and a sibling of **pico-coco**, the CoCo 1/2 emulator,
+from which it takes its 6809, its PIAs, its cartridge port and its port
+layer. It is not pico-coco with a CoCo 3 added: that project serves the
+CoCo 1/2 alone (pico-coco D6), and stays the faithful CoCo 1/2.
+
+**Status: a sketch**, written 2026-11-30 from a conversation with the
+owner about whether a CoCo 3 belongs in pico-coco or in a project of its
+own. Nothing here is decided until the owner says so; nothing is built.
+The guest facts in it are written from memory and are to be settled from
+primary sources before they become constants (§7).
+
+Companion documents in this directory:
+
+- `hardware-notes.md`: the authority on the PicoCalc. Cited as **HW §N**.
+  Copied from pico-coco on 2026-11-30.
+- `emulator-lessons.md`: what the Atom, the Ace, the Oric and the CoCo
+  1/2 taught. Cited as **EL §N**. Copied from pico-coco on 2026-11-30.
+
+Both are portable: they travel between the family's projects, cite each
+other but never this file, and new facts about the PicoCalc go into them
+written to stand alone.
+
+The sibling projects are cited as **CoCo** (`pico-coco`, with its
+`design.md` sections as **CoCo §N**), **Atom** (`pico-atom`) and **Oric**
+(`pico-oric`). **XRoar** and **MAME** are tools and test oracles, never
+source (CoCo D2, D8).
+
+## 1. Why a project of its own
+
+Asked by the owner on 2026-11-30: how hard is a CoCo 3, and should it go
+in pico-coco or in a new project. The answer was a new project, for four
+reasons:
+
+1. **pico-coco serves one machine.** Its D6 was revised on 2026-11-16 to
+   remove the Dragon and the PAL field so that its code serves the CoCo
+   1/2's NTSC field alone, and its CLAUDE.md forbids adding another
+   machine back.
+2. **The CoCo 3 is not a superset of the CoCo 1/2.** Its GIME replaces
+   the SAM and the VDG, the two parts at the centre of pico-coco's
+   `coco.c`, and runs CoCo 1/2 software through a VDG mode of its own
+   that differs from the MC6847 (to be settled, §7). Reworking `coco_t`,
+   the field loop and `config.h` there would put a released v1.0 at risk
+   for a machine it would then emulate less faithfully.
+3. **Copying is the family's convention.** pico-coco was made by copying
+   and adapting pico-atom's and pico-oric's files (CoCo §5). The cost,
+   carrying later fixes to shared parts across by hand, is one the family
+   already accepts.
+4. **Budgets can be decided afresh.** pico-coco's D3 (one `pico2` image at
+   150 MHz, no PSRAM) need not bind a machine whose memory may not fit in
+   SRAM (§4).
+
+## 2. How hard it is
+
+About as large as the machine-specific half of pico-coco again. Most of
+what was hard to get right there carries over nearly unchanged; what is
+new is the GIME and everything that hangs from it.
+
+### 2.1 What carries over from pico-coco
+
+- **The MC6809 core**, its oracle (`test_mc6809_oracle`) and the trace
+  diff. XRoar (from 1.0) and MAME both emulate the CoCo 3, so holding
+  every instruction to a reference still works (to confirm for XRoar's
+  pinned release, §7).
+- **The two MC6821 PIAs.**
+- **The cartridge port** (`cart.h`) and its kinds: the RS-DOS controller
+  with the WD1793, JVC/DSK images, the Multi-Pak, the Orchestra-90, the
+  Speech/Sound Cartridge, the Deluxe RS-232 Program Pak and the
+  SmartWatch.
+- **The tape**, both the trap and the signal, and the recorder.
+- **The sound bus**: the CoCo 3 keeps the 6-bit DAC and the single bit
+  (to confirm that its analogue side matches, §7).
+- **The keyboard layer** (`keymatrix.c`, the PicoCalc's table, the
+  `.map` layouts), and the port layer: LCD, audio, menu, settings, the SD
+  card and its directories.
+- **The test infrastructure**: `test_util.h`, the host build, the golden
+  images, the archive runs, the soak and the SWD counters.
+
+### 2.2 What is new
+
+- **The GIME's MMU**: 8 KB pages, two tasks of eight task registers each,
+  and constant RAM at the top of the map. pico-coco's page table already
+  reaches memory through pointers, so a task register's write repoints a
+  segment's pages and adds nothing to an access (sketched for the MOOH in
+  CoCo §21.3).
+- **The GIME's video**: a palette of 16 entries from 64 colours;
+  graphics 256, 320, 512 and 640 pixels wide in 2, 4 or 16 colours; text
+  of 32, 40, 64 or 80 columns with attributes; 192, 200 or 225 lines; and
+  its own rendering of the CoCo 1/2's VDG modes. A new renderer, held to
+  XRoar's or MAME's by picture.
+- **The GIME's timer and interrupts**: its own IRQ and FIRQ sources
+  alongside the PIAs', and a field whose shape is not pico-coco's fixed
+  `config.h` constants.
+- **1.79 MHz**: the double-speed poke doubles the CPU's cost. pico-coco
+  runs at about 20-25 % of core 0 at 0.89 MHz (CoCo §9.3, measured on the
+  owner's board), so expect 40-50 % before the GIME's rendering, under
+  the family's 60 % gate with little room (an estimate, §6).
+- **The ROM**: one 32 KB image, Super Extended Color BASIC, found on the
+  card by SHA-1 (CoCo D10).
+- **The HD6309**, again: deferred in pico-coco (M15, 2026-11-22) because
+  CoCo 1/2 software of the time did not use it. NitrOS-9 has 6309 builds
+  and more CoCo 3 software knows of the chip, so the question is the
+  owner's to reopen here, or to defer again.
+
+## 3. The display: 640 pixels on a 320-wide panel
+
+The PicoCalc's panel is 320×320 (HW §4). It is less of a problem than
+it first looks:
+
+- **320×200 and 320×225 in 16 colours**, the mode most CoCo 3 games use,
+  fit the panel **1:1 and full width**, with no border.
+- **256-wide modes** fit with a border, as pico-coco's 256×192 does
+  (CoCo D11).
+- **80-column text**, the main use of 640 (OS-9 Level 2, `WIDTH 80`), is
+  drawn from the screen's character codes and attributes in a 4×8 font,
+  not by squeezing pixels. Readable; not the GIME's own glyphs.
+- **640-wide and 512-wide graphics** need a compromise: pixel pairs
+  averaged (two-colour modes go grey), a 320-wide window panned across
+  them, or both as a setting. To be chosen by looking at real titles.
+- **Vertically**, 225 lines fit in 320 with room for the status line.
+
+## 4. Memory: 128 KB and 512 KB
+
+pico-coco measured 118,328 bytes of SRAM free at tier 2 (CoCo §21.2,
+2026-11-21), with 64 KB of guest RAM.
+
+- **128 KB fits in SRAM**, once buffers the CoCo 1/2 needed are freed or
+  shrunk (CoCo §21.2 names about 97 KB of candidates). That is enough for
+  Super Extended BASIC and most games.
+- **512 KB needs PSRAM**, which revises pico-coco's D3. HW §2.4 lists
+  PSRAM on the Plus 2 W; whether the owner's Plus 2 has it is to be
+  checked on that board.
+- **The risk is the XIP cache.** PSRAM shares the 16 KB XIP cache with
+  every instruction fetched from flash (HW §2.4). The GIME can show a
+  picture from anywhere in the 512 KB, so the renderer reads through it
+  as well as the CPU, and OS-9 Level 2 spreads its working set over the
+  whole map by design.
+
+**The measurement that settles it comes first**, before any milestone,
+and can be run in pico-coco where the bench already exists: CoCo §21.4,
+M2's bench with the guest's RAM in PSRAM against the same image with it
+in SRAM, in the same sitting, the board at 150 MHz, results to a file.
+Three workloads: BASIC's boot; a loop over 64 KB; and, as the control
+that must show the cost, pseudo-random accesses over the whole 512 KB.
+If it fails the 60 % gate, the levers are more code in SRAM and 300 MHz.
+
+## 5. Decisions to make
+
+pico-coco's D1-D14 were settled for a CoCo 1/2. Each is to be confirmed,
+revised or replaced here by the owner; none is assumed.
+
+| pico-coco | What it says there | Here |
+|---|---|---|
+| D1 | A native emulator, not a port of XRoar | Expected to stand |
+| D2, D8 | A new CPU core held to XRoar's by an oracle; XRoar never copied | Expected to stand; the GIME held the same way |
+| D3 | One `pico2` image at 150 MHz, no PSRAM | **To revisit**: 512 KB (§4), 1.79 MHz (§2.2) |
+| D5 | The family's menu and `key = value` settings | Expected to stand |
+| D6 | The CoCo 1/2 only, NTSC at 60 Hz | **Replaced**: the CoCo 3 only, NTSC at 60 Hz |
+| D9 | GPL-3.0 | Expected to stand |
+| D10 | ROMs from the card by SHA-1, none shipped, no flash writes | Expected to stand |
+| D11 | 256×192 at 1:1 at (32, 64) | **To revisit** for the GIME's widths (§3) |
+| D12 | Undocumented opcodes run as the chip runs them | Expected to stand |
+| D14 | One branch and pull request per milestone | Expected to stand |
+| (M15) | The HD6309, deferred | **To reopen or defer** (§2.2) |
+
+## 6. A first order of work
+
+Not yet milestones; a sketch for the owner to cut.
+
+1. **The PSRAM bench** (§4), run in pico-coco. It decides whether 512 KB
+   is possible at all, and so the shape of D3 here.
+2. **The skeleton**: the tree copied from pico-coco with the SAM and the
+   VDG taken out, the host build and CI, and the copied modules' tests
+   passing under this project's names.
+3. **128 KB, the MMU and the ROM**: Super Extended BASIC booting on the
+   host, every instruction held to XRoar's or MAME's by the trace diff.
+4. **The GIME's interrupts and timer**, held the same way.
+5. **The GIME's video**: its modes and palette, held to the reference's
+   renderer by picture, then presented on the board (§3).
+6. **1.79 MHz**, measured on the board against the 60 % gate.
+7. **512 KB**, in PSRAM if §4 allows it.
+8. **NitrOS-9 Level 2** booting from disk, and the cartridges brought
+   across from pico-coco with their tests.
+
+Every performance figure in this section and in §2 is an estimate until a
+measurement replaces it; keep the estimate beside the measurement.
+
+## 7. Unverified facts
+
+Everything about the guest in this sketch is written from memory, and
+none of it is yet confirmed. To be settled from primary sources (the
+GIME's documentation and schematics, or best, the real ROM executed on
+the host harness) before it becomes a constant:
+
+| Fact | Source so far | Confidence |
+|---|---|---|
+| The GIME's MMU: 8 KB pages, two tasks of eight registers, constant RAM | Memory | Medium |
+| The GIME's modes: widths, colours, text columns, line counts | Memory | Medium |
+| The GIME's VDG-compatible modes differ from the MC6847's | Memory | Medium |
+| The double-speed poke gives 1.79 MHz | Memory | Medium |
+| The CoCo 3's sound bus matches the CoCo 1/2's | Assumed | Low |
+| XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | Memory: from XRoar 1.0 | Medium |
+| The ROM is one 32 KB image | Memory | Medium |
+| Most CoCo 3 games use 320-wide 16-colour modes | Memory | Low |
+| The owner's Plus 2 has PSRAM | Unchecked; HW §2.4 lists the Plus 2 W | Low |
