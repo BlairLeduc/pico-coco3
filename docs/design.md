@@ -245,6 +245,19 @@ cartridges and NitrOS-9 Level 2, the 6809 and 6309 builds (item 8).
 Every performance figure in this section and in §2 is an estimate until a
 measurement replaces it; keep the estimate beside the measurement.
 
+**M0, the skeleton** (item 2's first half, 2026-12-04, from pico-coco's
+`main` at `46b87ff`, its v1.0 release; record in `docs/milestones.md`).
+Only what the CPU needs and nothing that names the SAM, the VDG or the
+CoCo 1/2's machine: the MC6809E and its tests (behaviour, and the oracle
+against XRoar 1.13), the MC6821 and its test, the M2 bench and its test,
+`hot.h` with the cycle tables in SRAM (HW §9.11), the build, the board at
+300 MHz with its PSRAM verified (D3), the bench image, and CI. `coco3_t`
+is the CPU and its page table; it owns no RAM until the MMU's milestone.
+Everything else in pico-coco's core (the cartridges, the disk, the tape,
+the sound, the settings, the menu's parts) comes across with the
+milestone that first needs it, with its tests, rather than unused now.
+The HD6309 is M1, item 2's second half.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
