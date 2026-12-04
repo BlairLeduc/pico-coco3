@@ -13,16 +13,15 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: a sketch, 2026-11-30.** There is no code. `docs/design.md`
-says why this is a project of its own, what carries over from pico-coco,
-what is new, and what has to be decided first. **Nothing in it is
-decided until the owner says so**, and every guest fact in it is from
-memory (§7).
+**Status: M0, the skeleton, 2026-12-04** (`docs/design.md` §6,
+`docs/milestones.md`): pico-coco's 6809, PIA and bench with their tests,
+the board at 300 MHz with its PSRAM verified, the build and CI. No GIME
+yet. Every guest fact in `design.md` is from memory until settled (§7).
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
 PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
 1 contending for the XIP cache, so the real presenter's contention is
-measured before 512 KB is planned. The next step is the skeleton
+measured before 512 KB is planned. The next step is M1, the HD6309
 (§6).
 
 ## The documents
@@ -88,11 +87,31 @@ checkout.
 
 ## Build and test
 
-Nothing builds yet. When the skeleton is copied from pico-coco
-(`docs/design.md` §6), it brings pico-coco's shape: a host build of
-`src/core/` under CTest with no Pico SDK, a firmware build with
-`tools/build.sh`, both under `-Wall -Wextra -Werror`, CI building both on
-every push. Add the commands here once they work.
+```sh
+# host: src/core/ with the system compiler, no Pico SDK, under CTest
+cmake -S . -B build/host -DPICO_COCO3_HOST=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/host -j
+ctest --test-dir build/host --output-on-failure
+
+# the CPU oracle needs XRoar's checkout; re-run cmake after it
+tools/trace/build-xroar.sh --checkout-only
+
+# firmware: the newest SDK and toolchain under ~/.pico-sdk, unless
+# PICO_SDK_PATH names one that exists
+tools/build.sh                                            # build/pico/pico-coco3.uf2
+tools/build.sh -DPICO_COCO3_UART=OFF build/pico-release   # the build that ships
+tools/build.sh -DPICO_COCO3_UART_PORT=0 build/uart0       # the owner's Plus 2 W, with its DS3231
+
+# hardware: the Debug Probe's SWD and UART, the Mac's display kept awake
+tools/board-run.sh                   # build, flash and log the skeleton, 60 s
+tools/board-run.sh bench 120         # the bench image, 120 s; out/board/*.log
+# or by hand:
+tools/uart-log.sh 60 out/m0/run.log &
+tools/flash.sh build/uart0/pico-coco3.elf
+```
+
+Both targets build under `-Wall -Wextra -Werror`, and CI builds both on
+every push, with and without the UART, and fails if the CPU oracle skips.
 
 - **No ROM is committed.** Host tests find ROMs in `roms/` by SHA-1 and
   **skip** without them. A skip is not a pass.
