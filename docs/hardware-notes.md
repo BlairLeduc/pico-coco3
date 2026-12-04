@@ -2400,6 +2400,13 @@ guest cycles. Host cycles per guest instruction, SRAM → PSRAM:
   build, the SRAM runs gave 91.0 and 120.3 under the same load. **Read-only
   tables that an SRAM loop reads on every iteration belong in SRAM too**,
   or the other core's traffic reaches the loop through them (§9.8, §9.9).
+  Moved for good (2026-12-04, same board, against a control built in the
+  same sitting): under the flash-streaming load at 300 MHz, the SRAM runs
+  went 139.9 → 91.0, 186.3 → 120.3 and 183.2 → 141.3, and the PSRAM runs
+  408.3 → 333.6, 670.9 → 540.8 and 545.9 → 468.8. Under a real second
+  core presenting frames to the LCD, the gain was 1–4 % (0.1–1.0 points
+  of core 0) over six workloads: a real presenter evicts far less than a
+  core that does nothing but fetch.
 - **A bench's figures drift with the tree around it.** The same bench
   gave 88.1 and 113.3 at 150 MHz in its first sitting, and 91.0 and
   120.8 in this one, built unchanged from a release tree made between the

@@ -187,9 +187,14 @@ share with the RAM in PSRAM at 0.895 and 1.79 MHz:
 
 So 512 KB in PSRAM stands (§5, D3), on the condition that the real
 presenter's contention for the XIP cache is measured with the GIME's
-video before 512 KB is planned (§6). The levers if it fails: the cycle
-tables and other hot read-only data into SRAM, the presenter reading
-PSRAM past the cache (HW §9.3), and 128 KB in SRAM as the fallback.
+video before 512 KB is planned (§6). The first lever is applied: the
+owner agreed on 2026-12-04 to move pico-coco's cycle tables into SRAM
+(pico-coco branch `cycle-tables-sram`), and with them there the worst
+case at 300 MHz is 63.4 % (mix) and 61.5 % (scatter) at 1.79 MHz, against
+78.6 and 71.6 (HW §9.11). A real presenter evicted far less than the
+worst case in pico-coco. The remaining levers: other hot read-only data
+into SRAM, the presenter reading PSRAM past the cache (HW §9.3), and
+128 KB in SRAM as the fallback.
 
 ## 5. Decisions to make
 
