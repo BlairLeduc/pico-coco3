@@ -347,7 +347,9 @@ finished at 57 and 45 a second. The game, `-timedemo` with its copy
 overlapped with the next tic: 44.5 to 57.2 frames a second.
 
 Use PSRAM for **capacity** (level data, sprite banks, audio samples, a text
-buffer) and SRAM for the **per-frame working set**.
+buffer) and SRAM for the **per-frame working set**. An emulated machine's
+RAM in PSRAM, measured against SRAM with and without the other core
+fetching from flash, is in §9.11.
 
 ### 2.5 The status LED
 
@@ -2361,6 +2363,48 @@ places in SRAM but which runs in software, a few hundred cycles. Taking
 the remainder from a 32-bit offset instead, and both functions into
 SRAM, took that path's loop from 95 % of the core to 74 %. Look for
 `uint64_t` arithmetic with `/` or `%` on any path that runs per access.
+
+### 9.11 An emulated machine's RAM in PSRAM, and the other core's fetches
+
+A 6809 interpreter with its guest's RAM in PSRAM instead of SRAM
+(2026-12-03, Pimoroni Pico Plus 2 W, Arm GNU 15.2.Rel1 `-O3`, SDK 2.3.1,
+the interpreter in SRAM with its indexed decoder out of line, PSRAM at
+100 MHz, divider 3 and RX delay 3, verified at boot as §2.4 prescribes,
+core rail 1.20 V at 300 MHz). One image ran each workload with the guest's
+page table pointed at SRAM, then at PSRAM's cached window, in the same
+boot, 5 to 19 passes per build, every pass's cycle and instruction counts
+equal to the host's. Three workloads: a BASIC-shaped loop; 4,000 random
+documented instructions; and a control of pseudo-random loads and stores
+over 64 KB with 8 KB blocks remapped at random over 512 KB every 15,000
+guest cycles. Host cycles per guest instruction, SRAM → PSRAM:
+
+| Build | BASIC-shaped | Random mix | Scatter control |
+|---|---|---|---|
+| 150 MHz, core 1 idle | 91.5 → 91.4 | 121.7 → 152.6 | 117.0 → 146.2 |
+| 300 MHz, core 1 idle | 91.5 → 91.4 | 121.7 → 168.3 | 117.0 → 160.8 |
+| 300 MHz, core 1 reading flash without pause | 139.9 → 408.3 | 186.3 → 670.9 | 183.2 → 545.9 |
+
+- **With the cache to itself, PSRAM costs a quarter to a third** on a
+  working set wider than the cache (the mix's random operands span 64 KB,
+  four times it), and nothing on a loop that fits. It costs more at
+  300 MHz than at 150 in host cycles, because the PSRAM's clock stays at
+  100 MHz while the core's doubles; in time it is still faster.
+- **With the other core fetching from flash, PSRAM costs 2.9–3.6×**, even
+  on the loop that fits: the other core's fetches evict the guest's
+  lines, so the shared 16 KB XIP cache is the cost, not the guest's
+  footprint. The case is a worst case, a core reading flash without
+  pause; measure a real second core's load before deciding from it.
+- **The same load slowed the SRAM runs by 23–53 %**, with the interpreter
+  in SRAM. The cause was 768 bytes of per-opcode cycle tables left in
+  flash and read on every instruction: with them in SRAM, in a scratch
+  build, the SRAM runs gave 91.0 and 120.3 under the same load. **Read-only
+  tables that an SRAM loop reads on every iteration belong in SRAM too**,
+  or the other core's traffic reaches the loop through them (§9.8, §9.9).
+- **A bench's figures drift with the tree around it.** The same bench
+  gave 88.1 and 113.3 at 150 MHz in its first sitting, and 91.0 and
+  120.8 in this one, built unchanged from a release tree made between the
+  two (other code and an SDK update moved around it): compare against a
+  control built in the same sitting, never against an old figure.
 
 ---
 
