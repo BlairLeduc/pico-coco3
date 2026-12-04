@@ -54,7 +54,8 @@ CMake 3.28; Arm GNU 13.2.Rel1 and Pico SDK 2.3.1, as CI pins):
   text and 1,136 bss (release 22,328 and 1,120); the bench 72,540 and
   70,316.
 
-**Not checked:** anything on the board. The device step is: flash
+**Not checked:** anything on the board. `tools/board-run.sh` (added
+2026-12-04) does the device step in one command. The step is: flash
 `build/uart0/pico-coco3.elf` on the Plus 2 W and read the banner (clk_sys
 300 MHz, rail ~1,200 mV, flash QMI divider 6) and the PSRAM's passes (8 MB,
 0 bad words, m1 timing with divider 3 and RX delay 3), warm, for a few

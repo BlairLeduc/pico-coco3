@@ -103,9 +103,11 @@ tools/build.sh -DPICO_COCO3_UART=OFF build/pico-release   # the build that ships
 tools/build.sh -DPICO_COCO3_UART_PORT=0 build/uart0       # the owner's Plus 2 W, with its DS3231
 
 # hardware: the Debug Probe's SWD and UART, the Mac's display kept awake
+tools/board-run.sh                   # build, flash and log the skeleton, 60 s
+tools/board-run.sh bench 120         # the bench image, 120 s; out/board/*.log
+# or by hand:
 tools/uart-log.sh 60 out/m0/run.log &
 tools/flash.sh build/uart0/pico-coco3.elf
-tools/flash.sh build/uart0/pico-coco3-bench.elf
 ```
 
 Both targets build under `-Wall -Wextra -Werror`, and CI builds both on
