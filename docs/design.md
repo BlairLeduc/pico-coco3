@@ -10,6 +10,8 @@ CoCo 1/2 alone (pico-coco D6), and stays the faithful CoCo 1/2.
 **Status: a sketch**, written 2026-11-30 from a conversation with the
 owner about whether a CoCo 3 belongs in pico-coco or in a project of its
 own. Nothing here is decided until the owner says so; nothing is built.
+The owner settled §5's rows on 2026-12-02, and §4's bench ran on
+2026-12-03.
 The guest facts in it are written from memory and are to be settled from
 primary sources before they become constants (§7).
 
@@ -147,28 +149,83 @@ Three workloads: BASIC's boot; a loop over 64 KB; and, as the control
 that must show the cost, pseudo-random accesses over the whole 512 KB.
 If it fails the 60 % gate, the levers are more code in SRAM and 300 MHz.
 
+**Measured 2026-12-03**, the owner's Pimoroni Pico Plus 2 W, pico-coco's
+M2 bench extended on its branch `psram-bench` (commit `0436930`, results
+in pico-coco's `out/psram-bench/`): tier 2, decoder out of line, one
+image running each workload with the guest's RAM in SRAM and then in
+PSRAM in the same boot, 5 to 19 passes per build, every pass's cycle and
+instruction counts equal to the host's. PSRAM at 100 MHz (divider 3, RX
+delay 3) at 300 MHz, verified at boot (HW §2.4); the rail at 1.20 V. The
+estimate was "unknown". The workloads are `basic` and `mix` (CoCo §7.5)
+and a new control, `scatter`: LFSR-addressed loads and stores over 64 KB,
+with 8 KB blocks remapped at random over a 512 KB region every field.
+BASIC's real boot was not run; `basic` stands in for it.
+
+Host cycles per guest instruction, SRAM → PSRAM, and core 0's projected
+share with the RAM in PSRAM at 0.895 and 1.79 MHz:
+
+| Build | basic | mix | scatter | Worst share, 0.895 / 1.79 |
+|---|---|---|---|---|
+| 150 MHz, core 1 idle | 91.5 → 91.4 | 121.7 → 152.6 | 117.0 → 146.2 | 19.2 / 38.4 % (scatter) |
+| 300 MHz, core 1 idle | 91.5 → 91.4 | 121.7 → 168.3 | 117.0 → 160.8 | 10.5 / 21.1 % (scatter) |
+| 300 MHz, core 1 reading flash | 139.9 → 408.3 | 186.3 → 670.9 | 183.2 → 545.9 | 39.3 / **78.6 %** (mix) |
+
+- **With core 1 idle, every workload passes** at both clocks and both
+  guest rates. The control shows the cost (+25 % at 150 MHz, +37 % at
+  300), so the bench measures what it should.
+- **With core 1 reading flash without pause**, a worst-case stand-in for
+  the presenter, **PSRAM fails the gate at 1.79 MHz** (mix 78.6 %, scatter
+  71.6 % at 300 MHz) and passes at 0.895. Even `basic` costs 2.9× in
+  PSRAM then: the shared XIP cache is the cost, not the guest's
+  footprint.
+- The same load slowed the SRAM runs by 23–53 %, because the CPU's cycle
+  tables (768 bytes) are in flash. In SRAM, in a scratch build, they gave
+  91.0 / 120.3 under the same load.
+- The SRAM figures are 91.5 / 121.7 against M2's 88.1 / 113.3; v1.0's
+  own bench in the same sitting gave 91.0 / 120.8, so the drift is
+  pico-coco's tree and SDK since M2, not this change.
+
+So 512 KB in PSRAM stands (§5, D3), on the condition that the real
+presenter's contention for the XIP cache is measured with the GIME's
+video before 512 KB is planned (§6). The first lever is applied: the
+owner agreed on 2026-12-04 to move pico-coco's cycle tables into SRAM
+(pico-coco branch `cycle-tables-sram`), and with them there the worst
+case at 300 MHz is 63.4 % (mix) and 61.5 % (scatter) at 1.79 MHz, against
+78.6 and 71.6 (HW §9.11). A real presenter evicted far less than the
+worst case in pico-coco. The remaining levers: other hot read-only data
+into SRAM, the presenter reading PSRAM past the cache (HW §9.3), and
+128 KB in SRAM as the fallback.
+
 ## 5. Decisions to make
 
-pico-coco's D1-D14 were settled for a CoCo 1/2. Each is to be confirmed,
-revised or replaced here by the owner; none is assumed.
+pico-coco's D1-D14 were settled for a CoCo 1/2. **The owner settled
+each row for this project on 2026-12-02**: the "expected to stand" rows
+are confirmed as they are, and the others are decided as the last
+column says.
 
 | pico-coco | What it says there | Here |
 |---|---|---|
-| D1 | A native emulator, not a port of XRoar | Expected to stand |
-| D2, D8 | A new CPU core held to XRoar's by an oracle; XRoar never copied | Expected to stand; the GIME held the same way |
-| D3 | One `pico2` image at 150 MHz, no PSRAM | **To revisit**: 512 KB (§4), 1.79 MHz (§2.2) |
-| D5 | The family's menu and `key = value` settings | Expected to stand |
+| D1 | A native emulator, not a port of XRoar | Confirmed |
+| D2, D8 | A new CPU core held to XRoar's by an oracle; XRoar never copied | Confirmed; the GIME held the same way |
+| D3 | One `pico2` image at 150 MHz, no PSRAM | **Replaced**: 300 MHz with PSRAM, for 512 KB (§4) and 1.79 MHz (§2.2), on the Plus 2 and Plus 2 W |
+| D5 | The family's menu and `key = value` settings | Confirmed |
 | D6 | The CoCo 1/2 only, NTSC at 60 Hz | **Replaced**: the CoCo 3 only, NTSC at 60 Hz |
-| D9 | GPL-3.0 | Expected to stand |
-| D10 | ROMs from the card by SHA-1, none shipped, no flash writes | Expected to stand |
-| D11 | 256×192 at 1:1 at (32, 64) | **To revisit** for the GIME's widths (§3) |
-| D12 | Undocumented opcodes run as the chip runs them | Expected to stand |
-| D14 | One branch and pull request per milestone | Expected to stand |
-| (M15) | The HD6309, deferred | **To reopen or defer** (§2.2) |
+| D9 | GPL-3.0 | Confirmed |
+| D10 | ROMs from the card by SHA-1, none shipped, no flash writes | Confirmed |
+| D11 | 256×192 at 1:1 at (32, 64) | **Replaced**: every mode centred at 1:1, except 640-wide modes, averaged to 320 (§3) |
+| D12 | Undocumented opcodes run as the chip runs them | Confirmed |
+| D14 | One branch and pull request per milestone | Confirmed |
+| (M15) | The HD6309, deferred | **Required**: the HD6309, native mode included, held to MAME |
 
 ## 6. A first order of work
 
-Not yet milestones; a sketch for the owner to cut.
+Not yet milestones; a sketch for the owner to cut. On 2026-12-02 the
+owner agreed four stages, each of one or more milestones: (1) the PSRAM
+bench and this document's decisions (items 1 below, done 2026-12-03);
+(2) the skeleton, then the HD6309 in the CPU core held to MAME (item 2);
+(3) the GIME and Super Extended BASIC on the board, with 512 KB in PSRAM
+and the presenter's contention measured first (items 3 to 7); (4) disk,
+cartridges and NitrOS-9 Level 2, the 6809 and 6309 builds (item 8).
 
 1. **The PSRAM bench** (§4), run in pico-coco. It decides whether 512 KB
    is possible at all, and so the shape of D3 here.
@@ -205,4 +262,4 @@ the host harness) before it becomes a constant:
 | XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | Memory: from XRoar 1.0 | Medium |
 | The ROM is one 32 KB image | Memory | Medium |
 | Most CoCo 3 games use 320-wide 16-colour modes | Memory | Low |
-| The owner's Plus 2 has PSRAM | Unchecked; HW §2.4 lists the Plus 2 W | Low |
+| The owner's Plus 2 has PSRAM | The owner, 2026-12-02: the Plus 2 and Plus 2 W both have 8 MB. Not yet run on the Plus 2 | High |

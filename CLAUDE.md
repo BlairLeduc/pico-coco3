@@ -19,10 +19,11 @@ what is new, and what has to be decided first. **Nothing in it is
 decided until the owner says so**, and every guest fact in it is from
 memory (§7).
 
-**The first step is a measurement, not code** (`docs/design.md` §4):
-pico-coco's M2 bench with the guest's RAM in PSRAM against SRAM, which
-decides whether 512 KB is possible at all. It is run in pico-coco, where
-the bench exists.
+**The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
+PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
+1 contending for the XIP cache, so the real presenter's contention is
+measured before 512 KB is planned. The next step is the skeleton
+(§6).
 
 ## The documents
 
@@ -71,16 +72,15 @@ older sibling both have a file, pico-coco's is the one taken.
 
 ## Settled and unsettled decisions
 
-pico-coco's D1-D14 were settled for the CoCo 1/2, and `docs/design.md`
-§5 lists each as expected to stand, to revisit or replaced. None is
-assumed here until the owner confirms it. Expected to stand: a native
-emulator, not a port (D1); the CPU and the GIME held to XRoar or MAME by
-an oracle, neither ever copied into the tree (D2, D8); the family's menu
-and settings (D5); GPL-3.0 (D9); ROMs from the SD card by SHA-1, none
-shipped, no flash writes (D10); undocumented opcodes as the chip runs
-them (D12); one branch and pull request per milestone (D14). To revisit:
-150 MHz and no PSRAM (D3), the picture's placement (D11), and the
-HD6309.
+The owner settled `docs/design.md` §5 on 2026-12-02. Confirmed from
+pico-coco: a native emulator, not a port (D1); the CPU and the GIME held
+to XRoar or MAME by an oracle, neither ever copied into the tree (D2,
+D8); the family's menu and settings (D5); GPL-3.0 (D9); ROMs from the SD
+card by SHA-1, none shipped, no flash writes (D10); undocumented opcodes
+as the chip runs them (D12); one branch and pull request per milestone
+(D14). Replaced: **300 MHz with PSRAM** for 512 KB (D3); every mode
+**centred at 1:1**, 640-wide modes averaged to 320 (D11); and the
+**HD6309 is required**.
 
 **XRoar and MAME are tools, never source.** Clone them into `reference/`
 (gitignored); link them only into oracle tests that skip without the
