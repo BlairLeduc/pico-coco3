@@ -31,6 +31,13 @@
  *
  * Without XRoar's checkout this test is built as a skip; a skip is an
  * unverified CPU (CoCo §15.1).
+ *
+ * Built a second time with ORACLE_HD6309 as test_hd6309_oracle: the
+ * core's HD6309 against XRoar's hd6309.c (design.md §6), with W, V, MD
+ * and the hidden M besides, MD's modes drawn at random so that every
+ * opcode runs in emulation and native mode, and the opcodes the 6309 has
+ * not trapping where the 6809's would lock or fall through. HCF is the
+ * 6809's alone. A TFM runs to its end, over a W kept small.
  */
 
 #include <inttypes.h>
@@ -43,6 +50,15 @@
 #include "mc6809.h"
 #include "test_util.h"
 #include "xroar_cpu.h"
+
+#if ORACLE_HD6309
+#define CPU_STEP  hd6309_step
+#define CPU_RESET hd6309_reset
+#else
+#define ORACLE_HD6309 0
+#define CPU_STEP  mc6809_step
+#define CPU_RESET mc6809_reset
+#endif
 
 /* ---- random numbers and the memory pattern --------------------------- */
 
@@ -143,6 +159,7 @@ static void ours_load(const xr_regs_t *r, bool irq, bool firq, bool nmi) {
     c->cc = r->cc; c->a = r->a; c->b = r->b; c->dp = r->dp;
     c->x = r->x; c->y = r->y; c->u = r->u; c->s = r->s; c->pc = r->pc;
     c->nmi_armed = r->nmi_armed;
+    c->w = r->w; c->v = r->v; c->md = r->md; c->m = r->m;
     mc6809_set_irq(c, 1, irq);
     mc6809_set_firq(c, 1, firq);
     mc6809_set_nmi(c, nmi);
@@ -150,7 +167,9 @@ static void ours_load(const xr_regs_t *r, bool irq, bool firq, bool nmi) {
 
 static void ours_save(xr_regs_t *r) {
     const mc6809_t *c = &ours.cpu;
-    *r = (xr_regs_t){ c->cc, c->a, c->b, c->dp, c->x, c->y, c->u, c->s, c->pc, c->nmi_armed };
+    *r = (xr_regs_t){ .cc = c->cc, .a = c->a, .b = c->b, .dp = c->dp, .x = c->x, .y = c->y,
+                      .u = c->u, .s = c->s, .pc = c->pc, .nmi_armed = c->nmi_armed };
+    if (ORACLE_HD6309) { r->w = c->w; r->v = c->v; r->md = c->md; r->m = c->m; }
 }
 
 static void random_regs(xr_regs_t *r) {
@@ -159,6 +178,13 @@ static void random_regs(xr_regs_t *r) {
     r->x = rnd16(); r->y = rnd16(); r->u = rnd16(); r->s = rnd16();
     r->pc = (uint16_t)rnd();
     r->nmi_armed = (rnd() & 1u) != 0;
+    r->w = r->v = 0;
+    r->md = r->m = 0;
+    if (ORACLE_HD6309) {
+        r->w = rnd16(); r->v = rnd16();
+        r->md = (uint8_t)(rnd() & 0xC3u);      /* D0, IL, FM, NM */
+        r->m = rnd8();
+    }
 }
 
 /* ---- comparison ------------------------------------------------------ */
@@ -169,6 +195,8 @@ static unsigned long compared;
 static void print_regs(const char *who, const xr_regs_t *r, unsigned long cyc) {
     fprintf(stderr, "    %-6s CC=%02X A=%02X B=%02X DP=%02X X=%04X Y=%04X U=%04X S=%04X PC=%04X armed=%d cycles=%lu\n",
             who, r->cc, r->a, r->b, r->dp, r->x, r->y, r->u, r->s, r->pc, r->nmi_armed, cyc);
+    if (ORACLE_HD6309)
+        fprintf(stderr, "           W=%04X V=%04X MD=%02X M=%02X\n", r->w, r->v, r->md, r->m);
 }
 
 static void print_bytes(const mem_t *mm) {
@@ -180,7 +208,17 @@ static void print_bytes(const mem_t *mm) {
 static bool regs_equal(const xr_regs_t *a, const xr_regs_t *b) {
     return a->cc == b->cc && a->a == b->a && a->b == b->b && a->dp == b->dp &&
            a->x == b->x && a->y == b->y && a->u == b->u && a->s == b->s &&
-           a->pc == b->pc && a->nmi_armed == b->nmi_armed;
+           a->pc == b->pc && a->nmi_armed == b->nmi_armed &&
+           a->w == b->w && a->v == b->v && a->md == b->md && a->m == b->m;
+}
+
+/* XRoar 1.13's MULD sets N where it means Z when D is zero (hd6309.c,
+ * "REG_CC |= CC_N"): N comes from D, so the flag that is meant is Z, as
+ * hoglet67 measured. The core sets Z; XRoar's answer is corrected here. */
+static void xroar_fixup(uint16_t op, xr_regs_t *t) {
+    if (!ORACLE_HD6309) return;
+    if ((op == 0x118F || op == 0x119F || op == 0x11AF || op == 0x11BF) && t->a == 0 && t->b == 0)
+        t->cc = (uint8_t)((t->cc & ~MC6809_CC_N) | MC6809_CC_Z);
 }
 
 /* Our reads, in order, must appear in XRoar's, in order. */
@@ -258,6 +296,13 @@ static void clear_logs(void) {
 
 /* ---- instructions ---------------------------------------------------- */
 
+static bool is_tfm(uint16_t op) { return ORACLE_HD6309 && op >= 0x1138 && op <= 0x113B; }
+
+/* OIM, AIM, EIM and TIM: the immediate byte, then the postbyte. */
+static bool imm_first(uint16_t op) {
+    return ORACLE_HD6309 && (op == 0x61 || op == 0x62 || op == 0x65 || op == 0x6B);
+}
+
 static bool has_indexed(uint16_t op) {
     uint8_t lo = (uint8_t)op;
     if ((op >> 8) == 0 && lo >= 0x30 && lo <= 0x33) return true;
@@ -271,20 +316,56 @@ static bool enumerated(uint8_t lo) {
     return lo != 0x10 && lo != 0x11 && lo != 0x13 && lo != 0x3C;
 }
 
-static bool has_regpair(uint16_t op) { return op == 0x1E || op == 0x1F; }
+static bool has_regpair(uint16_t op) {
+    if (ORACLE_HD6309 && op >= 0x1030 && op <= 0x1037) return true;   /* ADDR ... CMPR */
+    if (ORACLE_HD6309 && op >= 0x1130 && op <= 0x113B) return true;   /* bit ops, TFM */
+    return op == 0x1E || op == 0x1F;
+}
 
 /* Place the instruction at PC: prefix, opcode, and a chosen postbyte. */
 static void place(uint16_t pc, uint16_t op, int postbyte) {
     uint16_t a = pc;
     if (op >> 8) both_pre(a++, (uint8_t)(op >> 8));
     both_pre(a++, (uint8_t)op);
+    if (imm_first(op)) both_pre(a++, rnd8());
     if (postbyte >= 0) both_pre(a, (uint8_t)postbyte);
 }
 
-static unsigned long run_ours_one(void) {
+/* One instruction; a TFM's bytes with it, as XRoar runs them. XRoar's
+ * trap on a division by zero ends no instruction (hd6309.c calls no
+ * posthook there), so its step runs on through the handler's first
+ * instruction, and ours is made to: the trap moves S down by 12 or 14,
+ * where the division's own indexed mode moves it by 2 at most. */
+static bool is_div(uint16_t op) {
+    uint8_t lo = (uint8_t)op;
+    return ORACLE_HD6309 && (op >> 8) == 0x11 && (lo & 0xC0u) == 0x80u &&
+           ((lo & 0x0Fu) == 0x0Du || (lo & 0x0Fu) == 0x0Eu);
+}
+
+static unsigned long run_ours_op(uint16_t op) {
     uint64_t before = ours.cpu.cycles;
-    mc6809_step(&ours);
+    uint16_t s0 = ours.cpu.s;
+    CPU_STEP(&ours);
+#if ORACLE_HD6309
+    while (ours.cpu.wait == HD6309_TFM) CPU_STEP(&ours);
+    uint16_t fell = (uint16_t)(s0 - ours.cpu.s);
+    if (is_div(op) && fell >= 10u && fell <= 16u) CPU_STEP(&ours);
+#else
+    (void)is_div(op);
+    (void)s0;
+#endif
     return (unsigned long)(ours.cpu.cycles - before);
+}
+
+static unsigned long run_ours_one(void) { return run_ours_op(0); }
+
+/* A NOP where a division's trap goes, so that the instruction both run
+ * after it is short (run_ours_op); not where it would lie over the
+ * division's own bytes or the vector. */
+static void nop_at_trap(uint16_t pc) {
+    uint16_t target = (uint16_t)((mem_base(&ours_mem, 0xFFF0) << 8) | mem_base(&ours_mem, 0xFFF1));
+    if ((uint16_t)(target - pc) < 6u || (uint16_t)(target - 0xFFF0u) < 2u) return;
+    both_pre(target, 0x12);
 }
 
 #define TRIALS_PER_OP 2048
@@ -301,18 +382,21 @@ static void test_instructions(void) {
             for (int t = 0; t < TRIALS_PER_OP; t++) {
                 xr_regs_t start, o, th;
                 random_regs(&start);
+                if (is_tfm(op)) start.w &= 0x3Fu;
                 both_start(rnd());
                 int pb = (has_indexed(op) || has_regpair(op)) ? (t & 0xFF) : -1;
                 place(start.pc, op, pb);
+                if (is_div(op)) nop_at_trap(start.pc);
 
                 ours_load(&start, false, false, false);
                 xr_load(&start, false, false, false);
                 clear_logs();
 
-                unsigned long ocyc = run_ours_one();
-                unsigned long tcyc = xr_run(200, true);
+                unsigned long ocyc = run_ours_op(op);
+                unsigned long tcyc = xr_run(400, true);
                 ours_save(&o);
                 xr_save(&th);
+                xroar_fixup(op, &th);
 
                 char what[48];
                 snprintf(what, sizeof what, "op $%04X postbyte %d trial %d", op, pb, t);
@@ -343,6 +427,7 @@ static void test_chains(void) {
             for (int t = 0; t < 64; t++) {
                 xr_regs_t start, o, th;
                 random_regs(&start);
+                start.w &= 0x3Fu;                       /* a TFM kept short */
                 both_start(rnd());
                 both_pre(start.pc, pre[k][0]);
                 both_pre((uint16_t)(start.pc + 1u), pre[k][1]);
@@ -353,10 +438,11 @@ static void test_chains(void) {
                 xr_load(&start, false, false, false);
                 clear_logs();
 
-                unsigned long ocyc = run_ours_one();
-                unsigned long tcyc = xr_run(200, true);
+                unsigned long ocyc = run_ours_op((uint16_t)(pre[k][0] << 8 | lo));
+                unsigned long tcyc = xr_run(400, true);
                 ours_save(&o);
                 xr_save(&th);
+                xroar_fixup((uint16_t)(pre[k][0] << 8 | lo), &th);
 
                 char what[48];
                 snprintf(what, sizeof what, "chain $%02X%02X%02X trial %d", pre[k][0], pre[k][1], lo, t);
@@ -445,6 +531,7 @@ static void test_flat(void) {
             for (int t = 0; t < 32; t++) {
                 xr_regs_t start, o, th;
                 random_regs(&start);
+                if (is_tfm(op)) start.w &= 0x3Fu;
                 both_start(FLAT_SEED);
                 int pb = (has_indexed(op) || has_regpair(op)) ? (int)(rnd() & 0xFF) : -1;
                 place(start.pc, op, pb);
@@ -456,10 +543,11 @@ static void test_flat(void) {
                 clear_logs();
                 memcpy(flat_expect, flat, sizeof flat);
 
-                unsigned long ocyc = run_ours_one();
-                unsigned long tcyc = xr_run(200, true);
+                unsigned long ocyc = run_ours_op(op);
+                unsigned long tcyc = xr_run(400, true);
                 ours_save(&o);
                 xr_save(&th);
+                xroar_fixup(op, &th);
                 for (int i = 0; i < theirs_mem.nw; i++) flat_expect[theirs_mem.w[i].a] = theirs_mem.w[i].v;
 
                 char what[48];
@@ -584,8 +672,16 @@ static void ours_step_recording(unsigned long *cyc) {
     uint8_t avail = c->stale ? c->active : lines;     /* as the core decides */
     bool entry = wait == MC6809_RUNNING && !c->halt && (avail & open);
     bool halted = c->halt;
-    *cyc += mc6809_step(&ours);
+    *cyc += CPU_STEP(&ours);
     if (halted) return;   /* a cycle of HALT: no boundary */
+#if ORACLE_HD6309
+    /* A TFM's boundary is its end, or where an interrupt breaks in. */
+    if (wait == HD6309_TFM) {
+        if (c->wait == MC6809_RUNNING) our_event(*cyc);
+        return;
+    }
+    if (c->wait == HD6309_TFM) return;
+#endif
     if (wait == MC6809_SYNC && c->wait == MC6809_RUNNING) our_event(*cyc);
     else if (wait == MC6809_RUNNING && !entry && c->wait != MC6809_SYNC) our_event(*cyc);
 }
@@ -741,6 +837,100 @@ static void test_halts(void) {
     printf("HALT: %d trials\n", n);
 }
 
+/* ---- TFM interrupted ------------------------------------------------- */
+
+#if ORACLE_HD6309
+/* A TFM of 8 to 39 bytes, X to Y in one of its four forms, with the lines
+ * changed at one of its byte boundaries: the boundaries after, the entry
+ * and the handler's NOPs, and the bytes moved, held to XRoar's. The change
+ * goes to ours between two steps, so between two bytes, and to XRoar at
+ * the cycle before, which its latch takes in time for the same byte
+ * (xr_cycle_hook); a change during the TFM's own six cycles is seen from
+ * its second byte, as the chip's latch is not read until a byte ends. */
+#define TFM_HORIZON 200u
+
+static void test_tfm(void) {
+    int n = 0, taken = 0;
+    for (int t = 0; t < 20000; t++) {
+        xr_regs_t start;
+        random_regs(&start);
+        start.w = (uint16_t)(8u + rnd() % 32u);
+        start.x = (uint16_t)(start.pc + 0x1000u + (rnd() & 0x7FFu));
+        start.y = (uint16_t)(start.pc + 0x3000u + (rnd() & 0x7FFu));
+        both_start(rnd());
+        uint8_t form = (uint8_t)(rnd() & 3u);
+        both_pre(start.pc, 0x11);
+        both_pre((uint16_t)(start.pc + 1u), (uint8_t)(0x38u + form));
+        both_pre((uint16_t)(start.pc + 2u), 0x12);           /* X to Y */
+        if (!nops_at_handlers(&start, 3, 2u * TFM_HORIZON)) continue;
+        /* The bytes written over none of the code, the handlers, the frame
+         * or the vectors. */
+        uint16_t lo_x = (uint16_t)(start.x - 40u), lo_y = (uint16_t)(start.y - 40u);
+        if (overlap(lo_y, 80, start.pc, 3u + 2u * TFM_HORIZON) ||
+            overlap(lo_y, 80, (uint16_t)(start.s - 16u), 16) ||
+            overlap(lo_y, 80, 0xFFF0, 16) || overlap(lo_x, 80, lo_y, 80)) continue;
+        bool clear = true;
+        for (int i = 0; i < 3; i++) {
+            uint16_t target = (uint16_t)((mem_base(&ours_mem, vectors[i]) << 8) |
+                                         mem_base(&ours_mem, (uint16_t)(vectors[i] + 1u)));
+            if (overlap(lo_y, 80, target, 2u * TFM_HORIZON)) clear = false;
+        }
+        if (!clear) continue;
+
+        bool irq = (rnd() & 7u) == 0, firq = (rnd() & 7u) == 0, nmi = (rnd() & 15u) == 0;
+        change_irq = rnd() & 1u;
+        change_firq = rnd() & 1u;
+        change_nmi = nmi || (rnd() & 3u) == 0;
+        unsigned long want = 6u + rnd() % (3u * start.w);
+
+        ours_load(&start, irq, firq, nmi);
+        clear_logs();
+        n_our_events = 0;
+        unsigned long cyc = 0;
+        while (cyc < want) ours_step_recording(&cyc);
+        change_armed_now = ours.cpu.wait == HD6309_TFM;
+        change_at = cyc - 1u;
+        if (change_armed_now) {
+            mc6809_set_irq(&ours.cpu, 1, change_irq);
+            mc6809_set_firq(&ours.cpu, 1, change_firq);
+            mc6809_set_nmi(&ours.cpu, change_nmi);
+        }
+        while (cyc < TFM_HORIZON) ours_step_recording(&cyc);
+        if (ours.cpu.w != 0) taken++;
+
+        n_xr_events = 0;
+        xr_load(&start, irq, firq, nmi);
+        xr_run(TFM_HORIZON, false);
+        change_armed_now = false;
+
+        int m = 0;
+        while (m < n_our_events && our_events[m].cyc <= TFM_HORIZON) m++;
+        int k = 0;
+        while (k < n_xr_events && xr_events[k].cyc <= TFM_HORIZON) k++;
+        bool ok = true;
+        char what[96];
+        snprintf(what, sizeof what, "TFM form %u W=%u irq=%d firq=%d nmi=%d -> %d%d%d at %lu trial %d",
+                 form, start.w, irq, firq, nmi, change_irq, change_firq, change_nmi, cyc, t);
+        for (int i = 0; i < m && i < k && ok; i++)
+            ok = compare(what, &start, &our_events[i].r, our_events[i].cyc,
+                         &xr_events[i].r, xr_events[i].cyc, false);
+        if (ok && m != k) {
+            ok = false;
+            if (++failures <= 12) {
+                fprintf(stderr, "FAIL %s: %d boundaries ours, %d xroar\n", what, m, k);
+                if (m > k) print_regs("ours", &our_events[k].r, our_events[k].cyc);
+                else       print_regs("xroar", &xr_events[m].r, xr_events[m].cyc);
+            }
+        }
+        if (ok && !writes_equal(&ours_mem, &theirs_mem)) {
+            if (++failures <= 12) fprintf(stderr, "FAIL %s: writes differ\n", what);
+        }
+        n++;
+    }
+    printf("TFM: %d trials, %d interrupted\n", n, taken);
+}
+#endif
+
 /* ---- reset ----------------------------------------------------------- */
 
 static void test_reset(void) {
@@ -758,8 +948,8 @@ static void test_reset(void) {
         clear_logs();
 
         uint64_t before = ours.cpu.cycles;
-        mc6809_reset(&ours);
-        mc6809_step(&ours);
+        CPU_RESET(&ours);
+        CPU_STEP(&ours);
         unsigned long ocyc = (unsigned long)(ours.cpu.cycles - before);
         xr_reset();
         unsigned long tcyc = xr_run(200, true);
@@ -779,12 +969,15 @@ int main(void) {
 
     test_instructions();
     test_chains();
-    test_hcf();
+    if (!ORACLE_HD6309) test_hcf();
     test_flat();
     test_interrupts();
     test_waits(0x13);
     test_waits(0x3C);
     test_halts();
+#if ORACLE_HD6309
+    test_tfm();
+#endif
     test_reset();
 
     printf("%lu comparisons\n", compared);

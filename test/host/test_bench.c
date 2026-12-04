@@ -8,7 +8,11 @@
  *   basic  computes what it should: each statement's sum (45, 45, 65) as
  *          a packed float, and the passes counted;
  *   mix    runs no undocumented opcode or postbyte, and two runs from a
- *          fresh load end identical, registers and memory.
+ *          fresh load end identical, registers and memory;
+ *
+ * and both again on the HD6309: in emulation mode with the MC6809's
+ * counts, which is the 6309's cycle tables held to the 6809's over these
+ * programs, and in native mode with bench.h's own (design.md §6).
  */
 
 #include <math.h>
@@ -88,6 +92,43 @@ int main(void) {
           "If the generator changed on purpose, update bench.h",
           (unsigned long long)c, (unsigned long long)insns,
           BENCH_MIX_RUN_CYCLES, BENCH_MIX_RUN_INSNS);
+
+    /* ---- the HD6309 ------------------------------------------------- */
+    static const struct {
+        const char *name;
+        void (*load)(bench_t *);
+        uint32_t cycles, insns, native_cycles, native_insns;
+    } work[2] = {
+        { "basic", bench_basic_load, BENCH_BASIC_RUN_CYCLES, BENCH_BASIC_RUN_INSNS,
+          BENCH_BASIC_NATIVE_RUN_CYCLES, BENCH_BASIC_NATIVE_RUN_INSNS },
+        { "mix", bench_mix_load, BENCH_MIX_RUN_CYCLES, BENCH_MIX_RUN_INSNS,
+          BENCH_MIX_NATIVE_RUN_CYCLES, BENCH_MIX_NATIVE_RUN_INSNS },
+    };
+    for (unsigned w = 0; w < 2; w++) {
+        for (int native = 0; native < 2; native++) {
+            work[w].load(&g_a);
+            bench_set_cpu(&g_a, native ? BENCH_HD6309_NATIVE : BENCH_HD6309);
+            c = bench_run(&g_a, BENCH_RUN_CYCLES);
+            insns = g_a.m.cpu.instructions;
+            printf("%-5s on the HD6309, %s: %llu cycles, %llu instructions, %.3f cycles each\n",
+                   work[w].name, native ? "native" : "emulation", (unsigned long long)c,
+                   (unsigned long long)insns, (double)c / (double)insns);
+            CHECK(g_a.m.cpu.undoc_count == 0, "%s on the HD6309 trapped %u times, the last $%04X at $%04X",
+                  work[w].name, g_a.m.cpu.undoc_count, g_a.m.cpu.undoc_op, g_a.m.cpu.undoc_pc);
+            uint32_t want_c = native ? work[w].native_cycles : work[w].cycles;
+            uint32_t want_i = native ? work[w].native_insns : work[w].insns;
+            CHECK(c == want_c && insns == want_i,
+                  "%s on the HD6309 (%s) counted %llu cycles and %llu instructions; bench.h says %u and %u",
+                  work[w].name, native ? "native" : "emulation", (unsigned long long)c,
+                  (unsigned long long)insns, want_c, want_i);
+            if (w == 0) {
+                for (unsigned i = 0; i < BENCH_BASIC_STMTS; i++) {
+                    double v = unpack(&g_a.ram[BENCH_BASIC_RESULT + 5u * i]);
+                    CHECK(v == sums[i], "HD6309 statement %u: %g, not %g", i + 1, v, sums[i]);
+                }
+            }
+        }
+    }
 
     TEST_DONE();
 }

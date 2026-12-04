@@ -19,6 +19,9 @@
  *
  * The CPU's own run loop is what is timed (mc6809_run), in slices of one
  * NTSC field, the shape the machine's loop will have (CoCo §13.1).
+ * Either workload also runs on the HD6309 (hd6309_run, design.md §6),
+ * in emulation mode, where it must count as the MC6809 does, and in
+ * native mode.
  * Only the bus is flat: the bench supplies the slow path (coco3.h).
  */
 #ifndef PICO_COCO3_BENCH_H
@@ -59,11 +62,26 @@
 #define BENCH_MIX_RUN_CYCLES     8960403u
 #define BENCH_MIX_RUN_INSNS      1760687u
 
+/* The same on the HD6309 in native mode; in emulation mode the counts are
+ * the MC6809's. */
+#define BENCH_BASIC_NATIVE_RUN_CYCLES   8960400u
+#define BENCH_BASIC_NATIVE_RUN_INSNS    2480255u
+#define BENCH_MIX_NATIVE_RUN_CYCLES     8960405u
+#define BENCH_MIX_NATIVE_RUN_INSNS      2075033u
+
+/* Which interpreter runs the workload. */
+typedef enum {
+    BENCH_MC6809,           /* mc6809_run                          */
+    BENCH_HD6309,           /* hd6309_run, emulation mode          */
+    BENCH_HD6309_NATIVE,    /* hd6309_run, native mode (MD's NM)   */
+} bench_cpu_t;
+
 /* The machine, and the flat bus's RAM, which the page table points into:
  * the skeleton's machine owns no RAM yet (coco3.h). */
 typedef struct {
     coco3_t  m;
     uint8_t  ram[COCO3_ADDR_SPACE];
+    uint8_t  cpu;           /* bench_cpu_t; a load sets the MC6809 */
 } bench_t;
 
 /* Clear the machine, assemble the basic program, and point the CPU at it.
@@ -73,6 +91,9 @@ void bench_basic_load(bench_t *b);
 /* Clear the machine, generate the mix from its fixed seed, and point the
  * CPU at it. */
 void bench_mix_load(bench_t *b);
+
+/* After a load: run it on `cpu` instead. */
+void bench_set_cpu(bench_t *b, bench_cpu_t cpu);
 
 /* Run in BENCH_SLICE_CYCLES slices, each slice's overshoot carried as debt
  * into the next, until at least `cycles` have passed; return the cycles

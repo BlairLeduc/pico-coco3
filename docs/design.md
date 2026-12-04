@@ -258,6 +258,29 @@ the sound, the settings, the menu's parts) comes across with the
 milestone that first needs it, with its tests, rather than unused now.
 The HD6309 is M1, item 2's second half.
 
+**M1, the HD6309** (item 2's second half, 2026-12-04; record in
+`docs/milestones.md`). `src/core/hd6309.c` includes `mc6809.c` with
+`COCO3_HD6309` set and gets a second interpreter, `hd6309_run`, over the
+same `mc6809_t`, which gains W, V, MD, the hidden M and a TFM's state.
+The MC6809's build is unchanged instruction for instruction (only the
+struct's offsets moved), so the 6309 costs the 6809 nothing at run time;
+a machine runs one interpreter or the other. Native mode picks the other
+half of each cycle table (printed from XRoar's HD6309 by
+`test/host/xroar_hd6309_cycles.c`, two tables of 256 per page) and of
+indexed mode's extra cycles, and stacks W with the entire state. The
+6809's undocumented slots hold the 6309's opcodes, and every opcode the
+6309 has not traps through $FFF0 with MD's IL set. A TFM moves its bytes
+between steps of the run, three cycles each, so that a long one neither
+stretches a slice nor holds off an interrupt, which breaks in between
+two bytes and leaves PC on the TFM to start it again after RTI. The
+oracle is XRoar's `hd6309.c` (D2, D8 allow XRoar or MAME; the stage
+named MAME, but XRoar's 6309 carries hoglet67's and Tim Lindner's
+measurements and builds behind the driver the 6809's oracle already
+had), with one correction: its MULD sets N where it means Z (§7). The
+cost is SRAM: at tier 2 the 6309's interpreter adds about 60 KB to the
+6809's 46 (`.data`, 45,860 to 106,164 bytes in the bench image), which
+§4's 512 KB in PSRAM leaves room for; its divisions stay in flash.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -276,3 +299,6 @@ the host harness) before it becomes a constant:
 | The ROM is one 32 KB image | Memory | Medium |
 | Most CoCo 3 games use 320-wide 16-colour modes | Memory | Low |
 | The owner's Plus 2 has PSRAM | The owner, 2026-12-02: the Plus 2 and Plus 2 W both have 8 MB. Not yet run on the Plus 2 | High |
+| XRoar 1.13's HD6309 is the chip, cycle for cycle, in both modes | XRoar's `hd6309.c`, which cites hoglet67's and Tim Lindner's measurements of real chips; held by `test_hd6309_oracle`, M1, 2026-12-04. Its MULD sets N for a zero D where Z is meant, corrected in the oracle. The tables are not yet compared row by row with the datasheet or Burke's reference | Medium |
+| A TFM ignores HALT, and reads its first byte's interrupt lines from before it started | XRoar's model, followed (M1); not measured | Low |
+| An inter-register operation from DP at 16 bits reads M as the low byte; the bit operations' fourth register code reads 0 and writes CC | XRoar's model from hoglet67, followed (M1) | Medium |

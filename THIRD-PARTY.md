@@ -31,8 +31,10 @@ Not in the tree, and in no image (`docs/design.md` §5, D2, D8).
 `tools/trace/build-xroar.sh` clones it at the pinned release (1.13) into
 the gitignored `reference/`. CMake compiles its `src/mc6809/mc6809.c` and
 `portalib/delegate.c` from that checkout into `test_mc6809_oracle` alone,
-through `test/host/xroar_cpu.c`, pico-coco's driver. XRoar is Ciaran
-Anscomb's, under the GPL-3.0-or-later.
+through `test/host/xroar_cpu.c`, pico-coco's driver; and, with its
+`src/mc6809/hd6309.c` besides, into `test_hd6309_oracle` and the
+`xroar_hd6309_cycles` tool alone, through the same driver built for the
+HD6309. XRoar is Ciaran Anscomb's, under the GPL-3.0-or-later.
 
 ## The BSD-3-Clause licence
 

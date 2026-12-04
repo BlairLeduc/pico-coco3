@@ -14,6 +14,7 @@ option(PICO_COCO3_HOST "Build the portable core and its host tests, with no Pico
 # Every fixed capacity lives in src/core/config.h; nothing here duplicates one.
 set(PICO_COCO3_CORE_SOURCES
     src/core/mc6809.c
+    src/core/hd6309.c
     src/core/mc6821.c
 )
 

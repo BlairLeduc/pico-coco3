@@ -15,10 +15,12 @@
 # (EL §11.4). It needs autoconf, automake and pkg-config.
 #
 # The upstream server speaks only git's dumb HTTP protocol, so the clone
-# is whole, not shallow (about 15 s).
+# is whole, not shallow (about 15 s). XROAR_UPSTREAM names another clone
+# where that server cannot be reached (a proxy that refuses it): a mirror
+# serves as well, since the commit is pinned and checked below.
 set -eu
 
-UPSTREAM=https://www.6809.org.uk/git/xroar.git
+UPSTREAM="${XROAR_UPSTREAM:-https://www.6809.org.uk/git/xroar.git}"
 PINNED_TAG=1.13
 PINNED=af501b71ed4959fb1968250d6a6fa7778347955a   # 1.13, M1, 2026-11-14
 

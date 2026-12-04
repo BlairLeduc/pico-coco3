@@ -443,6 +443,11 @@ void bench_mix_load(bench_t *b) {
 
 /* ---- Running --------------------------------------------------------- */
 
+void bench_set_cpu(bench_t *b, bench_cpu_t cpu) {
+    b->cpu = (uint8_t)cpu;
+    b->m.cpu.md = cpu == BENCH_HD6309_NATIVE ? HD6309_MD_NM : 0u;
+}
+
 /* Each slice's overshoot is carried as debt into the next, as the
  * machine's loop will (CoCo §6), and the last slice asks only for what is
  * left, so a run ends within one instruction of its length. */
@@ -453,7 +458,8 @@ uint64_t bench_run(bench_t *b, uint64_t cycles) {
         uint32_t want = BENCH_SLICE_CYCLES - debt;
         if (want > cycles - done)
             want = (uint32_t)(cycles - done);
-        uint32_t ran = mc6809_run(&b->m, want);
+        uint32_t ran = b->cpu == BENCH_MC6809 ? mc6809_run(&b->m, want)
+                                              : hd6309_run(&b->m, want);
         debt = ran - want;
         done += ran;
     }

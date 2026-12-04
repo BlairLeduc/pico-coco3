@@ -4,6 +4,68 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M1: the HD6309
+
+On branch `claude/project-thread-97532n`, 2026-12-04 (`design.md` §6).
+**Built and checked on the host, 2026-12-04. Not yet run on the board.**
+
+- `src/core/hd6309.c` builds `mc6809.c` again with `COCO3_HD6309` set:
+  `hd6309_run`, `hd6309_step` and `hd6309_reset` over the same
+  `mc6809_t`, which gains W, V, MD, the hidden M and a TFM's registers as
+  codes. The MC6809's object code is unchanged but for the struct's
+  offsets: `arm-none-eabi-objdump -d` of `mc6809.c.o` before and after,
+  15,707 lines each, differs only in field offsets; 44,044 bytes of text
+  both.
+- The 6309's cycle tables, emulation and native, printed from XRoar's
+  HD6309 by `test/host/xroar_hd6309_cycles.c`, with SYNC and CWAI added
+  by hand and the four indexed OIM-group entries corrected for that
+  tool's postbyte (it places it where the immediate byte goes).
+- `test_hd6309_oracle`: `test_mc6809_oracle.c` built with
+  `ORACLE_HD6309` against XRoar 1.13's `hd6309.c`, every register, W, V,
+  MD and M included, with MD drawn at random so each opcode runs in both
+  modes. Besides the 6809's sections (HCF excepted, which the 6309 does
+  not have), `test_tfm` breaks 17,325 TFMs with a line change between two
+  bytes. XRoar's division-by-zero trap ends no instruction, so the test
+  runs both on through the handler's first instruction; and XRoar's MULD
+  sets N where it means Z, which the test corrects (`design.md` §7).
+- `test_hd6309_behaviour`: a 1,000-byte TFM in slices of 1 to 3,500
+  cycles, 3,006 cycles each way; one broken by IRQ, in both modes, its
+  frame and stacked PC, and the copy whole after RTI; the trap, MD's IL
+  and D0, BITMD; LDMD's effect on a NOP's cycles; RESET in a TFM. Each
+  with a control.
+- The bench runs both workloads on the HD6309 too: in emulation mode
+  they count exactly as on the MC6809 (8,960,403 cycles; 2,118,076 and
+  1,760,687 instructions), which holds the 6309's emulation-mode tables
+  to the 6809's over those programs; in native mode basic runs 2,480,255
+  instructions (17.1 % more in the same guest time) and the mix 2,075,033
+  (17.9 %). The bench image reports them as `basic e`, `mix e`, `basic n`
+  and `mix n`.
+
+**Checked, 2026-12-04, in a cloud container** (Ubuntu 24.04, GCC 13.3,
+CMake 3.28; Arm GNU 13.2.Rel1 and Pico SDK 2.3.1). XRoar's own server is
+refused by the container's proxy, so `reference/xroar` was cloned from
+the GitHub mirror `stahta01/xroar`, which holds the pinned commit
+`af501b71` (`XROAR_UPSTREAM` in `build-xroar.sh` now names it):
+
+- All seven host tests pass under `-Wall -Wextra -Werror`;
+  `test_mc6809_oracle` unchanged at 5,826,262 comparisons in 1.1 s,
+  `test_hd6309_oracle` 7,121,605 comparisons in 1.6 s.
+- Planted bugs, one at a time, each caught by `test_hd6309_oracle`: the
+  native extra cycle of `,R+` at 2; a TFM byte at 2 cycles (also caught by
+  `test_hd6309_behaviour`); W not stacked in native mode (likewise);
+  CMPR to CC leaving the comparison's flags; a TFM's first byte reading
+  the lines now rather than before it; DIVD leaving $FE in M.
+- The firmware, development, release and UART0 builds, clean. At tier 2
+  the bench image's `.data`, which holds what is copied to SRAM, grows
+  from 45,860 to 106,164 bytes: `hd6309_run` 33,128, its `page2` 11,706
+  and `page3` 8,842, beside the 6809's 31,862, 4,960 and 3,260. DIVD and
+  DIVQ are left in flash.
+
+**Not checked:** the bench image on the board, which would give the
+6309's host cycles per instruction (`tools/board-run.sh bench 120`); the
+cycle tables row by row against the datasheet; MAME's 6309 as a second
+opinion.
+
 ## M0: the skeleton
 
 On branch `claude/project-thread-97532n`, 2026-12-04 (`design.md` §6).
