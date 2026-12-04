@@ -40,7 +40,9 @@ CMake 3.28; Arm GNU 13.2.Rel1 and Pico SDK 2.3.1, as CI pins):
 - The host build under `-Wall -Wextra -Werror`, strict C11: four tests
   pass (`test_skeleton`, `test_mc6809_behaviour`, `test_bench`,
   `test_mc6821`), and `test_mc6809_oracle` **skipped**, because the
-  container's proxy refused XRoar's server. CI runs it.
+  container's proxy refused XRoar's server. In CI on the same commit
+  (`de3d324`, 2026-12-04), with XRoar 1.13's checkout, all five passed,
+  the oracle in 1.6 s, and both firmware builds succeeded.
 - `test_bench`'s cycle and instruction counts equal pico-coco's for the
   same programs (`bench.h` unchanged).
 - A planted bug, LSRA at 3 cycles instead of 2 in `cycles_p1`: `test_bench`
