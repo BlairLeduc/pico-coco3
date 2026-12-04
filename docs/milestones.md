@@ -7,7 +7,7 @@ file keeps the record (EL §14.3).
 ## M0: the skeleton
 
 On branch `claude/project-thread-97532n`, 2026-12-04 (`design.md` §6).
-**Built and checked on the host; not yet checked on the board.**
+**Built and checked on the host, and checked on the board, 2026-12-04.**
 
 Copied from pico-coco's `main` at `46b87ff` (its v1.0 release), renamed
 `PICO_COCO_` → `PICO_COCO3_`, `COCO_` → `COCO3_` and `coco_` → `coco3_`,
@@ -54,9 +54,32 @@ CMake 3.28; Arm GNU 13.2.Rel1 and Pico SDK 2.3.1, as CI pins):
   text and 1,136 bss (release 22,328 and 1,120); the bench 72,540 and
   70,316.
 
-**Not checked:** anything on the board. `tools/board-run.sh` (added
-2026-12-04) does the device step in one command. The step is: flash
-`build/uart0/pico-coco3.elf` on the Plus 2 W and read the banner (clk_sys
-300 MHz, rail ~1,200 mV, flash QMI divider 6) and the PSRAM's passes (8 MB,
-0 bad words, m1 timing with divider 3 and RX delay 3), warm, for a few
-minutes; and the bench image, whose counts must print `=`.
+**Checked on the board, 2026-12-04**, on the owner's PicoCalc with its
+Pimoroni Pico Plus 2 W (RP2350B rev 2, module id 7458DC82A89AAC12) through
+the Debug Probe, UART0 on GP2/GP3, firmware at `07a6370`, each image run
+for 120 s with `tools/board-run.sh` from a Mac. Logs in `out/board/`
+(gitignored): `pico-coco3-20261204-170257.log` and
+`pico-coco3-bench-20261204-170531.log`.
+
+- The banner: clk_sys and clk_peri 300,000,000 Hz, core rail ~1,200 mV,
+  flash QMI clkdiv 6 with rxdelay 4 (50,000 kHz), SRAM tier 2, no warning.
+- The PSRAM: 13 passes, every one ok, 8,388,608 bytes and 0 bad words,
+  34,610-34,644 µs a pass, m1 timing `0x604a4303` throughout, which is
+  clkdiv 3 and rxdelay 3. The die went from 17 °C at the first pass to
+  20 °C by the eighth and held there; the board was cool, so this is not
+  the warm soak the step asked for.
+- The bench (its banner reads `07a6370-dirty`: the tree held only the
+  `board-run.sh` fix below, no firmware source changed): 89 passes, all
+  177 result lines `= host`. basic: 8,960,403 guest cycles, 2,118,076
+  instructions in 637,227 µs, 90.3 host cycles per instruction (4.230
+  guest cycles per instruction), core 0 at 6.4 % for a 0.8949 MHz guest;
+  mix: 1,760,687 instructions in 709,726 µs, 120.9 host cycles per
+  instruction (5.089), core 0 at 7.1 %. Times vary by 1 µs between
+  passes. The die read 20-21 °C.
+- `tools/board-run.sh` needed one fix on its first run on a Mac: the
+  capture begins with NUL bytes from the UART, so `grep` called the log
+  binary, printed no lines and could not see a `FAILED`. It now greps
+  with `-a`.
+
+**Not checked:** the PSRAM warm, for more than two minutes; the bench
+with its RAM in PSRAM (`design.md` §4, run in pico-coco).

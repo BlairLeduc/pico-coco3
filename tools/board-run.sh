@@ -52,12 +52,13 @@ wait "$logger" || true
 
 echo
 echo "board-run.sh: $log"
-# The banner, and the lines each image reports by.
-grep -E 'pico-coco3 —|clocks|flash, core|firmware|WARNING|psram pass|bench ' "$log" || {
+# The banner, and the lines each image reports by. -a: the capture often
+# starts with NUL bytes from the UART, and grep would call the log binary.
+grep -aE 'pico-coco3 —|clocks|flash, core|firmware|WARNING|psram pass|bench ' "$log" || {
     echo "board-run.sh: nothing recognisable in the log; is the probe's UART on GP2/GP3?" >&2
     exit 1
 }
-if grep -qE 'FAILED|NOT =|WARNING' "$log"; then
+if grep -aqE 'FAILED|NOT =|WARNING' "$log"; then
     echo "board-run.sh: FAILED, see above" >&2
     exit 1
 fi
