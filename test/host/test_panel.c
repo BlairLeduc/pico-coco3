@@ -240,6 +240,50 @@ int main(void) {
         CHECK(fringe == 0, "alternating ticks: %u pixels fringed (%04X against %04X)", fringe,
               b[100], a[100]);
         CHECK(strcmp(panel_view_name(PANEL_SUB_BGR), "sub-pixel, BGR") == 0, "names");
+
+        /* The closed form against the definition (panel.c): stripes over
+         * thirds of the two ticks, filtered (1, 2, 3, 2, 1), on random
+         * 640-wide lines of four colours, away from the line's ends. */
+        l->vres = 0x1D;                               /* HRES 7, CRES 1: 640x4 */
+        l->nbytes = (uint8_t)video_line_bytes(0, l->vmode, l->vres, 0, 0);
+        uint32_t seed = 12345u;
+        unsigned off = 0;
+        for (unsigned trial = 0; trial < 40; trial++) {
+            for (unsigned i = 0; i < 16; i++) {
+                seed = seed * 1103515245u + 12345u;
+                l->palette[i] = (uint8_t)((seed >> 16) & 63u);
+            }
+            for (unsigned i = 0; i < l->nbytes; i++) {
+                seed = seed * 1103515245u + 12345u;
+                l->data[i] = (uint8_t)(seed >> 16);
+                if (trial & 1u) l->data[i] &= 0x11u;  /* runs of one colour too */
+            }
+            unsigned view = trial % 4u < 2u ? PANEL_SUB_RGB : PANEL_SUB_BGR;
+            ROW(view, b);
+            video_render(l, ticks);
+            static unsigned in[3][960];
+            for (unsigned x = 0; x < 320; x++)
+                for (unsigned c = 0; c < 3; c++) {
+                    unsigned g0 = q.gun[ticks[2 * x] & 63][c], g1 = q.gun[ticks[2 * x + 1] & 63][c];
+                    in[c][3 * x] = 2 * g0;
+                    in[c][3 * x + 1] = g0 + g1;
+                    in[c][3 * x + 2] = 2 * g1;
+                }
+            for (unsigned x = 1; x + 1 < 320; x++) {
+                unsigned v[3];
+                for (unsigned m = 0; m < 3; m++) {
+                    unsigned c = view == PANEL_SUB_BGR ? 2 - m : m;
+                    static const unsigned w5[5] = { 1, 2, 3, 2, 1 };
+                    unsigned acc = 0;
+                    for (int j = -2; j <= 2; j++) acc += w5[j + 2] * in[c][3 * x + m + j];
+                    v[c] = (acc + 9) / 18;
+                }
+                uint16_t want = RGB565(v[0], v[1], v[2]);
+                if (b[x] != want && !off++)
+                    fprintf(stderr, "trial %u x %u: %04X, want %04X\n", trial, x, b[x], want);
+            }
+        }
+        CHECK(off == 0, "the closed form differs from the stripes in %u pixels", off);
     }
 
     TEST_DONE();

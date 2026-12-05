@@ -50,10 +50,9 @@ typedef struct {
     /* Each row as last planned: its line's hash, 0 for a black row. */
     bool     valid;
     uint32_t hash[COCO3_PANEL_H];
-    /* Scratch for panel_row, here rather than on core 1's 2 KB stack:
-     * a line's ticks, and each gun's intensity over each stripe. */
+    /* Scratch for panel_row, a line's ticks, here rather than on core
+     * 1's 2 KB stack. */
     uint8_t  px[COCO3_VIDEO_WIDTH];
-    uint16_t in[3][3u * COCO3_PANEL_W];
 } panel_t;
 
 void panel_init(panel_t *p);

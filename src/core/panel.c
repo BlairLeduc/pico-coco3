@@ -92,35 +92,39 @@ unsigned panel_plan(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H
 /* By sub-pixel (panel.h): stripe s of the line's 960, s = 3x + m, sits
  * over ticks [2s/3, 2s/3 + 2/3): the first of pixel x's two ticks, half
  * of each, or the second. Each stripe takes its own gun's intensity
- * there, filtered over the five stripes about it. */
-static void subpixel_row(panel_t *p, const uint8_t px[COCO3_VIDEO_WIDTH],
+ * there, filtered (1, 2, 3, 2, 1) over the five stripes about it. Worked
+ * through, the five stripes reach the ticks t - 2 to t + 3 about pixel
+ * x's first tick t, and the left-hand stripe is (1, 5, 8, 4, 0, 0)/18
+ * of them, the middle (0, 2, 7, 7, 2, 0)/18 and the right-hand
+ * (0, 0, 4, 8, 5, 1)/18; ticks past the line's ends are its end ticks.
+ * Where those six ticks are one colour, the pixel is that colour, as
+ * the filter would make it. */
+static void subpixel_row(const panel_t *p, const uint8_t px[COCO3_VIDEO_WIDTH],
                          uint16_t out[COCO3_PANEL_W]) {
-    static const uint8_t order[2][3] = { { 0, 1, 2 }, { 2, 1, 0 } };
-    const uint8_t *ord = order[p->view == PANEL_SUB_BGR];
-    /* Each gun's intensity, doubled, over each stripe. */
-    uint16_t (*in)[3u * COCO3_PANEL_W] = p->in;
+    static const uint8_t w[3][6] = {
+        { 1, 5, 8, 4, 0, 0 }, { 0, 2, 7, 7, 2, 0 }, { 0, 0, 4, 8, 5, 1 },
+    };
+    const bool bgr = p->view == PANEL_SUB_BGR;
+    const int last = (int)COCO3_VIDEO_WIDTH - 1;
     for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
-        const uint8_t *a = p->gun[px[2u * x] & 63u], *b = p->gun[px[2u * x + 1u] & 63u];
-        for (unsigned c = 0; c < 3u; c++) {
-            in[c][3u * x] = (uint16_t)(2u * a[c]);
-            in[c][3u * x + 1u] = (uint16_t)(a[c] + b[c]);
-            in[c][3u * x + 2u] = (uint16_t)(2u * b[c]);
+        int t = 2 * (int)x;
+        uint8_t c[6];
+        bool same = true;
+        for (int j = 0; j < 6; j++) {
+            int k = t - 2 + j;
+            c[j] = px[k < 0 ? 0 : k > last ? last : k] & 63u;
+            same = same && c[j] == c[0];
         }
-    }
-    const int last = 3 * (int)COCO3_PANEL_W - 1;
-    for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
+        if (same) {
+            out[x] = p->pair[c[0]][c[0]];
+            continue;
+        }
         unsigned v[3];
         for (unsigned m = 0; m < 3u; m++) {
-            unsigned c = ord[m];
-            int s0 = 3 * (int)x + (int)m;
-            static const uint8_t w[5] = { 1, 2, 3, 2, 1 };
+            unsigned g = bgr ? 2u - m : m;   /* the gun of stripe m */
             unsigned acc = 0;
-            for (int j = -2; j <= 2; j++) {
-                int s = s0 + j;
-                s = s < 0 ? 0 : s > last ? last : s;
-                acc += w[j + 2] * in[c][s];
-            }
-            v[c] = (acc + 9u) / 18u;   /* the weights' 9, the doubling's 2 */
+            for (unsigned j = 0; j < 6u; j++) acc += w[m][j] * p->gun[c[j]][g];
+            v[g] = (acc + 9u) / 18u;
         }
         out[x] = RGB565(v[0], v[1], v[2]);
     }
