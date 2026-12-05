@@ -7,7 +7,8 @@ file keeps the record (EL §14.3).
 ## M1: the HD6309
 
 On branch `claude/project-thread-97532n`, 2026-12-04 (`design.md` §6).
-**Built and checked on the host, 2026-12-04. Not yet run on the board.**
+**Built and checked on the host, and the bench checked on the board,
+2026-12-04.**
 
 - `src/core/hd6309.c` builds `mc6809.c` again with `COCO3_HD6309` set:
   `hd6309_run`, `hd6309_step` and `hd6309_reset` over the same
@@ -61,10 +62,42 @@ the GitHub mirror `stahta01/xroar`, which holds the pinned commit
   and `page3` 8,842, beside the 6809's 31,862, 4,960 and 3,260. DIVD and
   DIVQ are left in flash.
 
-**Not checked:** the bench image on the board, which would give the
-6309's host cycles per instruction (`tools/board-run.sh bench 120`); the
-cycle tables row by row against the datasheet; MAME's 6309 as a second
-opinion.
+**Checked on the board, 2026-12-04**, on the owner's
+PicoCalc with its Pimoroni Pico Plus 2 W (module id 7458DC82A89AAC12),
+the bench image at `cf02815` run for 120 s with `tools/board-run.sh bench
+120` from a Mac. Log in `out/board/` (gitignored):
+`pico-coco3-bench-20261204-185625.log`. The
+banner as M0's: 300 MHz, ~1,200 mV, SRAM tier 2. The image is 138,888
+bytes of text, no data and 70,332 of bss by `arm-none-eabi-size`.
+
+- 28 passes, the last cut short by the capture: all 164 result lines
+  `= host`, no warning. The counts on every pass are the host's above.
+  Times vary by 1 µs between passes (up to 10 µs on the first). The die
+  read 20-21 °C.
+
+| Run | µs | Host cycles per instruction | Core 0 at 0.8949 MHz |
+|---|---|---|---|
+| basic (MC6809) | 643,879 | 91.2 | 6.4 % |
+| mix (MC6809) | 710,138 | 121.0 | 7.1 % |
+| basic e | 662,365 | 93.8 | 6.6 % |
+| mix e | 718,237 | 122.4 | 7.2 % |
+| basic n | 775,875 | 93.8 | 7.7 % |
+| mix n | 846,863 | 122.4 | 8.5 % |
+
+- The 6309 in emulation mode runs the same instructions as the 6809 2.9 %
+  slower on basic and 1.1 % on the mix. In native mode the cost per
+  instruction is emulation mode's; it takes longer only because native
+  mode fits about 17 % more instructions into the same guest time. At
+  1.79 MHz the worst, mix n, would be about 17 % of core 0.
+- The MC6809's runs are 1.0 % slower on basic than M0's (637,227 µs,
+  90.3 host cycles per instruction) and 0.06 % on the mix, though its
+  instructions are unchanged but for the struct's offsets. A layout
+  effect in SRAM or flash is the likeliest cause; not chased.
+- The image printed no PSRAM line of its own: the bench does not check
+  it, and the one line before the banner is the previous image's.
+
+**Not checked:** the cycle tables row by row against the datasheet;
+MAME's 6309 as a second opinion; the 6809's 1 % on basic against M0.
 
 ## M0: the skeleton
 
