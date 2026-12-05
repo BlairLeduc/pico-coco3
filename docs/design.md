@@ -401,12 +401,15 @@ pixel the average of two ticks, through a table of the 64 by 64 pairs
 rows whose line changed sent, found by a hash of the line (a border
 line by its kind and colour alone, since its row counter, blink and
 palette move each field and are not drawn). Beside the average, at the
-owner's asking, two sub-pixel views for the 640-wide lines, by the
-stripes' order on the glass, RGB or BGR: each stripe takes the third of
+owner's asking, a sub-pixel view for the 640-wide lines, by the
+panel's stripes (red, green, blue from the left, §7): each stripe takes the third of
 its pixel's two ticks it sits over, filtered (1, 2, 3, 2, 1) across five
 stripes, which works through to six weights on the ticks about the
 pixel; a line whose tick pairs are all equal stays 1:1, and Alt+V steps
-the view. The keyboard's layer comes with its test, Ctrl as the CoCo 3's
+the view. The owner looked at both and chose averaged as the default,
+2026-12-05, the sub-pixel view kept behind Alt+V since which pleases
+more may depend on what is shown; a BGR view, tried while the order was
+unknown, was dropped. The keyboard's layer comes with its test, Ctrl as the CoCo 3's
 CTRL and F1 and F2 as its own, the joysticks into `coco3.c`. Audio, the
 menu, settings, cartridges and disks are later milestones'. Measured on
 the Plus 2 W at 300 MHz (`docs/milestones.md`): core 0 at most 57 % of
@@ -447,5 +450,5 @@ the host harness) before it becomes a constant:
 | The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4); XRoar's source for it not checked | Medium |
 | A line's bytes are fetched at its HBORD point and a write in mid-line splits it | XRoar renders the active area up to each register write and at HBORD; this core takes the whole line at HBORD (M4), so a mid-line change is a line late | Medium |
 | The CoCo 3's ALT, CTRL, F1 and F2 at row 6, columns 3 to 6 of the matrix | XRoar's `dkbd.h`, scan codes $33-$36 as row × 8 + column; followed (M5). Not checked against a schematic | Medium |
-| The PicoCalc's panel has its stripes in RGB order | Not known: both orders are offered for the owner to look at (M5) | Low |
+| The PicoCalc's panel has its stripes in RGB order | The owner's close-up photographs of the Plus 2 W's panel, 2026-12-05: red, green, blue from the left across the glass and at its edge, and text crisp by the RGB filter where BGR fringed (M5) | High |
 | pico-coco's key replay timings suit Super Extended BASIC | Taken from pico-coco unchanged (M5); typing over the UART works, not swept here | Low |

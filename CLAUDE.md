@@ -26,7 +26,7 @@ drawn by `src/core/video.c`, held to XRoar's GIME tick for tick by
 `test_video_oracle`; `tools/coco3-shot.c` writes a field as an image.
 On the board (M5), core 1 finds the ROM in `/coco/roms/` on the card by
 SHA-1 and presents each field's changed rows through `src/core/panel.c`
-(640 ticks averaged to 320 and centred, or by sub-pixel, Alt+V), while
+(640 ticks averaged to 320 and centred, or by the panel's RGB stripes, Alt+V), while
 core 0 runs the guest at 0.89 or 1.79 MHz from 128 KB of SRAM, under the
 60 % gate. Guest facts in `design.md` are from
 memory until §7 says how they were settled.

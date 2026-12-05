@@ -16,9 +16,9 @@ On branch `claude/m5-board-1796477618`, 2026-12-05 (`design.md` §6).
   presents the rows that changed; `core0.c` runs the guest a field at a
   time on the timer and logs its load every five seconds.
 - `src/core/panel.c`: tick pairs averaged to 320 (D11), the active area
-  centred, dirty rows by a hash of the line, and two sub-pixel views for
-  640-wide lines (RGB and BGR) beside the average, stepped by Alt+V or
-  GS over the UART. The view and the filter are in SRAM with
+  centred, dirty rows by a hash of the line, and a sub-pixel view for
+  640-wide lines beside the average, stepped by Alt+V or GS over the
+  UART; averaged is the default, by the owner's choice. The view and the filter are in SRAM with
   `video_render`.
 - `src/core/keymatrix.c`, the PicoCalc's map and the layouts, from
   pico-coco with `test_keymap`: Ctrl as CTRL, F1 and F2 the CoCo 3's
@@ -49,15 +49,17 @@ scrolling 80 columns: 32 % of wall averaged; 48 % by sub-pixel, dropping
 worked through and moved to SRAM). All seventeen host tests pass on the
 Mac with the ROM; the real ROM's traces agree with XRoar's for 600
 fields on the 6809 and 6309 (2,193,658 instructions). The owner looked
-at the panel: the 640-wide screen centred and legible averaged.
+at the panel: the 640-wide screen centred and legible averaged. With
+both orders on offer, the owner's close-ups showed the panel's stripes
+run red, green, blue, the RGB filter crisp and the BGR one fringed; the
+BGR view was then dropped.
 
 Planted bugs, one at a time, each caught: the pair table's average, the
 line hash ignoring the bytes, the CTRL key's column, a byte of the
 ROM's digest, the border hashed by its row counter, a filter weight,
 the BGR view's order, a weight of the closed form.
 
-**Not checked:** which stripe order the panel has (both views offered
-for the owner); why a prompt at rest still sends about 12 rows a field
+**Not checked:** why a prompt at rest still sends about 12 rows a field
 (likely the cursor's blink); 512 KB in PSRAM (M6) with the presenter's
 contention; the Plus 2; key replay timings swept on Super Extended BASIC.
 The heartbeat's key count covers the PicoCalc's keyboard only, not the

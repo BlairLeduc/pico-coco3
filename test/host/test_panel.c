@@ -205,13 +205,11 @@ int main(void) {
         ROW(PANEL_AVERAGE, a);
         ROW(PANEL_SUB_RGB, b);
         CHECK(memcmp(a, b, sizeof a) == 0, "equal pairs: the RGB view differs");
-        ROW(PANEL_SUB_BGR, b);
-        CHECK(memcmp(a, b, sizeof a) == 0, "equal pairs: the BGR view differs");
 
         /* One white tick, the first or the second of pixel 160's: the
          * average cannot tell them apart; by sub-pixel, the first leans
          * to the left-hand stripe's gun and the second to the right's. */
-        uint16_t first[3], second[3];
+        uint16_t first[2], second[2];
         for (unsigned t = 0; t < 2; t++) {
             memset(l->data, 0, l->nbytes);
             l->data[40] = t ? 0x40u : 0x80u;          /* tick 320 or 321 */
@@ -220,15 +218,11 @@ int main(void) {
             second[0] = a[160];
             ROW(PANEL_SUB_RGB, b);
             (t ? second : first)[1] = b[160];
-            ROW(PANEL_SUB_BGR, b);
-            (t ? second : first)[2] = b[160];
         }
         CHECK(first[0] == second[0], "the average told the ticks apart");
         CHECK(first[1] != second[1], "RGB: the two ticks drew the same");
         CHECK(R5(first[1]) > B5(first[1]) && B5(second[1]) > R5(second[1]),
               "RGB: the first tick red-leaning %04X, the second blue %04X", first[1], second[1]);
-        CHECK(B5(first[2]) > R5(first[2]) && R5(second[2]) > B5(second[2]),
-              "BGR: the first tick blue-leaning %04X, the second red %04X", first[2], second[2]);
 
         /* Ticks alternating white and black: by sub-pixel, the filter
          * leaves a neutral grey, the average's (no fringe in the plain). */
@@ -239,7 +233,10 @@ int main(void) {
         for (unsigned x = 1; x + 1 < COCO3_PANEL_W; x++) fringe += b[x] != a[x];
         CHECK(fringe == 0, "alternating ticks: %u pixels fringed (%04X against %04X)", fringe,
               b[100], a[100]);
-        CHECK(strcmp(panel_view_name(PANEL_SUB_BGR), "sub-pixel, BGR") == 0, "names");
+        CHECK(strcmp(panel_view_name(PANEL_SUB_RGB), "sub-pixel, RGB") == 0, "names");
+        CHECK(strcmp(panel_view_name(PANEL_AVERAGE), "averaged") == 0, "names");
+        panel_set_view(&q, PANEL_VIEWS);
+        CHECK(q.view == PANEL_AVERAGE, "a view out of range: %u, not averaged", q.view);
 
         /* The closed form against the definition (panel.c): stripes over
          * thirds of the two ticks, filtered (1, 2, 3, 2, 1), on random
@@ -258,8 +255,7 @@ int main(void) {
                 l->data[i] = (uint8_t)(seed >> 16);
                 if (trial & 1u) l->data[i] &= 0x11u;  /* runs of one colour too */
             }
-            unsigned view = trial % 4u < 2u ? PANEL_SUB_RGB : PANEL_SUB_BGR;
-            ROW(view, b);
+            ROW(PANEL_SUB_RGB, b);
             video_render(l, ticks);
             static unsigned in[3][960];
             for (unsigned x = 0; x < 320; x++)
@@ -272,7 +268,7 @@ int main(void) {
             for (unsigned x = 1; x + 1 < 320; x++) {
                 unsigned v[3];
                 for (unsigned m = 0; m < 3; m++) {
-                    unsigned c = view == PANEL_SUB_BGR ? 2 - m : m;
+                    unsigned c = m;
                     static const unsigned w5[5] = { 1, 2, 3, 2, 1 };
                     unsigned acc = 0;
                     for (int j = -2; j <= 2; j++) acc += w5[j + 2] * in[c][3 * x + m + j];

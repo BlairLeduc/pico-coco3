@@ -34,7 +34,6 @@ void panel_set_view(panel_t *p, unsigned view) {
 const char *panel_view_name(unsigned view) {
     switch (view) {
     case PANEL_SUB_RGB: return "sub-pixel, RGB";
-    case PANEL_SUB_BGR: return "sub-pixel, BGR";
     default:            return "averaged";
     }
 }
@@ -103,7 +102,6 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
  * the filter would make it. */
 static void COCO3_HOT2(subpixel_row)(const panel_t *p, const uint8_t px[COCO3_VIDEO_WIDTH],
                                      uint16_t out[COCO3_PANEL_W]) {
-    const bool bgr = p->view == PANEL_SUB_BGR;
     const uint8_t (*gun)[3] = p->gun;
     /* The six ticks t - 2 to t + 3 slide on by two a pixel. */
     uint8_t c0 = px[0] & 63u, c1 = c0, c2 = px[0] & 63u, c3 = px[1] & 63u;
@@ -121,15 +119,14 @@ static void COCO3_HOT2(subpixel_row)(const panel_t *p, const uint8_t px[COCO3_VI
         }
         const uint8_t *g0 = gun[c0], *g1 = gun[c1], *g2 = gun[c2];
         const uint8_t *g3 = gun[c3], *g4 = gun[c4], *g5 = gun[c5];
-        unsigned gl = bgr ? 2u : 0u, gr = bgr ? 0u : 2u;   /* the outer stripes' guns */
-        unsigned left = g0[gl] + 5u * g1[gl] + 8u * g2[gl] + 4u * g3[gl];
+        unsigned left = g0[0] + 5u * g1[0] + 8u * g2[0] + 4u * g3[0];
         unsigned mid = 2u * g1[1] + 7u * (g2[1] + g3[1]) + 2u * g4[1];
-        unsigned right = 4u * g2[gr] + 8u * g3[gr] + 5u * g4[gr] + g5[gr];
+        unsigned right = 4u * g2[2] + 8u * g3[2] + 5u * g4[2] + g5[2];
         /* (acc + 9) / 18, exactly for every acc up to 18 x 255. */
         unsigned vl = ((left + 9u) * 3641u) >> 16;
         unsigned vm = ((mid + 9u) * 3641u) >> 16;
         unsigned vr = ((right + 9u) * 3641u) >> 16;
-        out[x] = bgr ? RGB565(vr, vm, vl) : RGB565(vl, vm, vr);
+        out[x] = RGB565(vl, vm, vr);
     }
 }
 

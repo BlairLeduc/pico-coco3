@@ -34,9 +34,9 @@
 
 /* How a 640-wide line is brought to 320 (panel_set_view). */
 #define PANEL_AVERAGE    0u   /* each pair of ticks averaged (D11)      */
-#define PANEL_SUB_RGB    1u   /* by sub-pixel, red stripe leftmost      */
-#define PANEL_SUB_BGR    2u   /* by sub-pixel, blue stripe leftmost     */
-#define PANEL_VIEWS      3u
+#define PANEL_SUB_RGB    1u   /* by sub-pixel: the panel's stripes run   */
+                              /* red, green, blue (design.md §7)         */
+#define PANEL_VIEWS      2u
 
 typedef struct {
     uint8_t  view;
