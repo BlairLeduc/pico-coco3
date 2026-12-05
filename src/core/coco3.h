@@ -6,8 +6,8 @@
  * and the run loop that times them in oscillator ticks, with the GIME's
  * HS and FS on the PIA0 lines that BASIC counts, and the GIME's own
  * interrupts and timer (M3). Its picture is M4, and the cartridge port
- * with the RS-DOS controller M7 (cart.h); the tape and the sound are the
- * milestones after (design.md §6).
+ * with the RS-DOS controller M7 (cart.h), and the sound bus heard M8
+ * (pcm.h); the tape is not yet placed (design.md §6).
  *
  * The bus's slow path is bus.c's, and it decodes this machine. A host
  * test or the bench that runs the CPU alone on its own memory supplies
@@ -28,6 +28,7 @@
 #include <stdint.h>
 
 #include "cart.h"
+#include "pcm.h"
 #include "config.h"
 #include "gime.h"
 #include "mc6809.h"
@@ -143,10 +144,16 @@ typedef struct coco3_s {
     uint64_t due_first;        /* the first of them, UINT64_MAX for none,
                                 * or 0 to work it out; not state         */
 
-    /* The sound bus's level, to COCO3_SOUND_LEVEL_MAX, for PB1's feedback,
-     * and whether XRoar's sound has fed it back yet (coco3.c). */
+    /* The sound bus's level, to COCO3_SOUND_LEVEL_MAX, for PB1's feedback
+     * and the PCM, whether XRoar's sound has fed it back yet, and how often
+     * it has moved since power-on (coco3.c). */
     uint32_t sound_level;
     bool     sound_fed;
+    uint32_t sound_edges;
+
+    /* The sound bus as PCM, for the port to drain after each field
+     * (coco3_audio_drain). Not the machine's state: RESET leaves it. */
+    pcm_t    pcm;
 
     uint32_t ram_mask;         /* RAM's size less one                     */
     bool     rom_present;
@@ -183,6 +190,11 @@ bool     coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len);
 /* The cartridge's ROM onto CTS (cart.h): for the RS-DOS controller,
  * Disk BASIC's 8 KB. False if it is empty or larger than 16 KB. */
 bool     coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len);
+
+/* Another RAM and CPU for the next power-on (design.md §6 M8), the ROMs
+ * and cartridge as they were loaded: call coco3_power_on next. The RAM
+ * is the caller's still, and must hold ram_k KB. */
+void     coco3_reconfigure(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu);
 
 /* RAM cleared (CoCo §13.3), then RESET. */
 void     coco3_power_on(coco3_t *m);
@@ -240,6 +252,15 @@ unsigned coco3_joystick_place(const coco3_t *m, unsigned stick, unsigned axis);
  * struct and the RAM (CoCo §6, EL §2.2). dst keeps its own RAM, which
  * takes src's bytes and must be as large. */
 void     coco3_copy(coco3_t *dst, const coco3_t *src);
+
+/* The sound (CoCo §10): the sample rate as the exact fraction
+ * rate_num / rate_den Hz, from the port's PWM (audio_rate), what is
+ * waiting kept; and up to `max` signed 16-bit samples drained, oldest
+ * first, returning how many. coco3_init starts at the nominal rate
+ * (COCO3_AUDIO_RATE_NUM / _DEN); the samples run to the last field's
+ * end. */
+void     coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den);
+size_t   coco3_audio_drain(coco3_t *m, int16_t *dst, size_t max);
 
 /* The slow path's decode, for bus.c. */
 uint8_t  coco3_slow_read(coco3_t *m, uint16_t a);

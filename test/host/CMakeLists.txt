@@ -14,6 +14,10 @@ set(PICO_COCO3_HOST_TESTS
     test_video
     test_keymap
     test_panel
+    test_audio
+    test_pwmshape
+    test_settings
+    test_dirlist
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})
@@ -149,3 +153,33 @@ foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle)
     add_test(NAME ${t} COMMAND ${t})
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
 endforeach()
+
+# BASIC's own sounds against the model (design.md §6 M8), on the owner's ROM.
+add_executable(test_audio_rom test_audio_rom.c guest3.c)
+target_link_libraries(test_audio_rom PRIVATE pico_coco3_core m)
+target_include_directories(test_audio_rom PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_audio_rom PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_audio_rom PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_audio_rom COMMAND test_audio_rom)
+set_tests_properties(test_audio_rom PROPERTIES SKIP_RETURN_CODE 77)
+
+# The drives' sounds (design.md §6 M8): the voice and the machine run
+# everywhere, Disk BASIC's DIR where guest3.c finds both ROMs.
+add_executable(test_drivesnd test_drivesnd.c guest3.c)
+target_link_libraries(test_drivesnd PRIVATE pico_coco3_core m)
+target_include_directories(test_drivesnd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_drivesnd PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_drivesnd PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_drivesnd COMMAND test_drivesnd)
+set_tests_properties(test_drivesnd PROPERTIES SKIP_RETURN_CODE 77)
+
+# The port's audio path, heard (design.md §6 M8): src/port/audio.c itself,
+# built against sdk_sim/'s stand-ins for the SDK, whose DMA reads the ring
+# as the hardware does and hands every word to a sink.
+add_executable(test_audio_port test_audio_port.c ${PROJECT_SOURCE_DIR}/src/port/audio.c
+    sdk_sim/sdk_sim.c)
+target_link_libraries(test_audio_port PRIVATE pico_coco3_core m)
+target_include_directories(test_audio_port BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sdk_sim
+    ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/port)
+target_compile_options(test_audio_port PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_audio_port COMMAND test_audio_port)

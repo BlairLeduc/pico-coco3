@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "roms.h"
+#include "settings.h"
 #include "video.h"
 
 /* Three frames: one core 0 fills, one core 1 shows, and the newest
@@ -76,8 +77,43 @@ extern boot_report_t g_boot;
 void handoff_boot_done(void);
 
 /* How core 1 draws 640-wide lines (panel.h's PANEL_ views): core 0's
- * Alt+V or the UART's GS steps it, core 1 takes it before a present. */
+ * Alt+V or the UART's GS steps it, and after the menu core 0 sets it
+ * from g_ui; core 1 takes it before a present. */
 extern volatile uint8_t g_view;
+
+/* The settings in force, and what the menu asks of core 0, which applies
+ * it when it has the machine back (EL §2.5; design.md §6 M8). Core 1
+ * fills `set` from the card before g_c1.ready, and changes it only while
+ * the guest is parked for the menu; core 0 reads it after. ram_k and cpu
+ * are the machine's as it last powered on, core 0's, for the menu to
+ * show what a hard reset would change. */
+typedef struct {
+    settings_t  set;
+    bool        reset;      /* the RESET line                            */
+    bool        power;      /* off and on, with set's RAM and CPU        */
+    unsigned    ram_k;      /* running                                   */
+    coco3_cpu_t cpu;
+} ui_t;
+
+extern ui_t g_ui;
+
+/* The guest parked for the menu or pause (design.md §6 M8), as
+ * pico-coco's park (CoCo §6): core 0, between two fields, names the
+ * machine, the page and whether Alt was down, and then sets `why`; from
+ * then on the machine and the keyboard are core 1's, until core 1 writes
+ * PARK_NONE back. Core 0 keeps the audio queue fed with silence
+ * meanwhile, and passes the UART's bytes on as keys (kbd_push_uart). */
+#define PARK_NONE  0u
+#define PARK_MENU  1u   /* Alt+M, Alt+H or a function key              */
+#define PARK_PAUSE 2u   /* Alt+P                                       */
+typedef struct {
+    struct coco3_s  *m;
+    unsigned         page;   /* KM_PAGE_ (keymatrix.h)                 */
+    bool             alt;
+    volatile uint8_t why;
+} park_job_t;
+
+extern park_job_t g_park;
 
 /* A track for the disk controller (dskio.h, design.md §6 M7): core 0,
  * between two fields, names its machine and sets `pending`, and waits;

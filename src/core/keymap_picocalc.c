@@ -193,12 +193,12 @@ const keymap_t keymap_picocalc[] = {
     { 'O', 1, 0,            KM_ALT | KM_RESET },   /* off and on (§13.3) */
 
     /* F1 and F2 are the CoCo 3's (design.md §6 M5). The others open the
-     * menu at a page (CoCo §14) once there is one; the tape's and the
-     * disk's pages, which were F1 and F2's in pico-coco, are placed when
-     * it comes. F6, Shift+F1, takes a screenshot. */
+     * menu at a page (CoCo §14): F3 the disks', which was F2's in
+     * pico-coco, where this machine has no snapshots (design.md §6 M8);
+     * F4 and F5 Setup. F6, Shift+F1, takes a screenshot. */
     { PICOCALC_KEY_F1 + 0, CK_F1, 0 },
     { PICOCALC_KEY_F1 + 1, CK_F2, 0 },
-    { PICOCALC_KEY_F1 + 2, KM_PAGE_SNAPSHOT, 0, KM_MENU },
+    { PICOCALC_KEY_F1 + 2, KM_PAGE_DISC,     0, KM_MENU },
     { PICOCALC_KEY_F1 + 3, KM_PAGE_SETUP,    0, KM_MENU },
     { PICOCALC_KEY_F1 + 4, KM_PAGE_MACHINE,  0, KM_MENU },
     { PICOCALC_KEY_F6,     NOCELL,              KM_SHOT },

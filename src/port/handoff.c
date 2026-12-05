@@ -13,6 +13,8 @@ volatile core1_stats_t g_c1;
 boot_report_t g_boot;
 volatile uint8_t g_view;
 volatile disk_job_t g_disk;
+ui_t g_ui;
+park_job_t g_park;
 
 static spin_lock_t *s_lock;
 
@@ -20,6 +22,7 @@ void handoff_init(void) {
     s_lock = spin_lock_init(spin_lock_claim_unused(true));
     for (unsigned i = 0; i < POOL_FRAMES; i++) g_pool.state[i] = FREE;
     g_c1.sb_version = -1;
+    settings_default(&g_ui.set);
     g_boot.rom = (uint8_t *)&g_pool.buf[0];
     g_boot.disk_rom = g_boot.rom + COCO3_ROM_SIZE;
 }

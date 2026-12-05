@@ -169,10 +169,45 @@ static int test_reset(void) {
     return 0;
 }
 
+/* ---- another RAM and CPU (design.md §6 M8) ------------------------------- */
+
+/* LDW #$1234, STW $0300, BRA *: the HD6309's, which the MC6809E does not
+ * run as such. The ROM goes on running after coco3_reconfigure without
+ * being loaded again, as the menu's Hard reset needs. */
+static int test_reconfigure(void) {
+    base_rom();
+    PUT(0x8000, 0x10, 0x86, 0x12, 0x34,   /* LDW #$1234 */
+                0x10, 0xB7, 0x03, 0x00,   /* STW $0300  */
+                0x20, 0xFE);              /* BRA *      */
+    boot();
+    CHECK(m.ram_mask == COCO3_RAM_MAX - 1u, "512 KB to begin with");
+    coco3_run_field(&m);
+    /* Control: the MC6809E stores no $1234. */
+    int32_t at = coco3_ram_index(&m, 0x0300);
+    CHECK(at >= 0 && !(m.ram[at] == 0x12 && m.ram[at + 1] == 0x34), "the 6809 ran LDW");
+
+    coco3_reconfigure(&m, 128u, COCO3_CPU_6309);
+    coco3_power_on(&m);
+    CHECK(m.ram_mask == COCO3_RAM_SMALL - 1u && m.cfg.ram_k == 128u, "not 128 KB");
+    coco3_run_field(&m);
+    at = coco3_ram_index(&m, 0x0300);
+    CHECK(at >= 0 && m.ram[at] == 0x12 && m.ram[at + 1] == 0x34,
+          "the HD6309 did not store W: $%02X%02X", m.ram[at], m.ram[at + 1]);
+
+    coco3_reconfigure(&m, 512u, COCO3_CPU_6809);
+    coco3_power_on(&m);
+    CHECK(m.ram_mask == COCO3_RAM_MAX - 1u, "not 512 KB again");
+    CHECK(m.ram[at] == 0 && m.ram[at + 1] == 0, "power-on did not clear the RAM");
+    coco3_run_field(&m);
+    CHECK(!(m.ram[at] == 0x12 && m.ram[at + 1] == 0x34), "the 6809 again ran LDW");
+    return 0;
+}
+
 int main(void) {
     if (test_field()) return 1;
     if (test_lines()) return 1;
     if (test_hs_level()) return 1;
     if (test_reset()) return 1;
+    if (test_reconfigure()) return 1;
     TEST_DONE();
 }

@@ -281,6 +281,14 @@ on a run where it opened no file, because the compiler had inlined the
 static helpers that declare them into the job's frame, which reserved them
 all on entry. Made static, the same job, now hashing five files, peaked
 at 824 bytes.
+**Measured** on a Plus 2 W, 2026-12-05, the same toolchain: an emulator's
+menu on core 1, its FatFs objects already static, still reached
+**2,440 bytes** listing a folder, saving a settings file through a
+rename and drawing its pages with `snprintf`: the 2 KB had overflowed,
+unnoticed but for the paint, into the unused half of SCRATCH_X.
+`PICO_CORE1_STACK_SIZE=0x1000` gives core 1 the whole 4 KB of SCRATCH_X
+when nothing else is placed there; the linker puts the stack at
+`0x20080000`–`0x20081000`.
 
 ### 2.4 PSRAM — Plus 2 W only
 

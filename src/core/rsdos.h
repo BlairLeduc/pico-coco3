@@ -26,8 +26,9 @@
  * INTRQ high, and low as INTRQ falls: XRoar's rule.
  *
  * The motor bit is kept and not acted on: the disk turns whether or not
- * it is set, as XRoar has it (CoCo §12.4, CoCo §18). The drives' sounds are
- * the sound's milestone (design.md §6 M8).
+ * it is set, as XRoar has it (CoCo §12.4, CoCo §18), but for the drives'
+ * sounds, which it starts and stops, as do the WD1793's step pulses
+ * (drivesnd.h, design.md §6 M8).
  */
 #ifndef PICO_COCO3_RSDOS_H
 #define PICO_COCO3_RSDOS_H
@@ -107,6 +108,20 @@ bool coco3_disk_busy(const struct coco3_s *m);
 /* A written track in hand asked to go back now (wd_flush), for the port
  * to serve before a power-on, a disk changed or a state saved. */
 void coco3_disk_flush(struct coco3_s *m);
+
+/* The drives' sounds, the steps and the motor, on or off (drivesnd.h).
+ * Off by default, and after every coco3_init. */
+void coco3_disk_sounds(struct coco3_s *m, bool on);
+
+/* `n` samples of the drives' sounds alone, for the wait while core 1
+ * serves a track (core0.c): the guest is stopped, but the drive goes on
+ * turning, as a real one does while the CPU waits on its head. Guest
+ * time does not pass, so no step falls due that was not due already;
+ * the motor's level and the steps' rings go on, and the next field's
+ * samples follow from where these leave them. The guest's own sound is
+ * left out, as silence is what a wait plays. Zeros with the sounds off.
+ * Core 0, while core 1 serves the track, which never touches the PCM. */
+size_t coco3_disk_park_sound(struct coco3_s *m, int16_t *dst, size_t n);
 
 /* The drive whose head is loaded, for the status line, or -1. */
 int  coco3_disk_active(const struct coco3_s *m);

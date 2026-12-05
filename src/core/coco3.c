@@ -625,8 +625,8 @@ static uint8_t pia0b_pins(const coco3_t *m) {
  * XRoar's measured voltages, in hundredths of a volt (CoCo §10, §18: low),
  * which XRoar's coco3 shares. Index 0 the single bit disabled, 1 enabled
  * and low, 2 enabled and high; the sources are PIA0 CB2 and CA2 as a
- * number: the DAC, the tape, the cartridge and a fourth. Only PB1's
- * feedback uses it until the sound's milestone. */
+ * number: the DAC, the tape, the cartridge and a fourth. PB1's feedback
+ * reads it, and the PCM hears it (design.md §6 M8). */
 enum { SOURCE_DAC, SOURCE_TAPE, SOURCE_CART, SOURCE_NONE };
 static const uint16_t sound_gain[4][3] = {
     { 450u, 284u, 340u }, { 50u, 40u, 50u }, { 470u, 284u, 340u }, { 470u, 284u, 340u },
@@ -656,13 +656,30 @@ static uint32_t sound_level_now(const coco3_t *m) {
     return m->sound_level;
 }
 
-/* After a write that can move the bus. XRoar's sound updates, and feeds
- * PB1 back, at each FS rise and when the single bit or the multiplexer
- * is first enabled (CoCo §10). */
-static void update_sound(coco3_t *m) {
+/* After a write that can move the bus: the level, and the PCM's from
+ * the tick at the start of the writing instruction (EL §6.1). XRoar's
+ * sound updates, and feeds PB1 back, at each FS rise and when the single
+ * bit or the multiplexer is first enabled (CoCo §10). */
+static void COCO3_HOT1(update_sound)(coco3_t *m) {
     const mc6821_port_t *pb = &m->pia1.b;
     if ((pb->ddr & 0x02u) || cb2_level(pb)) m->sound_fed = true;
-    m->sound_level = sound_level_now(m);
+    uint32_t level = sound_level_now(m);
+    if (level == m->sound_level) return;
+    pcm_set_level(&m->pcm, (uint32_t)coco3_ticks(m), level);
+    m->sound_level = level;
+    m->sound_edges++;
+}
+
+void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
+    uint32_t now = (uint32_t)coco3_ticks(m);
+    pcm_advance(&m->pcm, now);
+    /* What is waiting and the DC blocker stay as they are, so the change
+     * makes no step. */
+    pcm_set_rate(&m->pcm, now, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, rate_num, rate_den);
+}
+
+size_t coco3_audio_drain(coco3_t *m, int16_t *dst, size_t max) {
+    return pcm_drain(&m->pcm, dst, max);
 }
 
 /* PIA1 port B: PB2 high where PIA0 drives PB6 high as an output (XRoar
@@ -790,7 +807,15 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     m->field_lines = COCO3_FIELD_LINES;
     joysticks_centre(m);
     mc6809_init(&m->cpu);
+    pcm_init(&m->pcm, 0, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, 0, 0);
     cart_init(m, cfg->cart);
+    map(m);
+}
+
+void coco3_reconfigure(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
+    m->cfg.ram_k = ram_k;
+    m->cfg.cpu = cpu;
+    m->ram_mask = (ram_k >= 512u ? COCO3_RAM_MAX : COCO3_RAM_SMALL) - 1u;
     map(m);
 }
 
@@ -882,6 +907,13 @@ void coco3_power_on(coco3_t *m) {
     m->vid_hb_due = 0;
     m->sound_fed = false;
     m->sound_level = 0;   /* XRoar's bus starts at 0 */
+    m->sound_edges = 0;
+    /* The tick count starts again, and the next sample with it; the
+     * drives fall silent, their motors stopped. */
+    pcm_restart(&m->pcm, 0);
+    pcm_set_level(&m->pcm, 0, 0);
+    drivesnd_motor(&m->pcm.drive, false);
+    drivesnd_quiet(&m->pcm.drive);
     reset_lines(m);
 }
 
@@ -944,6 +976,8 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
         uint64_t e = v_tick(m);
         (void)coco3_run(m, e > now ? (uint32_t)(e - now) : 1u);
     }
+    /* The field's samples, for the port to drain (design.md §6 M8). */
+    pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
     return (uint32_t)(coco3_ticks(m) - start);
 }
 

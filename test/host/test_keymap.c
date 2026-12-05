@@ -682,7 +682,7 @@ int main(void) {
             }
         }
         static const uint8_t pages[5] = {
-            0, 0, KM_PAGE_SNAPSHOT, KM_PAGE_SETUP, KM_PAGE_MACHINE,
+            0, 0, KM_PAGE_DISC, KM_PAGE_SETUP, KM_PAGE_MACHINE,
         };
         for (unsigned alt = 0; alt < 2; alt++) {
             for (unsigned f = 2; f < 5; f++) {
@@ -921,7 +921,7 @@ int main(void) {
         keymatrix_set_layout(&k, jr);
         press(PICOCALC_KEY_F1 + 2u);
         fields(1);
-        CHECK(k.menu_request && k.menu_page == KM_PAGE_SNAPSHOT, "F3 is the menu under a layout");
+        CHECK(k.menu_request && k.menu_page == KM_PAGE_DISC, "F3 is the menu under a layout");
 
         /* The binding is fixed at the press: a key held when the layout
          * goes keeps its line until it is let go. */

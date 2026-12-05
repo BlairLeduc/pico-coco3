@@ -19,6 +19,9 @@
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
+#if PICO_COCO3_AUDIO
+#include "audio.h"
+#endif
 #include "board.h"
 #include "coco3.h"
 #include "core0.h"
@@ -29,6 +32,7 @@
 #include "log.h"
 #include "pico_coco3_version.h"
 #include "roms.h"
+#include "settingsio.h"
 
 /* The guest lives in .bss, not the heap: src/core/ has no allocator, and
  * static is what makes the memory budget a link-time fact. 512 KB is
@@ -56,7 +60,7 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M7)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M8)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
@@ -71,6 +75,12 @@ int main(void) {
     multicore_launch_core1(core1_main);
     while (!g_c1.ready) sleep_ms(1);
     __dmb();
+
+#if PICO_COCO3_AUDIO
+    /* After the LCD, which claims DMA channel 0 (audio.h). The ring
+     * plays silence until the first field's samples are pushed. */
+    audio_init();
+#endif
 
     /* From here on core 0 logs through the ring core 1 drains. */
     log_printf("  i2c          : %lu Hz, southbridge version %ld\n",
@@ -102,26 +112,43 @@ int main(void) {
 #else
     uint8_t *ram = g_ram;
 #endif
+    /* The settings' RAM and CPU (settings.h), which core 1 read off the
+     * card before g_c1.ready. */
     coco3_config_t cfg;
     coco3_config_default(&cfg);
-    cfg.ram_k = PICO_COCO3_RAM_K;
+    cfg.ram_k = core0_ram_k(g_ui.set.ram_k);
+    cfg.cpu = g_ui.set.cpu;
     /* The RS-DOS controller wherever Disk BASIC is on the card, as XRoar
      * fits a DOS cartridge by default (design.md §6 M7). */
     if (r->disk_found) cfg.cart = CART_RSDOS;
     coco3_init(&g_coco, &cfg, ram);
+#if PICO_COCO3_AUDIO
+    uint32_t rate_num, rate_den;
+    audio_rate(&rate_num, &rate_den);
+    coco3_audio_set_rate(&g_coco, rate_num, rate_den);
+#endif
     coco3_load_rom(&g_coco, g_boot.rom, COCO3_ROM_SIZE);   /* load, then power on */
     if (r->disk_found) coco3_load_cart(&g_coco, g_boot.disk_rom, COCO3_DISK_ROM_SIZE);
     handoff_boot_done();
-    coco3_power_on(&g_coco);
-    dskio_attach(&g_coco);
+    core0_power_on(&g_coco, cfg.ram_k, cfg.cpu);
     if (r->disk_found)
         log_printf("  cartridge    : RS-DOS, Disk BASIC 1.1 from %s, %u disk%s in (%s)\n",
-                   r->disk_name, g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", DSKIO_INI);
+                   r->disk_name, g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", SETTINGSIO_PATH);
     else
         log_printf("  cartridge    : none; Disk BASIC 1.1 is not in %s\n", ROMS_DIR);
     log_printf("  guest        : CoCo 3, %u KB in " GUEST_RAM_WHERE ", %s, %lu ticks a field, hot code in SRAM "
-               "to tier %u\n", cfg.ram_k, cfg.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
+               "to tier %u\n", g_ui.ram_k, g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
                (unsigned long)COCO3_FIELD_TICKS, (unsigned)PICO_COCO3_RAM_TIER);
+
+#if PICO_COCO3_AUDIO
+    log_printf("  audio        : PWM GP26/GP27, %lu/%lu Hz, %lu ticks per %lu samples, the "
+               "drives' sounds %s, volume %u; core 0 paced on the queue\n", (unsigned long)rate_num,
+               (unsigned long)rate_den, (unsigned long)g_coco.pcm.num,
+               (unsigned long)g_coco.pcm.den, g_ui.set.disk_sounds ? "on" : "off",
+               g_ui.set.volume);
+#else
+    log_printf("  audio        : off; pacing on the microsecond timer\n");
+#endif
 
     core0_run(&g_coco, &g_keys);
 }
