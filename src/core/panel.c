@@ -34,9 +34,16 @@ int panel_top(const panel_t *p, const video_frame_t *f) {
 }
 
 /* FNV-1a over what video_render reads of a line, never 0: 0 is a black
- * row's. */
+ * row's. A border line is drawn from its colour alone: the mode, the row
+ * counter, the timer's flip and the palette it carries besides change
+ * from field to field without changing it (seen on the board, M5). */
 static uint32_t line_hash(const video_line_t *l) {
     uint32_t h = 2166136261u;
+    if (l->kind != VIDEO_ACTIVE) {
+        h = (h ^ l->kind) * 16777619u;
+        h = (h ^ l->border) * 16777619u;
+        return h ? h : 1u;
+    }
     const uint8_t *b = (const uint8_t *)l;
     size_t n = offsetof(video_line_t, data) + l->nbytes;
     for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;

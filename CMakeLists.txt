@@ -244,6 +244,15 @@ else()
         src/port/storage.c
     )
     pico_coco3_firmware(pico-coco3)
+    # OFF is the presenter's control (design.md §6 M5): core 1 takes each
+    # frame and gives it back unseen, so core 0's load can be measured
+    # with and without the panel's traffic in the same sitting.
+    option(PICO_COCO3_PRESENT "Draw the frames on the panel" ON)
+    if (PICO_COCO3_PRESENT)
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=1)
+    else()
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=0)
+    endif()
     target_link_libraries(pico-coco3
         pico_coco3_fatfs
         pico_multicore

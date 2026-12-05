@@ -133,6 +133,26 @@ int main(void) {
     unsigned want = (unsigned)(fa + 10 - p.top);
     CHECK(n == 1 && dirty[want], "one byte: %u rows, row %u %s", n, want,
           dirty[want] ? "among them" : "not");
+    /* A border line's row counter, timer flip and palette are not drawn:
+     * no row to send; its colour is. */
+    {
+        int b = -1;
+        for (unsigned r = 0; r < frame.lines && b < 0; r++)
+            if (frame.line[r].kind == VIDEO_BORDER && (int)r - p.top >= 0) b = (int)r;
+        CHECK(b >= 0, "a border line on the panel");
+        video_line_t keep = frame.line[b];
+        frame.line[b].row ^= 5u;
+        frame.line[b].blink = !frame.line[b].blink;
+        frame.line[b].palette[3] ^= 0x15u;
+        frame.line[b].vmode ^= 0x08u;
+        n = panel_plan(&p, &frame, dirty);
+        CHECK(n == 0, "a border line's mode and counters: %u rows", n);
+        frame.line[b].border ^= 0x3Fu;
+        n = panel_plan(&p, &frame, dirty);
+        CHECK(n == 1 && dirty[b - p.top], "a border line's colour: %u rows", n);
+        frame.line[b] = keep;
+        (void)panel_plan(&p, &frame, dirty);
+    }
     /* A palette entry: every active row. */
     bus_write(&m, 0xFFB1, 0x09);
     (void)coco3_run_field(&m);

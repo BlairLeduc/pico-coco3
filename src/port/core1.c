@@ -128,7 +128,14 @@ void core1_main(void) {
         int i = pool_take();
         if (i >= 0) {
             uint32_t ts = time_us_32();
+#if PICO_COCO3_PRESENT
             unsigned rows = present(&g_pool.buf[i]);
+#else
+            /* The control (design.md §6 M5): frames taken and given back
+             * unseen, so core 0's load can be told from the presenter's. */
+            unsigned rows = 0;
+            (void)present;
+#endif
             pool_release(i);
             uint32_t us = time_us_32() - ts;
             g_c1.presents++;
