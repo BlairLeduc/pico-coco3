@@ -128,8 +128,7 @@ bool board_init_clocks(void) {
 
 /* ---- The PSRAM (hardware-notes.md §2.4) ------------------------------ */
 
-/* The cached window CS1 is mapped at, after the 16 MB flash window. */
-#define PSRAM_BASE 0x11000000u
+#define PSRAM_BASE BOARD_PSRAM_BASE
 
 /* A 32-bit xorshift: the same sequence on every pass. */
 static uint32_t xs32(uint32_t *s) {
