@@ -128,6 +128,7 @@ void core1_main(void) {
         int i = pool_take();
         if (i >= 0) {
             uint32_t ts = time_us_32();
+            if (g_view != s_panel.view) panel_set_view(&s_panel, g_view);
 #if PICO_COCO3_PRESENT
             unsigned rows = present(&g_pool.buf[i]);
 #else

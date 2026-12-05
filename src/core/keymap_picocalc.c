@@ -189,6 +189,7 @@ const keymap_t keymap_picocalc[] = {
     { 'H', KM_PAGE_HELP, 0, KM_ALT | KM_MENU },
     { 'P', NOCELL,          KM_ALT | KM_PAUSE },
     { 'K', NOCELL,          KM_ALT | KM_RESET },
+    { 'V', KM_PAGE_VIEW, 0, KM_ALT | KM_MENU },     /* the panel's view (panel.h) */
     { 'O', 1, 0,            KM_ALT | KM_RESET },   /* off and on (§13.3) */
 
     /* F1 and F2 are the CoCo 3's (design.md §6 M5). The others open the

@@ -9,6 +9,7 @@ enum { FREE, FILLING, WAITING, SHOWING };
 frame_pool_t g_pool;
 volatile core1_stats_t g_c1;
 boot_report_t g_boot;
+volatile uint8_t g_view;
 
 static spin_lock_t *s_lock;
 

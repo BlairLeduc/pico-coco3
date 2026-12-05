@@ -22,6 +22,7 @@
 #include "handoff.h"
 #include "kbd.h"
 #include "log.h"
+#include "panel.h"
 #include "southbridge.h"
 
 #define HEARTBEAT_US 5000000u
@@ -33,6 +34,8 @@
 /* FS, which no key sends, asks for the screen as text in the log, so a
  * run driven over the UART can read back what BASIC printed. */
 #define UART_SCREEN_DUMP 0x1Cu
+/* GS steps the panel's view, as Alt+V does (panel.h). */
+#define UART_VIEW 0x1Du
 
 /* The 32-column screen at $0400 as BASIC keeps it (test/host/guest3.c's
  * reading): the VDG's codes as ASCII, inverse as '#'. */
@@ -67,6 +70,11 @@ static void dump_screen(const coco3_t *m) {
 }
 #endif
 
+static void next_view(const char *who) {
+    g_view = (uint8_t)((g_view + 1u) % PANEL_VIEWS);
+    log_printf("  %-13s: 640-wide lines %s\n", who, panel_view_name(g_view));
+}
+
 /* The UART's bytes typed at the guest as the PicoCalc would send them
  * (CoCo §17 M6), taken only while keymatrix has room for their events. */
 static void uart_keys(keymatrix_t *k, const coco3_t *m) {
@@ -76,6 +84,10 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
     if (ch == PICO_ERROR_TIMEOUT) return;
     if (ch == UART_SCREEN_DUMP) {
         dump_screen(m);
+        return;
+    }
+    if (ch == UART_VIEW) {
+        next_view("uart");
         return;
     }
     picocalc_event_t ev[COCO3_KEY_TEXT_EVENTS];
@@ -94,6 +106,10 @@ static void requests(keymatrix_t *k, coco3_t *m) {
     if (k->reset_request) {
         coco3_reset(m);
         log_printf("  keys         : the reset button\n");
+    }
+    if (k->menu_request && k->menu_page == KM_PAGE_VIEW) {
+        next_view("keys");
+        k->menu_request = false;
     }
     if (k->menu_request || k->pause_request || k->power_request || k->shot_request)
         log_printf("  keys         : the menu, pause, power and screenshots are not in M5\n");

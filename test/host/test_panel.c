@@ -178,5 +178,69 @@ int main(void) {
         if (f->line[r].kind == VIDEO_ACTIVE) f->line[r].kind = VIDEO_BORDER;
     CHECK(panel_top(&p, f) == 17, "no active line: top %d", panel_top(&p, f));
 
+    /* ---- sub-pixel views ---------------------------------------------- */
+    {
+        static video_frame_t hf;
+        static panel_t q;
+        static uint16_t a[COCO3_PANEL_W], b[COCO3_PANEL_W];
+        panel_init(&q);
+        memset(&hf, 0, sizeof hf);
+        hf.lines = 1;
+        video_line_t *l = &hf.line[0];
+        l->kind = VIDEO_ACTIVE;
+        l->vmode = 0x80;
+        l->vres = 0x14;                               /* HRES 5, CRES 0: 640x2 */
+        l->palette[0] = 0x00;
+        l->palette[1] = 0x3F;
+        l->nbytes = (uint8_t)video_line_bytes(0, l->vmode, l->vres, 0, 0);
+        CHECK(l->nbytes == 80, "640x2: %u bytes", l->nbytes);
+        q.top = 0;
+        #define ROW(view, out) do { panel_set_view(&q, (view)); panel_row(&q, &hf, 0, (out)); } while (0)
+        #define R5(v) (((v) >> 11) & 31u)
+        #define G6(v) (((v) >> 5) & 63u)
+        #define B5(v) ((v) & 31u)
+
+        /* Pairs all equal: drawn 1:1 whatever the view. */
+        memset(l->data, 0xF0, l->nbytes);
+        ROW(PANEL_AVERAGE, a);
+        ROW(PANEL_SUB_RGB, b);
+        CHECK(memcmp(a, b, sizeof a) == 0, "equal pairs: the RGB view differs");
+        ROW(PANEL_SUB_BGR, b);
+        CHECK(memcmp(a, b, sizeof a) == 0, "equal pairs: the BGR view differs");
+
+        /* One white tick, the first or the second of pixel 160's: the
+         * average cannot tell them apart; by sub-pixel, the first leans
+         * to the left-hand stripe's gun and the second to the right's. */
+        uint16_t first[3], second[3];
+        for (unsigned t = 0; t < 2; t++) {
+            memset(l->data, 0, l->nbytes);
+            l->data[40] = t ? 0x40u : 0x80u;          /* tick 320 or 321 */
+            ROW(PANEL_AVERAGE, a);
+            first[0] = t ? first[0] : a[160];
+            second[0] = a[160];
+            ROW(PANEL_SUB_RGB, b);
+            (t ? second : first)[1] = b[160];
+            ROW(PANEL_SUB_BGR, b);
+            (t ? second : first)[2] = b[160];
+        }
+        CHECK(first[0] == second[0], "the average told the ticks apart");
+        CHECK(first[1] != second[1], "RGB: the two ticks drew the same");
+        CHECK(R5(first[1]) > B5(first[1]) && B5(second[1]) > R5(second[1]),
+              "RGB: the first tick red-leaning %04X, the second blue %04X", first[1], second[1]);
+        CHECK(B5(first[2]) > R5(first[2]) && R5(second[2]) > B5(second[2]),
+              "BGR: the first tick blue-leaning %04X, the second red %04X", first[2], second[2]);
+
+        /* Ticks alternating white and black: by sub-pixel, the filter
+         * leaves a neutral grey, the average's (no fringe in the plain). */
+        memset(l->data, 0xAA, l->nbytes);
+        ROW(PANEL_AVERAGE, a);
+        ROW(PANEL_SUB_RGB, b);
+        unsigned fringe = 0;
+        for (unsigned x = 1; x + 1 < COCO3_PANEL_W; x++) fringe += b[x] != a[x];
+        CHECK(fringe == 0, "alternating ticks: %u pixels fringed (%04X against %04X)", fringe,
+              b[100], a[100]);
+        CHECK(strcmp(panel_view_name(PANEL_SUB_BGR), "sub-pixel, BGR") == 0, "names");
+    }
+
     TEST_DONE();
 }

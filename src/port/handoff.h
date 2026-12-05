@@ -64,4 +64,8 @@ typedef struct {
 
 extern boot_report_t g_boot;
 
+/* How core 1 draws 640-wide lines (panel.h's PANEL_ views): core 0's
+ * Alt+V or the UART's GS steps it, core 1 takes it before a present. */
+extern volatile uint8_t g_view;
+
 #endif /* PICO_COCO3_HANDOFF_H */

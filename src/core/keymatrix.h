@@ -62,6 +62,9 @@
 #define KM_PAGE_MACHINE  5u
 #define KM_PAGE_HELP     6u
 #define KM_PAGE_ABOUT    7u
+/* Not a page: Alt+V steps how 640-wide lines are drawn (panel.h), until
+ * the menu has a setting for it (design.md §6 M5). */
+#define KM_PAGE_VIEW     8u
 
 /* The CoCo's SHIFT (§11.2). */
 #define CK_ROW_SHIFT  6u

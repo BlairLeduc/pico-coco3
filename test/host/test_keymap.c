@@ -80,7 +80,7 @@ int main(void) {
         CHECK(!(e->flags & (KM_SHIFT | KM_NOSHIFT)) || !(e->flags & KM_NOCELL),
               "code 0x%02X changes SHIFT and has no cell", e->code);
         if (e->flags & KM_MENU)
-            CHECK(e->row <= KM_PAGE_ABOUT, "code 0x%02X opens page %u", e->code, e->row);
+            CHECK(e->row <= KM_PAGE_VIEW, "code 0x%02X opens page %u", e->code, e->row);
         /* The MCU keeps Alt+, . Space and B for itself, and Alt+I is its
          * Insert (hardware-notes.md §6.3): a binding there never fires.
          * Letters arrive in capitals with Alt. */
@@ -661,6 +661,12 @@ int main(void) {
         press('H');
         fields(1);
         CHECK(k.menu_page == KM_PAGE_HELP, "Alt+H opens the help page");
+        fresh();
+        press(PICOCALC_KEY_ALT);
+        press('V');
+        fields(1);
+        CHECK(k.menu_request && k.menu_page == KM_PAGE_VIEW && matrix_empty(),
+              "Alt+V asks for the next view");
 
         /* F1 and F2 are the CoCo 3's (6,5) and (6,6), with or without Alt
          * held (design.md §6 M5); F3-F5 open CoCo §14's pages; F6, Shift+F1,
