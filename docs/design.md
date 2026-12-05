@@ -199,6 +199,18 @@ worst case in pico-coco. The remaining levers: other hot read-only data
 into SRAM, the presenter reading PSRAM past the cache (HW §9.3), and
 128 KB in SRAM as the fallback.
 
+**Measured with the real presenter, 2026-12-05** (M6, §6): the guest's
+512 KB in PSRAM costs core 0 nothing measurable in BASIC's loops, at its
+prompt or over a walk of 28 banks through the MMU, and 0.9 points
+scrolling 80 columns; drawing on HSCREEN 2 at 1.79 MHz it costs 6 points
+(55.6 % against 49.3 % in SRAM). The presenter adds nothing to that: with
+it off, the same 56 %. The cost is core 0's own reads of PSRAM, the
+picture's bytes and the drawing, not core 1's fetches, because the
+presenter's hot path is in SRAM (M5) and reads only frames in SRAM. So
+512 KB stands, with no lever yet needed. OS-9 Level 2, which spreads its
+working set over the whole map, is the harder case, measured when it
+boots (item 8).
+
 ## 5. Decisions to make
 
 pico-coco's D1-D14 were settled for a CoCo 1/2. **The owner settled
@@ -419,6 +431,20 @@ the Plus 2 W at 300 MHz (`docs/milestones.md`): core 0 at most 57 % of
 wall scrolling 80 columns at 1.79 MHz, under the 60 % goal with little
 room, and the presenter costs core 0 under half a point against a build
 that does not draw (`PICO_COCO3_PRESENT=OFF`).
+
+**M6, 512 KB in PSRAM** (item 7, 2026-12-05; record in
+`docs/milestones.md`). The guest's RAM is the PSRAM's first 512 KB,
+through the cached window, once the boot's check has passed (HW §2.4);
+without it a 512 KB build does not start the guest and logs why. The
+build chooses (`PICO_COCO3_RAM_K`): 512 in PSRAM, or 128 in SRAM as the
+control, which CI builds too. Nothing else changes: the page table points
+into the PSRAM's window as it pointed into SRAM, the line capture reads
+the picture's bytes on core 0 into the frame in SRAM, and core 1 never
+touches PSRAM. The 128 KB buffer leaves SRAM in the 512 KB build. On the
+Plus 2 W at 300 MHz (§4, `docs/milestones.md`): BASIC boots to OK at the
+same field, and core 0 is within a point of the SRAM control in every
+workload but HSCREEN 2's drawing, 6 points over. The settings that will
+choose 128 or 512 KB at run time are the menu's milestone.
 
 ## 7. Unverified facts
 

@@ -4,6 +4,55 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M6: 512 KB in PSRAM
+
+On branch `claude/m6-psram-1796487949`, 2026-12-05 (`design.md` §6).
+**Built, checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/port/main.c`: the guest's RAM is the PSRAM's first 512 KB once
+  the boot's check has passed, or with `PICO_COCO3_RAM_K=128` the 128 KB
+  SRAM buffer, the control; a 512 KB build without verified PSRAM logs
+  why and does not start the guest. CI builds both.
+- `tools/board-m6.sh`: core 0's load in the 512 KB build, the 128 KB
+  control and the 512 KB build with the presenter off, in one sitting,
+  over seven workloads.
+
+**Checked, 2026-12-05, on the owner's Mac and Plus 2 W** at 82c2e96,
+through a session on the Mac. Host: all seventeen tests pass with the
+ROM; the real ROM's trace agrees with XRoar's for 600 fields in 512 KB,
+128 KB and 512 KB on the HD6309 (2,193,658 instructions each). Board:
+the PSRAM verifies (8 MB, 0 bad words, 34.6 ms), and BASIC boots to OK
+at field 23 in each build, about 45 ms later after reset from PSRAM.
+Core 0 busy and core 1 presenting, as shares of wall time; 299 presents
+in each five seconds, none dropped, rt 0.999 to 1.001 throughout:
+
+| Workload | 512 KB PSRAM | 128 KB SRAM | PSRAM, presenter off |
+|---|---|---|---|
+| Idle at the prompt, 0.89 MHz | 22.8 % / 8.2 % | 22.8 % / 8.2 % | 23.0 % |
+| GOTO loop, 0.89 MHz | 28.2 % / 7.5 % | 28.2 % / 7.5 % | 28.3 % |
+| GOTO loop, 1.79 MHz | 42.5 % / 7.5 % | 42.5 % / 7.5 % | 42.6 % |
+| `WIDTH 80` scrolling, 1.79 MHz | 56.3 % / 31 % | 55.5 % / 31 % | 56.2 % |
+| `HSCREEN 2`, random lines, 1.79 MHz | 55.2–55.9 % / 20 % | 49.0–49.5 % / 20 % | 55.7–56.1 % |
+| Idle at the prompt, 1.79 MHz | 31.7 % / 9.1 % | 31.6 % / 9.1 % | 32.0 % |
+| 28 banks walked through $FFA2, 1.79 MHz | 30.7 % / 7.6 % | 30.6 % / 7.6 % | 30.8 % |
+
+PSRAM costs core 0 under a point except while BASIC draws on HSCREEN 2,
+6 points; the presenter-off build is the same there, so the cost is core
+0's own PSRAM reads and writes, not core 1. All under the 60 % goal.
+The bank walk proves the MMU over 28 banks in PSRAM, but BASIC's own
+work dominates it: it is no stress test.
+
+The first run of the script typed the bank walk without spaces BASIC
+needs (`IFBAND8`, `&H4000TO`) and got ?SN ERROR, and its capture ended
+before the last workload; both fixed in the script, the figures above
+from the corrected program. Screen dumps taken a second after a BREAK
+came back with a few corrupt lines in every build, SRAM's too: the
+capture's, not the firmware's.
+
+**Not checked:** OS-9 Level 2, the working set that spreads over the
+whole map (item 8); the HD6309 on the board in 512 KB; the panel during
+HSCREEN 2, not looked at; the Plus 2.
+
 ## M5: Super Extended BASIC on the board
 
 On branch `claude/m5-board-1796477618`, 2026-12-05 (`design.md` §6).

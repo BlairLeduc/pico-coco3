@@ -12,7 +12,10 @@
 # the same at 1.79 MHz; 80 columns scrolling; HSCREEN 2 drawn on by
 # random lines (the picture fetched from the high banks); and a walk over
 # 28 banks mapped in turn at $4000 by the MMU, touching a byte in 64 of
-# each (in 128 KB they fold onto 8). Needs the ROM in /coco/roms/ on the
+# each (in 128 KB they fold onto 8). Super Extended BASIC reads a keyword
+# run on to a variable's letter or an &H literal's digits as part of
+# them (?SN ERROR), so those keep their spaces; typing the long lines at
+# 4 characters a second fills most of the 280 s capture. Needs the ROM in /coco/roms/ on the
 # card. Switch the PicoCalc on first; the Mac's display is kept awake
 # (hardware-notes.md §2.7).
 set -euo pipefail
@@ -33,7 +36,7 @@ for b in "${builds[@]}"; do
     esac
     "$root/tools/build.sh" "${opts[@]}" "$root/$b" >/dev/null
     log="$root/out/m6/$(basename "$b")-$(date +%Y%m%d-%H%M%S).log"
-    "$root/tools/uart-log.sh" 190 "$log" &
+    "$root/tools/uart-log.sh" 280 "$log" &
     logger=$!
     sleep 1
     "$root/tools/flash.sh" "$root/$b/pico-coco3.elf"
@@ -47,7 +50,7 @@ for b in "${builds[@]}"; do
     "$root/tools/uart-type.sh" '\033'
     "$root/tools/uart-type.sh" 'WIDTH32\rNEW\r10 HSCREEN2\r20 HCOLOR RND(15):HLINE(RND(320)-1,RND(192)-1)-(RND(320)-1,RND(192)-1),PSET:GOTO20\rRUN\r'; sleep 20
     "$root/tools/uart-type.sh" '\033'
-    "$root/tools/uart-type.sh" 'HSCREEN0\rNEW\r10 FORB=0TO55:IFBAND8THEN30\r20 POKE&HFFA2,B:FORA=&H4000TO&H5FFFSTEP128:POKEA,PEEK(A)+1AND255:NEXT\r30 NEXT:POKE&HFFA2,&H3A:GOTO10\rRUN\r'; sleep 20
+    "$root/tools/uart-type.sh" 'HSCREEN0\rNEW\r10 FORB=0TO55:IF B AND 8 THEN 30\r20 POKE&HFFA2,B:FORA=&H4000 TO &H5FFF STEP 128:POKEA,PEEK(A)+1AND255:NEXT\r30 NEXT:POKE&HFFA2,&H3A:GOTO10\rRUN\r'; sleep 20
     "$root/tools/uart-type.sh" '\033'
     "$root/tools/uart-type.sh" 'POKE&HFFA2,&H3A\r'
     "$root/tools/uart-screen.sh"
