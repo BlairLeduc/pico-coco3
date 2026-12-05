@@ -1,13 +1,16 @@
-/* core0.c — core 0's loop: the guest (design.md §6 M5), pico-coco's
- * (CoCo §6) cut to M5.
+/* core0.c — core 0's loop: the guest (design.md §6 M5, M8), pico-coco's
+ * (CoCo §6) cut to this project's milestones.
  *
- * A field at a time, paced on the microsecond timer against a deadline
- * worked out from the ticks run, so the rounding does not accumulate
- * (EL §6.3); there is no audio yet to pace on. Before each field the
- * keys reach the matrix (CoCo §11.1); during it the GIME's lines go into
- * a frame from the pool, which is published as the field ends. The log,
- * every five seconds, says how much of core 0 the guest takes at the
- * speed it runs, which is design.md §6 item 6's gate.
+ * A field at a time, paced on the audio queue: the field's samples are
+ * drained and pushed after it, and the push blocks while the queue is
+ * full, on the PWM's wrap (CoCo §10, EL §6.3). With PICO_COCO3_AUDIO=OFF
+ * it is paced instead on the microsecond timer against a deadline worked
+ * out from the ticks run, so the rounding does not accumulate: the
+ * control for audio's cost. Before each field the keys reach the matrix
+ * (CoCo §11.1); during it the GIME's lines go into a frame from the
+ * pool, which is published as the field ends. The log, every five
+ * seconds, says how much of core 0 the guest takes at the speed it runs,
+ * which is design.md §6 item 6's gate.
  */
 
 #include "core0.h"
@@ -19,6 +22,9 @@
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 
+#if PICO_COCO3_AUDIO
+#include "audio.h"
+#endif
 #include "board.h"
 #include "dskio.h"
 #include "handoff.h"
@@ -128,6 +134,46 @@ static void permille(char *out, size_t n, uint32_t v) {
     snprintf(out, n, "%lu.%lu", (unsigned long)(v / 10u), (unsigned long)(v % 10u));
 }
 
+#if PICO_COCO3_AUDIO
+/* The heartbeat's audio line: samples consumed a second against the
+ * nominal rate, the queue, and the two failures counted apart (audio.h). */
+static void log_audio(const coco3_t *m, const audio_stats_t *last, uint64_t wall,
+                      uint32_t edges) {
+    audio_stats_t au;
+    audio_stats(&au, true);
+    uint32_t hz100 = (uint32_t)((uint64_t)(au.consumed - last->consumed) * 100000000u / wall);
+    log_printf("  audio        : %lu.%02lu Hz consumed, queue %lu (low %lu), underrun samples "
+               "%lu (+%lu), late refills %lu (+%lu), bus changes %lu, pcm overflow %lu\n",
+               (unsigned long)(hz100 / 100u), (unsigned long)(hz100 % 100u),
+               (unsigned long)au.level, (unsigned long)au.low_water,
+               (unsigned long)au.underrun_samples,
+               (unsigned long)(au.underrun_samples - last->underrun_samples),
+               (unsigned long)au.late_refills,
+               (unsigned long)(au.late_refills - last->late_refills), (unsigned long)edges,
+               (unsigned long)m->pcm.overflow);
+}
+
+/* The last stretch the queue ran dry, once, and where core 0 was: an
+ * underrun is the producer's, and this names its step (audio.h). */
+static void log_gap(void) {
+    static const char *const where[AUDIO_AT_COUNT] = {
+        "the loop", "the keys", "the field", "the drain", "the push", "a park",
+        "a park's wait", "applying", "the log",
+    };
+    audio_gap_t g;
+    if (!audio_gap(&g)) return;
+    log_printf("  audio gap    : %lu samples at %lu.%06lu s; core 0 in %s for %lu us, "
+               "%lu us since the last push\n",
+               (unsigned long)g.samples, (unsigned long)(g.start_us / 1000000u),
+               (unsigned long)(g.start_us % 1000000u),
+               g.at < AUDIO_AT_COUNT ? where[g.at] : "?", (unsigned long)g.at_us,
+               (unsigned long)g.push_us);
+}
+#define AT(x) audio_at(x)
+#else
+#define AT(x) ((void)0)
+#endif
+
 typedef struct {
     uint64_t us, ticks, cycles, insns;
     uint32_t fields, late, presents, rows, present_us, dropped, key_events;
@@ -153,9 +199,17 @@ static void window_start(window_t *w, const coco3_t *m, uint32_t late) {
 void core0_run(coco3_t *m, keymatrix_t *k) {
     const uint32_t clk_mhz = clock_get_hz(clk_sys) / 1000000u;
     const uint32_t power_on_us = time_us_32();
-    uint32_t late = 0, slips = 0;
+    uint32_t late = 0, slips = 0;   /* the timer's pacing; 0 on audio */
+#if PICO_COCO3_AUDIO
+    /* A field's samples, drained after it and pushed to the queue. */
+    static int16_t pcm[COCO3_AUDIO_BUF_LEN];
+    audio_stats_t au_last;
+    audio_stats(&au_last, true);
+    uint32_t hb_edges = m->sound_edges;
+#else
     uint64_t sched_us = time_us_64() + 1000u;
     uint64_t sched_ticks = 0;
+#endif
     bool ok_seen = false;
     window_t hb;
     window_start(&hb, m, late);
@@ -164,8 +218,10 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
     coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
 
     for (;;) {
+        uint64_t now;
+#if !PICO_COCO3_AUDIO
         uint64_t due = sched_us + ticks_us(sched_ticks);
-        uint64_t now = time_us_64();
+        now = time_us_64();
         if (now < due) {
             /* Core 0's own alarm: sleeping here interrupts nothing. */
             sleep_until(from_us_since_boot(due));
@@ -177,7 +233,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                 sched_ticks = 0;
             }
         }
+#endif
 
+        AT(AUDIO_AT_KEYS);
         uint32_t t_busy = time_us_32();
         /* Keys first, so the matrix the guest scans this field is the
          * one the events describe (CoCo §11.1). */
@@ -187,16 +245,19 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         keymatrix_field(k, m);
         requests(k, m);
 
+        AT(AUDIO_AT_RUN);
         uint32_t t_run = time_us_32();
         bool slow = m->tpc == 16u;
         uint32_t ran = coco3_run_field(m);
         uint32_t run_us = time_us_32() - t_run;
         if (slow) hb.slow_ticks += ran;
+#if !PICO_COCO3_AUDIO
         sched_ticks += ran;
         if (sched_ticks >= COCO3_TICK_HZ) {
             sched_ticks -= COCO3_TICK_HZ;
             sched_us += 1000000u;
         }
+#endif
 
         /* The field is whole where FS falls (coco3.h): to core 1, and
          * the next field into another frame. */
@@ -206,19 +267,33 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
 
         /* A track the disk controller waits on (dskio.h): served by core
          * 1 with the guest stopped between fields, guest time not
-         * passing; the schedule starts again after it, so the wait is
-         * not counted late (EL §6.3). */
+         * passing. The queue is kept fed meanwhile with the drives'
+         * sounds, which go on as a real drive's do while the CPU waits
+         * on its head, at the rate the PWM drains it (rsdos.h); or with
+         * the timer's pacing the schedule starts again after it, so the
+         * wait is not counted late (EL §6.3). */
         if (coco3_disk_request(m)) {
+            AT(AUDIO_AT_PARK);
             uint32_t t_park = time_us_32();
             g_disk.m = m;
             __dmb();
             g_disk.pending = true;
-            while (g_disk.pending) tight_loop_contents();
+            AT(AUDIO_AT_PARKED);
+            while (g_disk.pending) {
+#if PICO_COCO3_AUDIO
+                static int16_t drive[128];
+                audio_push(drive, coco3_disk_park_sound(m, drive, 128u));
+#else
+                tight_loop_contents();
+#endif
+            }
             __dmb();
             hb.park_us += time_us_32() - t_park;
             hb.parks++;
+#if !PICO_COCO3_AUDIO
             sched_us = time_us_64();
             sched_ticks = 0;
+#endif
         }
 
         if (!ok_seen && screen_has_ok(m)) {
@@ -234,8 +309,21 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                        (unsigned long)(at / 1000000u), (unsigned long)(at / 1000u % 1000u));
         }
 
+#if PICO_COCO3_AUDIO
+        AT(AUDIO_AT_DRAIN);
+        size_t n = coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN);
+#endif
         hb.run_us += run_us;
         hb.busy_us += time_us_32() - t_busy;
+#if PICO_COCO3_AUDIO
+        /* Blocks while the queue is full: this is the throttle, on the
+         * PWM wrap, which shares clk_sys with nothing that drifts (EL
+         * §6.3). Not counted as busy. */
+        AT(AUDIO_AT_PUSH);
+        audio_push(pcm, n);
+        AT(AUDIO_AT_LOG);
+        log_gap();
+#endif
 
         now = time_us_64();
         if (now - hb.us >= HEARTBEAT_US) {
@@ -282,6 +370,11 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                        (unsigned long)(presents ? rows / presents : 0u), c1_s,
                        (unsigned long)g_c1.last_us, (unsigned long)g_c1.max_us,
                        (unsigned long)(g_pool.dropped - hb.dropped));
+#if PICO_COCO3_AUDIO
+            log_audio(m, &au_last, wall, m->sound_edges - hb_edges);
+            audio_stats(&au_last, false);
+            hb_edges = m->sound_edges;
+#endif
             if (hb.parks || g_disk.serves)
                 log_printf("  disk         : %lu waits for the card, %lu ms of wall; since boot "
                            "%lu tracks read, %lu written, %lu failed, %lu sectors lost, longest "

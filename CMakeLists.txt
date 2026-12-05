@@ -31,6 +31,8 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/wd1793.c
     src/core/mfmdisk.c
     src/core/jvc.c
+    src/core/pcm.c
+    src/core/drivesnd.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -248,6 +250,7 @@ else()
         src/port/diskio.c
         src/port/storage.c
         src/port/dskio.c
+        src/port/audio.c
     )
     pico_coco3_firmware(pico-coco3)
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each
@@ -258,16 +261,32 @@ else()
     set(PICO_COCO3_RAM_K 512 CACHE STRING "The guest's RAM in KB: 512 (PSRAM) or 128 (SRAM)")
     set_property(CACHE PICO_COCO3_RAM_K PROPERTY STRINGS 128 512)
     target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_RAM_K=${PICO_COCO3_RAM_K})
+    # The 128 KB control's guest RAM leaves no SRAM for the HD6309's
+    # interpreter beside the sound and the menu: there it runs from flash,
+    # and the build controls the MC6809's measurements (design.md §6 M8).
+    if (PICO_COCO3_RAM_K STREQUAL "128")
+        target_compile_definitions(pico_coco3_core PRIVATE PICO_COCO3_HD6309_FLASH=1)
+    endif()
     option(PICO_COCO3_PRESENT "Draw the frames on the panel" ON)
     if (PICO_COCO3_PRESENT)
         target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=1)
     else()
         target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=0)
     endif()
+    # Sound on GP26/GP27 and core 0 paced on its queue (design.md §6 M8).
+    # OFF paces on the microsecond timer and leaves the PWM alone: the
+    # control for audio's cost (EL §6.3).
+    option(PICO_COCO3_AUDIO "Sound on GP26/GP27, and pacing on its queue" ON)
+    if (PICO_COCO3_AUDIO)
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_AUDIO=1)
+    else()
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_AUDIO=0)
+    endif()
     target_link_libraries(pico-coco3
         pico_coco3_fatfs
         pico_multicore
         hardware_dma
+        hardware_pwm
         hardware_i2c
         hardware_spi
     )

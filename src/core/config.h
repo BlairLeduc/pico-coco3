@@ -77,6 +77,48 @@
 #define COCO3_SOUND_LEVEL_MAX  (470u * 126u)
 #define COCO3_SOUND_PB1_LOW    (141u * 126u)
 
+/* ---- Sound (design.md §6 M8; CoCo §10; HW §5), as pico-coco's -------- */
+
+#define COCO3_PWM_TOP          2047u  /* 11 bits, 73.2 kHz carrier         */
+#define COCO3_PWM_OVERSAMPLE      2u  /* each frame written twice          */
+
+/* The nominal sample rate as a fraction, 150,000,000 / 4,096 Hz, which
+ * makes a sample 91,636,352/234,375 ticks (CoCo §10). The PWM's divider
+ * follows the host's clock, so at 300 MHz the rate is the same; the port
+ * hands the exact one to coco3_audio_set_rate, and a host build runs at
+ * this. */
+#define COCO3_AUDIO_RATE_NUM  150000000u
+#define COCO3_AUDIO_RATE_DEN  ((COCO3_PWM_TOP + 1u) * COCO3_PWM_OVERSAMPLE)
+
+/* Samples the core holds between drains: a 60 Hz field is 611.0, a 50 Hz
+ * one 729.6. The port drains after every field. */
+#define COCO3_AUDIO_BUF_LEN    1024u
+
+#define COCO3_PCM_QUEUE_LEN    1024u  /* SPSC, ~28 ms (EL §6.2)            */
+#define COCO3_PCM_QUEUE_START   768u  /* start streaming at this depth     */
+
+/* Power-of-two AND aligned, with the hardware read wrap (HW §5.3). At
+ * oversample 2 a frame is two slots; a half is 3.5 ms of sound. */
+#define COCO3_DMA_FRAMES_PER_HALF 128u
+#define COCO3_DMA_SLOTS_PER_HALF  (COCO3_DMA_FRAMES_PER_HALF * COCO3_PWM_OVERSAMPLE)
+#define COCO3_DMA_RING_SLOTS      (COCO3_DMA_SLOTS_PER_HALF * 2u)
+
+/* The drives' sounds (drivesnd.h), synthesised, pico-coco's levels and
+ * times (CoCo §10), at the nominal sample rate and in the PCM's units,
+ * where the guest's bus at its fullest is 32,767. pico-coco plays
+ * recorded sounds off the card in their place; that reading is not here,
+ * though drivesnd.c can still play them. */
+#define COCO3_DRIVESND_NOISE       330
+#define COCO3_DRIVESND_SPIN_SHIFT   12u  /* 4,096 samples, 0.11 s          */
+#define COCO3_DRIVESND_FLUTTER_SHIFT 10u /* a new level each 1,024 samples */
+#define COCO3_DRIVESND_STEP       7500
+#define COCO3_DRIVESND_BOUNCE_MS    11u
+#define COCO3_DRIVESND_RING_MS      60u
+#define COCO3_DRIVESND_BURST      2500
+#define COCO3_DRIVESND_BURST_DECAY 31886 /* exp(-1 / 1 ms), Q15 a sample   */
+#define COCO3_DRIVESND_TAIL      32768   /* 1.0 of NOISE                   */
+#define COCO3_DRIVESND_TAIL_DECAY 32723  /* exp(-1 / 20 ms), Q15 a sample  */
+
 /* ---- The picture (design.md §3, §6 M4) -------------------------------- */
 
 /* A line fetches at most 160 bytes (80 characters and their attributes,

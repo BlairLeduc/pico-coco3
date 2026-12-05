@@ -30,8 +30,23 @@ void rsdos_lines(coco3_t *m, cart_t *c) {
     lines(m, c);
 }
 
+/* The drives' sound brought up to now before an event is handed to it
+ * (drivesnd.h), stamped as the sound bus's changes are, with the tick at
+ * the start of the writing instruction (coco3.c). Off, the PCM is not
+ * touched, so the guest's sound is sample for sample what it was. */
+static drivesnd_t *drive_sound(coco3_t *m) {
+    drivesnd_t *s = &m->pcm.drive;
+    if (!s->on) return NULL;
+    pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
+    return s;
+}
+
 static void latch(coco3_t *m, cart_t *c, uint8_t v, uint64_t now) {
     rsdos_t *d = &m->port.dk;
+    if ((v ^ d->latch) & DK_MOTOR) {
+        drivesnd_t *s = drive_sound(m);
+        if (s) drivesnd_motor(s, (v & DK_MOTOR) != 0);
+    }
     unsigned drive = 0, side = (v & DK_DS3) ? 1u : 0u;
     if (v & DK_DS0)      drive = 0;
     else if (v & DK_DS1) drive = 1;
@@ -56,7 +71,11 @@ void COCO3_HOT1(rsdos_write)(coco3_t *m, cart_t *c, uint16_t a, uint8_t v, uint6
     if (a & 0x08u) {
         wd1793_t *f = &m->port.dk.fdc;
         wd_write(f, a & 3u, v, now);
-        f->pulse_n = 0;   /* the drives' sounds are M8's */
+        if (f->pulse_n) {
+            drivesnd_t *s = drive_sound(m);
+            if (s) drivesnd_steps(s, (uint32_t)f->pulse_from, f->pulse_n, f->pulse_period);
+            f->pulse_n = 0;
+        }
         lines(m, c);
     } else {
         latch(m, c, v, now);
@@ -135,6 +154,29 @@ void coco3_disk_flush(coco3_t *m) {
     if (!c) return;
     wd_flush(&m->port.dk.fdc);
     lines(m, c);
+}
+
+/* Whether the controller's latch has the drives' motors on. */
+static bool motor_on(const coco3_t *m) {
+    return cart_rsdos_c(m) && (m->port.dk.latch & DK_MOTOR);
+}
+
+void coco3_disk_sounds(coco3_t *m, bool on) {
+    drivesnd_t *s = &m->pcm.drive;
+    if (on == s->on) return;
+    pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
+    drivesnd_enable(s, on);
+    drivesnd_motor(s, motor_on(m));
+}
+
+size_t coco3_disk_park_sound(coco3_t *m, int16_t *dst, size_t n) {
+    drivesnd_t *s = &m->pcm.drive;
+    uint32_t now = (uint32_t)coco3_ticks(m);
+    for (size_t i = 0; i < n; i++) {
+        int32_t v = drivesnd_sounding(s) ? drivesnd_next(s, now) : 0;
+        dst[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+    }
+    return n;
 }
 
 int coco3_disk_active(const coco3_t *m) {
