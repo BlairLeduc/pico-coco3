@@ -7,7 +7,7 @@ the trace diff against XRoar without the owner's ROM (design.md §6 M2).
 A program of this project's own, hand-assembled here, that exercises what
 M2 builds: the MMU's bank registers and both tasks, a read of a bank
 register through the open bus, INIT0's ROM bits, the double-speed bit,
-HS polled on PIA0 CA1 and FS taken as an IRQ on CB1, for as long as the
+HS polled on PIA0 CA1 on either edge and FS taken as an IRQ on CB1, for as long as the
 trace runs. tools/trace/trace-coco3.sh -synth gives it to both XRoar
 (-extbas) and coco3-trace (-rom).
 """
@@ -96,10 +96,12 @@ emit(0x8C, 0x08, 0x00)                  # CMPX #$0800
 bra(0x26, "loop")                       # BNE
 emit(0x53)                              # COMB
 bra(0x2B, "fast")                       # BMI
-sta(0xFFD8)                             # slow
+sta(0xFFD8)                             # slow, and HS's fall
+lda_i(0x04); sta(0xFF01)
 bra(0x20, "main")
 label("fast")
-sta(0xFFD9)                             # fast
+sta(0xFFD9)                             # fast, and HS's rise
+lda_i(0x06); sta(0xFF01)
 bra(0x20, "main")
 
 # The IRQ: clear FS's flag and count fields.

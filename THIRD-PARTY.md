@@ -9,6 +9,8 @@ that carries third-party material brings its entry here with it.
 ## The CoCo 3's ROM
 
 Not in the tree, and not in the firmware (`docs/design.md` §5, D10).
+`tools/trace/synth-rom.py` makes a stand-in of this project's own for the
+trace diff; it holds nothing of Tandy's.
 
 ## Pico SDK import script — Raspberry Pi
 
@@ -34,7 +36,10 @@ the gitignored `reference/`. CMake compiles its `src/mc6809/mc6809.c` and
 through `test/host/xroar_cpu.c`, pico-coco's driver; and, with its
 `src/mc6809/hd6309.c` besides, into `test_hd6309_oracle` and the
 `xroar_hd6309_cycles` tool alone, through the same driver built for the
-HD6309. XRoar is Ciaran Anscomb's, under the GPL-3.0-or-later.
+HD6309. Built headless in the gitignored `out/xroar`, the whole of
+XRoar runs beside `tools/trace/coco3-trace.c` for the trace diff
+(`tools/trace/trace-coco3.sh`, M2), as a separate program. XRoar is
+Ciaran Anscomb's, under the GPL-3.0-or-later.
 
 ## The BSD-3-Clause licence
 

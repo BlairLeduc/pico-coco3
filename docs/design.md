@@ -281,6 +281,37 @@ cost is SRAM: at tier 2 the 6309's interpreter adds about 60 KB to the
 6809's 46 (`.data`, 45,860 to 106,164 bytes in the bench image), which
 §4's 512 KB in PSRAM leaves room for; its divisions stay in flash.
 
+**M2, 128 KB, the MMU and the ROM** (item 3, stage 3's first milestone,
+2026-12-05; record in `docs/milestones.md`). Stage 3 is cut as M2 (this),
+M3 the GIME's interrupts and timer (item 4), M4 its video (item 5), M5
+1.79 MHz on the board (item 6) and M6 512 KB in PSRAM (item 7).
+`src/core/gime.c` holds the GIME's registers and its decode: the MMU's
+two tasks of eight banks of 8 KB, 64 banks in all; with the MMU off the
+top 64 KB, banks $38-$3F; the ROM in banks $3C-$3F as MC1 and MC0 choose,
+read at the CPU's address & $7FFF whatever the bank; and with MC3 the
+page at $FE00 always RAM from bank $3F (XRoar raises RAS there whatever
+the ROM bits). `src/core/coco3.c` is the machine: pico-coco's page table
+rebuilt from the decode on any write that moves it, so a mapped access
+costs what it did; RAM is the caller's buffer, 128 KB (the bank's low
+four bits, every bank mirrored) or 512 KB, so the board can put it in
+PSRAM (§4); the PIAs at $FF00 and $FF20, with $FF10 and $FF30 unanswered;
+and pico-coco's run loop and lazy HS with the GIME's line and field in
+place of the VDG's: a line of 912 ticks, HS low for its first 80, FS
+falling at a vertical-border point 225 ticks into a field's first line
+(the mode's, from XRoar's table) and rising four lines on, 263 lines a
+field, 314 with H50; the lines start 10 ticks after RESET, and after a
+RESET FS waits a whole field to fall, as XRoar's. The double-speed bit
+takes effect from the cycle of its own write. The GIME's interrupts,
+timer and picture are kept as written for M3 and M4. Held by
+`tools/trace/trace-coco3.sh`: on the owner's ROM, Super Extended BASIC's
+boot to its prompt agrees with XRoar 1.13's coco3 instruction for
+instruction for 600 fields (10 s), in 128 and 512 KB and on the HD6309;
+on `synth-rom.py`'s stand-in, which needs no ROM, the same for the MMU,
+the task switch, the constant page, the speed and HS's two edges
+(`test_trace_synth` wherever XRoar is built). One fact from it beyond
+pico-coco's: PIA1 PB1 reads the sound bus back as pico-coco's model has
+it, which Super Extended BASIC tests at boot.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -290,15 +321,18 @@ the host harness) before it becomes a constant:
 
 | Fact | Source so far | Confidence |
 |---|---|---|
-| The GIME's MMU: 8 KB pages, two tasks of eight registers, constant RAM | Memory | Medium |
+| The GIME's MMU: 8 KB pages, two tasks of eight registers, constant RAM | XRoar 1.13's TCC1014 decode, followed (M2, `gime.c`): six-bit banks, $38-$3F with the MMU off, the ROM in $3C-$3F by MC1/MC0 at A & $7FFF, $FE00-$FEFF from bank $3F with MC3; Super Extended BASIC's boot agrees with XRoar's through it, 2026-12-05. Not checked against Tandy's documentation | High |
 | The GIME's modes: widths, colours, text columns, line counts | Memory | Medium |
 | The GIME's VDG-compatible modes differ from the MC6847's | Memory | Medium |
-| The double-speed poke gives 1.79 MHz | Memory | Medium |
+| The double-speed poke gives 1.79 MHz | XRoar's GIME: R1 ($FFD9) halves a cycle to 8 ticks for every address, from the write's own cycle; followed and traced (M2). Not yet measured on the board (M5) | Medium |
 | The CoCo 3's sound bus matches the CoCo 1/2's | Assumed | Low |
-| XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | Memory: from XRoar 1.0 | Medium |
-| The ROM is one 32 KB image | Memory | Medium |
+| XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | XRoar 1.13's coco3 boots Super Extended BASIC to OK, and this core's boot agrees with it for 600 fields (M2, 2026-12-05). Its GIME timings cite measurements of real parts; not checked here against a real CoCo 3 | Medium |
+| The ROM is one 32 KB image | The owner's image, 32,768 bytes, CRC-32 b4c88d6c (XRoar's list), SHA-1 e0d82953fb6fd03768604933df1ce8bc51fc427d, boots on the host (M2, 2026-12-05) | High |
 | Most CoCo 3 games use 320-wide 16-colour modes | Memory | Low |
 | The owner's Plus 2 has PSRAM | The owner, 2026-12-02: the Plus 2 and Plus 2 W both have 8 MB. Not yet run on the Plus 2 | High |
 | XRoar 1.13's HD6309 is the chip, cycle for cycle, in both modes | XRoar's `hd6309.c`, which cites hoglet67's and Tim Lindner's measurements of real chips; held by `test_hd6309_oracle`, M1, 2026-12-04. Its MULD sets N for a zero D where Z is meant, corrected in the oracle. The tables are not yet compared row by row with the datasheet or Burke's reference | Medium |
 | A TFM ignores HALT, and reads its first byte's interrupt lines from before it started | XRoar's model, followed (M1); not measured | Low |
 | An inter-register operation from DP at 16 bits reads M as the low byte; the bit operations' fourth register code reads 0 and writes CC | XRoar's model from hoglet67, followed (M1) | Medium |
+| The GIME's line and field: 912 ticks, HS low 80, FS at the vertical-border point (225 ticks in the CoCo modes, text), 263 lines or 314 with H50, the lines starting 10 ticks after RESET | XRoar 1.13's 1986 TCC1014, followed (M2) and traced through the boot; XRoar measured them on real parts. The 1987 GIME differs (HS 72) and is not modelled | Medium |
+| Super Extended BASIC reads PIA1 PB1, the single bit's feedback, at boot | The trace diff diverged there until PB1 followed pico-coco's sound model (M2, 2026-12-05) | High |
+| XRoar's HD6309 powers on with D, X, Y, U, S, W and V all ones | XRoar's hd6309.c, followed for the trace (M2); XRoar notes it is not tested | Low |

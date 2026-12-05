@@ -123,6 +123,30 @@ static int test_lines(void) {
     return 0;
 }
 
+/* HS's level as PIA0 CA1 has it, sampled across lines: low for the 80
+ * ticks after each line's start, high for the rest. */
+static int test_hs_level(void) {
+    base_rom();
+    /* A loop of 5 cycles, 80 ticks, so the samples move through every
+     * phase of the line a cycle can fall on: 912 and 80 share only 16. */
+    PUT(0x8000, 0x12, 0x20, 0xFD);                /* NOP; BRA $8000 */
+    boot();
+    coco3_run_field(&m);
+    unsigned lows = 0, highs = 0;
+    for (int i = 0; i < 4000; i++) {
+        coco3_run(&m, 37u);
+        (void)bus_read(&m, 0xFF01);               /* brings HS up to now */
+        uint64_t t = coco3_ticks(&m);
+        bool high = (t - m.line0) % 912u >= 80u;
+        CHECK(m.pia0.a.c1 == high, "tick %llu, %u into its line: CA1 %d",
+              (unsigned long long)t, (unsigned)((t - m.line0) % 912u), m.pia0.a.c1);
+        if (high) highs++; else lows++;
+    }
+    /* Control: the samples saw both levels, in about HS's proportion. */
+    CHECK(lows > 4000u * 60u / 912u && highs > lows, "%u low, %u high", lows, highs);
+    return 0;
+}
+
 /* ---- RESET ------------------------------------------------------------ */
 
 static int test_reset(void) {
@@ -148,6 +172,7 @@ static int test_reset(void) {
 int main(void) {
     if (test_field()) return 1;
     if (test_lines()) return 1;
+    if (test_hs_level()) return 1;
     if (test_reset()) return 1;
     TEST_DONE();
 }
