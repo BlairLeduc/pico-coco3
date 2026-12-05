@@ -19,6 +19,8 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/gime.c
     src/core/coco3.c
     src/core/bus.c
+    src/core/video.c
+    src/core/gime_font.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -70,6 +72,14 @@ if (PICO_COCO3_HOST)
     target_include_directories(coco3-trace PRIVATE test/host)
     target_compile_options(coco3-trace PRIVATE ${PICO_COCO3_WARNINGS})
     target_compile_definitions(coco3-trace PRIVATE
+        PICO_COCO3_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+    # A field of the picture as an image (design.md §6 M4).
+    add_executable(coco3-shot tools/coco3-shot.c test/host/guest3.c)
+    target_link_libraries(coco3-shot PRIVATE pico_coco3_core)
+    target_include_directories(coco3-shot PRIVATE test/host)
+    target_compile_options(coco3-shot PRIVATE ${PICO_COCO3_WARNINGS})
+    target_compile_definitions(coco3-shot PRIVATE
         PICO_COCO3_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
     # The trace diff on synth-rom.py's stand-in ROM, which needs no image

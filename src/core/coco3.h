@@ -30,6 +30,7 @@
 #include "gime.h"
 #include "mc6809.h"
 #include "mc6821.h"
+#include "video.h"
 
 /* Exactly two pointers, as the siblings' (EL §4.1). A NULL read pointer
  * sends the access to the slow path; a NULL write pointer sends a write
@@ -108,7 +109,25 @@ typedef struct coco3_s {
     uint64_t tmr_due;
     uint64_t il1_due;
     bool     il1_level;
-    bool     blink;            /* the timer's half-rate flip (M4)        */
+    bool     blink;            /* the timer's half-rate flip             */
+
+    /* The picture (video.h), kept only while a frame is given: then the
+     * field steps at every line, and each line is caught at its
+     * horizontal-border point. The address the next row is fetched from,
+     * the character row counter, whether the row moves on at the next VB
+     * point and by how much, the horizontal offset and the border, as
+     * XRoar's GIME latches them; the line now due to be caught, and
+     * where; and a new field's first line, which starts the frame. */
+    video_frame_t *frame;
+    uint32_t vid_b;
+    uint8_t  vid_row;
+    bool     vid_advance;
+    uint16_t vid_stride;
+    uint16_t vid_xoff;
+    uint8_t  vid_border;
+    uint64_t vid_hb_due;
+    uint32_t vid_hb_line;
+    bool     vid_new_frame;
 
     uint64_t irq_due[COCO3_PIA_PORTS]; /* PIA0 A, B, PIA1 A, B: a rise due */
     uint64_t due_first;        /* the first of them, UINT64_MAX for none,
@@ -166,6 +185,12 @@ uint64_t coco3_ticks(const coco3_t *m);
 /* Where a CPU address below $FF00 is in RAM through the MMU as it is
  * now, or -1 where it is ROM or the cartridge. */
 int32_t  coco3_ram_index(const coco3_t *m, uint16_t a);
+
+/* Keep the picture in `f` from now, or NULL to stop. The frame holds a
+ * field's lines from the end of its vertical sync; it is whole when FS
+ * falls (coco3_run_field returns there) and is begun again by the next
+ * field's first line, so the caller may give another between fields. */
+void     coco3_set_frame(coco3_t *m, video_frame_t *f);
 
 /* A key, by the matrix's own row and column. */
 void     coco3_key_set(coco3_t *m, int row, int col, bool down);

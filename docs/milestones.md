@@ -4,6 +4,51 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M4: the GIME's picture
+
+On branch `claude/m4-gime-video-1796439220`, 2026-12-05 (`design.md` §6).
+**Built and checked on the host. Presenting it on the panel is M5's,
+with the 1.79 MHz work on the board.**
+
+- `src/core/coco3.c`: each line of a field caught from the end of the
+  vertical sync into a caller's frame (`coco3_set_frame`) at XRoar's
+  points: the border at the vertical-border point, the mode, palette,
+  row counter, blink and bytes at HBORD; the video address and row
+  counter as XRoar's, VOFF, VSC, the SAM's F, the X offset, HVEN.
+- `src/core/video.c`: a line drawn over 640 ticks of the pixel clock,
+  centred on its active area, for every mode of the GIME and of the CoCo
+  1/2; `src/core/gime_font.c`, XRoar's character ROM verbatim.
+- `test_video_oracle`: XRoar 1.13's GIME run by itself
+  (`test/host/xroar_gime.c`) beside this core, 162 still scenes, every
+  line of the third field compared tick for tick: graphics at every HRES
+  and CRES by LPF, text at every HRES with and without attributes by LPR
+  and VSC, blinking with the timer's flip set, the X offset, HVEN and
+  VOFF, 50 Hz by LPF; the CoCo 1/2's text and semigraphics by GM and
+  CSS, VSC, graphics by GM, CSS and the SAM's V. CI fails if it skips.
+- `test_video`: the monitor's levels, a 512-wide line's border, the
+  attributes, the frame's lines and active area by LPF and field rate, a
+  copied machine keeping its own frame.
+- `tools/coco3-shot.c`: a field as a PPM the way the panel will show it,
+  320 wide, tick pairs averaged; four test cards of its own without a
+  ROM, or BASIC's screen after typing.
+
+**Checked, 2026-12-05, in a cloud container**: all fourteen host tests
+pass, `test_boot` skipping for want of the ROM; `test_video_oracle`
+agrees with XRoar in all 162 scenes; strict C11 builds of the new code.
+Planted bugs, one at a time, each caught by the oracle: the GIME's
+font row unshifted, the CoCo text border's colours swapped, the 16-byte
+modes' second bytes kept, VSC 15's row mask, HVEN's stride, VSC ignored
+in the GIME's modes, blink always on, blink inverted, the flip not
+caught, RG2's second bit, the SAM's F a bit low; and by `test_video`:
+the centring, a copy taking the original's frame, the attribute's
+foreground. The four test cards, looked at: 320x225 in 16 colours,
+80 columns with attributes, the CoCo 1/2's text and semigraphics, and
+640x192 stripes averaged.
+
+**Not checked:** a register written in mid-line (not split, design.md
+§6 M4); the composite monitor; anything on the board. The firmware does
+not yet give the core a frame, so it draws nothing.
+
 ## M3: the GIME's interrupts and timer
 
 On branch `claude/m3-gime-irq-1796436715`, 2026-12-05 (`design.md` §6).

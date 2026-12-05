@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M3, the GIME's interrupts and timer, 2026-12-05**
+**Status: M4, the GIME's picture, 2026-12-05**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -21,8 +21,11 @@ the HD6309 from one source, each held to XRoar by its oracle),
 interrupts timed lazily. Super Extended BASIC boots to OK on the host and
 agrees with XRoar 1.13's coco3 instruction for instruction
 (`tools/trace/trace-coco3.sh`), and a stand-in ROM holds the interrupts
-the same way. The GIME's picture is M4. Guest facts in `design.md` are
-from memory until §7 says how they were settled.
+the same way. The picture is caught a line at a time into a frame and
+drawn by `src/core/video.c`, held to XRoar's GIME tick for tick by
+`test_video_oracle`; `tools/coco3-shot.c` writes a field as an image.
+Presenting it on the panel is M5's. Guest facts in `design.md` are from
+memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
 PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
@@ -98,7 +101,7 @@ cmake -S . -B build/host -DPICO_COCO3_HOST=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/host -j
 ctest --test-dir build/host --output-on-failure
 
-# the CPU oracles need XRoar's checkout; re-run cmake after it
+# the CPU and picture oracles need XRoar's checkout; re-run cmake after it
 # (XROAR_UPSTREAM=https://github.com/stahta01/xroar.git where a proxy
 # refuses XRoar's own server: the commit is pinned and checked)
 tools/trace/build-xroar.sh --checkout-only
@@ -109,6 +112,10 @@ tools/trace/build-xroar.sh --checkout-only
 tools/trace/build-xroar.sh
 tools/trace/trace-coco3.sh -fields 600            # -ram 128, -cpu 6309
 tools/trace/trace-coco3.sh -synth -fields 600
+
+# a field of the picture as the panel will show it (design.md §6 M4)
+build/host/coco3-shot -type 'WIDTH 40\n' out/shot.ppm   # BASIC, the ROM in roms/
+build/host/coco3-shot -card 2 out/card2.ppm              # a test card, no ROM
 
 # firmware: the newest SDK and toolchain under ~/.pico-sdk, unless
 # PICO_SDK_PATH names one that exists
@@ -125,7 +132,7 @@ tools/flash.sh build/uart0/pico-coco3.elf
 ```
 
 Both targets build under `-Wall -Wextra -Werror`, and CI builds both on
-every push, with and without the UART, and fails if either CPU oracle skips.
+every push, with and without the UART, and fails if an oracle skips.
 
 - **No ROM is committed.** Host tests find ROMs in `roms/` by SHA-1 and
   **skip** without them. A skip is not a pass.

@@ -240,6 +240,7 @@ static uint64_t line_at(const coco3_t *m, uint32_t n) {
 /* The next line on which the vertical count does anything, from v_next
  * (XRoar's do_vb_irq, which steps on every line). */
 static uint32_t v_line(const coco3_t *m) {
+    if (m->frame) return m->v_next;   /* the picture steps every line */
     uint32_t n = m->field_lines, c;
     if (m->v_sync) {
         c = m->v_base + (m->v_next <= m->v_base + COCO3_FS_LOW_LINES ? COCO3_FS_LOW_LINES
@@ -260,12 +261,116 @@ static uint64_t v_tick(const coco3_t *m) {
     return l + vb_of(m, l);
 }
 
+/* ---- the picture ------------------------------------------------------ */
+
+static unsigned vid_rowmask(const coco3_t *m) {
+    const gime_t *g = &m->gime;
+    return video_rowmask(g->reg[0], g->reg[8], g->pb, (uint8_t)(g->sam & 7u), g->reg[12]);
+}
+
+/* At a line's VB point, before the field counts it (XRoar's do_vb_irq):
+ * in the picture, a row whose count is done moves the address on; the
+ * offset, the stride and the border are taken for the line. */
+static void vid_vb(coco3_t *m) {
+    const gime_t *g = &m->gime;
+    bool coco = gime_coco(g);
+    if (m->v_active) {
+        unsigned mask = vid_rowmask(m);
+        if ((m->vid_row & mask) == mask) {
+            m->vid_row = 0;
+            m->vid_advance = true;
+        }
+        if (!coco && (g->reg[8] & 7u) == 7u) m->vid_advance = false;   /* XRoar's, for BOINK */
+        if (m->vid_advance) m->vid_b += m->vid_stride;
+    }
+    m->vid_xoff = (uint16_t)((g->reg[15] & 0x7Fu) << 1);
+    m->vid_stride = (uint16_t)video_stride(g->reg[0], g->reg[8], g->reg[9], g->pb,
+                                           (uint8_t)(g->sam & 7u), g->reg[15]);
+    if (!coco) {
+        m->vid_border = g->reg[10] & 0x3Fu;
+    } else if (!(g->pb & 0x80u)) {
+        /* The VDG's text: its border black, or in the text modes the
+         * T1 colours GM2 without GM1 gives. */
+        bool text = !(g->pb & 0x20u) && (g->pb & 0x40u);
+        m->vid_border = text ? ((g->pb & 0x08u) ? 0x26u : 0x12u) : 0u;
+    } else {
+        m->vid_border = g->palette[(g->pb & 0x08u) ? 11u : 9u];
+    }
+}
+
+/* The picture's first row, at the end of the vertical sync. */
+static void vid_top(coco3_t *m) {
+    const gime_t *g = &m->gime;
+    uint32_t y = ((uint32_t)g->reg[13] << 11) | ((uint32_t)g->reg[14] << 3);
+    if (gime_coco(g)) y = (y & 0x701FFu) | ((uint32_t)((g->sam >> 3) & 0x7Fu) << 9);
+    m->vid_b = y;
+}
+
+/* The picture begins: the row counter from VSC, in the GIME's modes. */
+static void vid_begin(coco3_t *m) {
+    const gime_t *g = &m->gime;
+    m->vid_row = 0;
+    if (!gime_coco(g)) {
+        unsigned mask = vid_rowmask(m);
+        m->vid_row = g->reg[12] & 15u;
+        if ((m->vid_row & mask) == mask) m->vid_row = 0;
+    }
+}
+
+/* At a line's HB point: the line is caught, its bytes read from RAM as
+ * they are now (XRoar renders the active area here), and the row
+ * counter moves on (do_hb_irq). */
+static void vid_hb(coco3_t *m) {
+    const gime_t *g = &m->gime;
+    m->vid_hb_due = 0;
+    video_frame_t *f = m->frame;
+    if (f && !m->v_sync && m->vid_hb_line >= COCO3_SYNC_LINES &&
+        m->vid_hb_line - COCO3_SYNC_LINES < COCO3_FRAME_LINES) {
+        unsigned r = m->vid_hb_line - COCO3_SYNC_LINES;
+        if (m->vid_new_frame) {
+            f->lines = 0;
+            f->field = m->fields;
+            m->vid_new_frame = false;
+        }
+        video_line_t *l = &f->line[r];
+        l->kind = m->v_active ? VIDEO_ACTIVE : VIDEO_BORDER;
+        l->border = m->vid_border;
+        l->init0 = g->reg[0];
+        l->vmode = g->reg[8];
+        l->vres = g->reg[9];
+        l->pb = g->pb;
+        l->sam_v = (uint8_t)(g->sam & 7u);
+        l->row = m->vid_row;
+        l->rowmask = (uint8_t)vid_rowmask(m);
+        l->blink = m->blink;
+        memcpy(l->palette, g->palette, sizeof l->palette);
+        l->nbytes = 0;
+        if (m->v_active) {
+            unsigned n = video_line_bytes(l->init0, l->vmode, l->vres, l->pb, l->sam_v);
+            for (unsigned k = 0; k < n; k += 2u) {
+                uint32_t a = (m->vid_b + ((m->vid_xoff + k) & 0xFFu)) & ~1u;
+                l->data[k] = m->ram[a & m->ram_mask];
+                l->data[k + 1u] = m->ram[(a + 1u) & m->ram_mask];
+            }
+            l->nbytes = (uint8_t)n;
+        }
+        if (r + 1u > f->lines) f->lines = (uint16_t)(r + 1u);
+    }
+    m->vid_advance = false;
+    if (m->v_active) {
+        unsigned mask = vid_rowmask(m);
+        m->vid_row = (uint8_t)((m->vid_row + 1u) & 15u);
+        if ((m->vid_row & mask) == mask) m->vid_advance = true;
+    }
+}
+
 /* Line n's step at tick e. Lines count from the last fall, or from RESET
  * before one, as XRoar's scanline does; at a fall line0 moves to it. */
-static void v_step(coco3_t *m, uint32_t n, uint64_t e) {
+static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
     gime_t *g = &m->gime;
     uint32_t lc = n - m->v_base;
     m->v_next = n + 1u;
+    if (m->frame) vid_vb(m);
     if (n >= m->field_lines) {
         c1_edge(m, 1, false, e);
         m->field_start = e;
@@ -277,6 +382,8 @@ static void v_step(coco3_t *m, uint32_t n, uint64_t e) {
         m->line0 = line_at(m, n);
         m->v_base = 0;
         m->v_next = 1;
+        m->vid_new_frame = true;
+        return 0;
     } else if (m->v_sync) {
         if (lc == COCO3_FS_LOW_LINES) {
             c1_edge(m, 1, true, e);
@@ -284,12 +391,14 @@ static void v_step(coco3_t *m, uint32_t n, uint64_t e) {
         } else if (lc >= COCO3_SYNC_LINES) {
             m->v_sync = false;
             m->v_base = n;
+            vid_top(m);
         }
     } else if (!m->v_active) {
         unsigned b = m->v_no_border ? GIME_LINES_FOREVER : gime_top_border(g);
         if (b != GIME_LINES_FOREVER && lc >= b) {
             m->v_active = true;
             m->v_base = n;
+            vid_begin(m);
         }
     } else if (lc >= m->v_active_lines) {
         m->vbord_due = e;          /* VBORD, which gime_catch_up takes */
@@ -297,6 +406,7 @@ static void v_step(coco3_t *m, uint32_t n, uint64_t e) {
         m->v_no_border = true;     /* XRoar's lTB of 65535 */
         m->v_base = n;
     }
+    return n;
 }
 
 static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
@@ -304,8 +414,16 @@ static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
         uint32_t n = v_line(m);
         uint64_t l = line_at(m, n);
         uint64_t e = l + vb_of(m, l);
+        if (m->vid_hb_due && m->vid_hb_due <= t && m->vid_hb_due < e) {
+            vid_hb(m);
+            continue;
+        }
         if (e > t) break;
-        v_step(m, n, e);
+        uint32_t i = v_step(m, n, e);
+        if (m->frame) {
+            m->vid_hb_due = l + hb_of(m, l);
+            m->vid_hb_line = i;
+        }
     }
     /* The lines between stepped too, doing nothing by the mode as it
      * was: a later write takes effect from the first line still to come. */
@@ -684,6 +802,7 @@ static void reset_lines(coco3_t *m) {
     m->gime_seen = t;
     m->vbord_due = 0;
     m->il1_due = 0;
+    m->vid_hb_due = 0;
     timer_start(m, t, lsb);
     memset(m->irq_due, 0, sizeof m->irq_due);
     m->due_first = 0;
@@ -722,6 +841,10 @@ void coco3_power_on(coco3_t *m) {
     m->gime.pb_ddr = false;
     m->il1_level = false;
     m->blink = false;
+    m->vid_b = 0x60400u;   /* XRoar's GIME at power-on */
+    m->vid_row = 0;
+    m->vid_advance = false;
+    m->vid_hb_due = 0;
     m->sound_fed = false;
     m->sound_level = 0;   /* XRoar's bus starts at 0 */
     reset_lines(m);
@@ -749,6 +872,7 @@ uint32_t COCO3_HOT2(coco3_run)(coco3_t *m, uint32_t ticks) {
         }
         uint64_t fs = v_tick(m);
         if (fs < stop) stop = fs;
+        if (m->vid_hb_due && m->vid_hb_due < stop) stop = m->vid_hb_due;
         uint64_t due = next_due(m);
         if (due != UINT64_MAX && due + m->tpc < stop) stop = due + m->tpc;
         due = gime_next(m);
@@ -778,6 +902,16 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
     return (uint32_t)(coco3_ticks(m) - start);
 }
 
+void coco3_set_frame(coco3_t *m, video_frame_t *f) {
+    if (f && !m->frame) {
+        /* The field has been counted only where it changes: step from the
+         * line now. */
+        fs_catch_up(m, coco3_ticks(m));
+    }
+    m->frame = f;
+    if (!f) m->vid_hb_due = 0;
+}
+
 void coco3_key_set(coco3_t *m, int row, int col, bool down) {
     if (row < 0 || row >= COCO3_KEY_ROWS || col < 0 || col >= COCO3_KEY_COLS) return;
     if (down) m->keys[col] |= (uint8_t)(1u << row);
@@ -787,8 +921,10 @@ void coco3_key_set(coco3_t *m, int row, int col, bool down) {
 
 void coco3_copy(coco3_t *dst, const coco3_t *src) {
     uint8_t *ram = dst->ram;
+    video_frame_t *frame = dst->frame;
     memcpy(dst, src, sizeof *dst);
     dst->ram = ram;
+    dst->frame = frame;   /* the frame, like the RAM, is the caller's */
     memcpy(dst->ram, src->ram, (size_t)src->ram_mask + 1u);
     map(dst);
 }
