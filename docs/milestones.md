@@ -41,7 +41,7 @@ load, as a share of wall time:
 | GOTO loop, 1.79 MHz | 42.5 % |
 | `WIDTH 80` scrolling a listing, 1.79 MHz | 56.7 % to 57.2 % |
 
-Under the 60 % gate (§4 estimated it), with little room. The control
+Under the 60 % goal (a goal for headroom, not a limit; §2), with little room. The control
 build (`PICO_COCO3_PRESENT=OFF`, core 1 taking frames without drawing
 them) puts the presenter's cost to core 0 at 0.4 points at most. Core 1
 scrolling 80 columns: 32 % of wall averaged; 48 % by sub-pixel, dropping

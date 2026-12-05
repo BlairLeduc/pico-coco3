@@ -99,7 +99,10 @@ new is the GIME and everything that hangs from it.
 - **1.79 MHz**: the double-speed poke doubles the CPU's cost. pico-coco
   runs at about 20-25 % of core 0 at 0.89 MHz (CoCo §9.3, measured on the
   owner's board), so expect 40-50 % before the GIME's rendering, under
-  the family's 60 % gate with little room (an estimate, §6).
+  the family's 60 % goal with little room (an estimate, §6). The 60 % is
+  a goal, the owner's guidance (2026-12-05), not a limit: it keeps room
+  on core 0 for what later milestones add, so it is measured and watched,
+  and a figure above it is a cost to weigh, not a failure.
 - **The ROM**: one 32 KB image, Super Extended Color BASIC, found on the
   card by SHA-1 (CoCo D10).
 - **The HD6309**, again: deferred in pico-coco (M15, 2026-11-22) because
@@ -147,7 +150,7 @@ M2's bench with the guest's RAM in PSRAM against the same image with it
 in SRAM, in the same sitting, the board at 150 MHz, results to a file.
 Three workloads: BASIC's boot; a loop over 64 KB; and, as the control
 that must show the cost, pseudo-random accesses over the whole 512 KB.
-If it fails the 60 % gate, the levers are more code in SRAM and 300 MHz.
+If it is over the 60 % goal, the levers are more code in SRAM and 300 MHz.
 
 **Measured 2026-12-03**, the owner's Pimoroni Pico Plus 2 W, pico-coco's
 M2 bench extended on its branch `psram-bench` (commit `0436930`, results
@@ -170,12 +173,12 @@ share with the RAM in PSRAM at 0.895 and 1.79 MHz:
 | 300 MHz, core 1 idle | 91.5 → 91.4 | 121.7 → 168.3 | 117.0 → 160.8 | 10.5 / 21.1 % (scatter) |
 | 300 MHz, core 1 reading flash | 139.9 → 408.3 | 186.3 → 670.9 | 183.2 → 545.9 | 39.3 / **78.6 %** (mix) |
 
-- **With core 1 idle, every workload passes** at both clocks and both
+- **With core 1 idle, every workload is under the goal** at both clocks and both
   guest rates. The control shows the cost (+25 % at 150 MHz, +37 % at
   300), so the bench measures what it should.
 - **With core 1 reading flash without pause**, a worst-case stand-in for
-  the presenter, **PSRAM fails the gate at 1.79 MHz** (mix 78.6 %, scatter
-  71.6 % at 300 MHz) and passes at 0.895. Even `basic` costs 2.9× in
+  the presenter, **PSRAM is over the 60 % goal at 1.79 MHz** (mix 78.6 %, scatter
+  71.6 % at 300 MHz) and is under it at 0.895. Even `basic` costs 2.9× in
   PSRAM then: the shared XIP cache is the cost, not the guest's
   footprint.
 - The same load slowed the SRAM runs by 23–53 %, because the CPU's cycle
@@ -237,7 +240,7 @@ cartridges and NitrOS-9 Level 2, the 6809 and 6309 builds (item 8).
 4. **The GIME's interrupts and timer**, held the same way.
 5. **The GIME's video**: its modes and palette, held to the reference's
    renderer by picture, then presented on the board (§3).
-6. **1.79 MHz**, measured on the board against the 60 % gate.
+6. **1.79 MHz**, measured on the board against the 60 % goal.
 7. **512 KB**, in PSRAM if §4 allows it.
 8. **NitrOS-9 Level 2** booting from disk, and the cartridges brought
    across from pico-coco with their tests.
@@ -413,7 +416,7 @@ unknown, was dropped. The keyboard's layer comes with its test, Ctrl as the CoCo
 CTRL and F1 and F2 as its own, the joysticks into `coco3.c`. Audio, the
 menu, settings, cartridges and disks are later milestones'. Measured on
 the Plus 2 W at 300 MHz (`docs/milestones.md`): core 0 at most 57 % of
-wall scrolling 80 columns at 1.79 MHz, under the 60 % gate with little
+wall scrolling 80 columns at 1.79 MHz, under the 60 % goal with little
 room, and the presenter costs core 0 under half a point against a build
 that does not draw (`PICO_COCO3_PRESENT=OFF`).
 

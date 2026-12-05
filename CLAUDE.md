@@ -28,11 +28,11 @@ On the board (M5), core 1 finds the ROM in `/coco/roms/` on the card by
 SHA-1 and presents each field's changed rows through `src/core/panel.c`
 (640 ticks averaged to 320 and centred, or by the panel's RGB stripes, Alt+V), while
 core 0 runs the guest at 0.89 or 1.79 MHz from 128 KB of SRAM, under the
-60 % gate. Guest facts in `design.md` are from
+60 % goal (headroom for later work, watched but not a hard limit). Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
-PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
+PSRAM meets the 60 % goal with core 1 idle, and is well over it at 1.79 MHz with core
 1 contending for the XIP cache, so the real presenter's contention is
 measured before 512 KB is planned. Stage 3, the GIME, is under way (§6).
 
