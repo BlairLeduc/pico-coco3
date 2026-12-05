@@ -247,6 +247,11 @@ else()
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each
     # frame and gives it back unseen, so core 0's load can be measured
     # with and without the panel's traffic in the same sitting.
+    # The guest's RAM (design.md §6 M6): 512 KB in PSRAM, verified at
+    # boot, or 128 KB in SRAM, the control that measures what PSRAM costs.
+    set(PICO_COCO3_RAM_K 512 CACHE STRING "The guest's RAM in KB: 512 (PSRAM) or 128 (SRAM)")
+    set_property(CACHE PICO_COCO3_RAM_K PROPERTY STRINGS 128 512)
+    target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_RAM_K=${PICO_COCO3_RAM_K})
     option(PICO_COCO3_PRESENT "Draw the frames on the panel" ON)
     if (PICO_COCO3_PRESENT)
         target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=1)

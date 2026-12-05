@@ -76,6 +76,14 @@ jobs:
           cmake -S . -B build/pico-release -DPICO_BOARD=pimoroni_pico_plus2_rp2350 -DCMAKE_BUILD_TYPE=Release -DPICO_COCO3_UART=OFF
           cmake --build build/pico-release -j
 
+      # The control: 128 KB of guest RAM in SRAM (design.md §6 M6).
+      - name: Build with 128 KB in SRAM
+        env:
+          PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
+        run: |
+          cmake -S . -B build/pico-sram -DPICO_BOARD=pimoroni_pico_plus2_rp2350 -DCMAKE_BUILD_TYPE=Release -DPICO_COCO3_RAM_K=128
+          cmake --build build/pico-sram -j
+
       - uses: actions/upload-artifact@v4
         with:
           name: pico-coco3-uf2

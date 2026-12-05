@@ -5,8 +5,10 @@
  * clock to 300 MHz with the PSRAM verified (D3), logs the banner, paints
  * the stacks, starts core 1 and waits while it brings up the panel and
  * finds Super Extended BASIC on the card (roms.h); then loads it, powers
- * the CoCo 3 on with 128 KB in SRAM, and becomes core 0's loop. Without
- * the ROM, core 1 shows a page that says so, and core 0 waits.
+ * the CoCo 3 on with 512 KB in PSRAM (design.md §6 M6), or 128 KB in
+ * SRAM in the control build, and becomes core 0's loop. Without the ROM,
+ * or in a 512 KB build without verified PSRAM, core 0 waits and logs
+ * why.
  */
 
 #include <stdbool.h>
@@ -28,10 +30,18 @@
 #include "roms.h"
 
 /* The guest lives in .bss, not the heap: src/core/ has no allocator, and
- * static is what makes the memory budget a link-time fact. 512 KB in
- * PSRAM is M6's (design.md §4). */
-static coco3_t     g_coco;
+ * static is what makes the memory budget a link-time fact. 512 KB is
+ * the PSRAM's first 512 KB, verified at boot; 128 KB in SRAM is the
+ * control build (PICO_COCO3_RAM_K, design.md §4, §6 M6). */
+#if PICO_COCO3_RAM_K == 512
+#define GUEST_RAM_WHERE "PSRAM"
+#elif PICO_COCO3_RAM_K == 128
+#define GUEST_RAM_WHERE "SRAM"
 static uint8_t     g_ram[COCO3_RAM_SMALL];
+#else
+#error "PICO_COCO3_RAM_K is 128 or 512"
+#endif
+static coco3_t     g_coco;
 static keymatrix_t g_keys;
 static board_info_t g_board;
 
@@ -45,13 +55,13 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M5)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M6)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
-    printf("  psram        : %s, %lu bytes, %lu bad words, %lu us (unused until M6)\n",
+    printf("  psram        : %s, %lu bytes, %lu bad words, %lu us%s\n",
            ps.ok ? "ok" : "FAILED", (unsigned long)ps.bytes, (unsigned long)ps.bad,
-           (unsigned long)ps.us);
+           (unsigned long)ps.us, PICO_COCO3_RAM_K == 512 ? ", the guest's RAM" : ", unused");
 
     board_stacks_paint();
     keymatrix_init(&g_keys);
@@ -77,13 +87,27 @@ int main(void) {
         for (;;) sleep_ms(1000);
     }
 
+#if PICO_COCO3_RAM_K == 512
+    if (!ps.ok || ps.bytes < COCO3_RAM_MAX) {
+        if (!ps.ok)
+            log_printf("  guest        : not started; the PSRAM did not verify, and 512 KB "
+                       "needs it\n");
+        else
+            log_printf("  guest        : not started; the PSRAM has %lu bytes, and 512 KB "
+                       "needs %lu\n", (unsigned long)ps.bytes, (unsigned long)COCO3_RAM_MAX);
+        for (;;) sleep_ms(1000);
+    }
+    uint8_t *ram = (uint8_t *)BOARD_PSRAM_BASE;
+#else
+    uint8_t *ram = g_ram;
+#endif
     coco3_config_t cfg;
     coco3_config_default(&cfg);
-    cfg.ram_k = 128;
-    coco3_init(&g_coco, &cfg, g_ram);
+    cfg.ram_k = PICO_COCO3_RAM_K;
+    coco3_init(&g_coco, &cfg, ram);
     coco3_load_rom(&g_coco, g_boot.rom, COCO3_ROM_SIZE);   /* load, then power on */
     coco3_power_on(&g_coco);
-    log_printf("  guest        : CoCo 3, %u KB in SRAM, %s, %lu ticks a field, hot code in SRAM "
+    log_printf("  guest        : CoCo 3, %u KB in " GUEST_RAM_WHERE ", %s, %lu ticks a field, hot code in SRAM "
                "to tier %u\n", cfg.ram_k, cfg.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
                (unsigned long)COCO3_FIELD_TICKS, (unsigned)PICO_COCO3_RAM_TIER);
 

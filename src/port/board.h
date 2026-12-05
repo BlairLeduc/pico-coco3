@@ -46,6 +46,10 @@ typedef struct {
  * the same inverted. Destroys its contents. True if every word held. */
 bool board_psram_check(board_psram_t *r);
 
+/* The PSRAM's cached window: CS1, after the 16 MB flash window. Only
+ * once board_psram_check has passed (hardware-notes.md §2.4). */
+#define BOARD_PSRAM_BASE 0x11000000u
+
 /* The die temperature, hardware-notes.md §8.1: init once, then whole
  * degrees C, uncalibrated, averaged over sixteen conversions. Core 1's. */
 void board_temp_init(void);
