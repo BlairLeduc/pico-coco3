@@ -36,7 +36,7 @@ XRoar's `src/tcc1014/font-gime.c` and is byte-identical to it (checked
 against the pinned checkout, 2026-12-05, and by `test_video_oracle` on
 every run); only the comment header differs. Taken as pico-coco took the
 MC6847's and the MC6847T1's, as its owner chose there (2026-11-17), and
-flagged to the owner here with M4. XRoar is Ciaran Anscomb's, Copyright
+confirmed by the owner here (2026-12-05). XRoar is Ciaran Anscomb's, Copyright
 2003-2026, under the GPL-3.0-or-later.
 
 ## XRoar, the reference and the oracles

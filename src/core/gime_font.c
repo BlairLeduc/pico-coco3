@@ -3,7 +3,7 @@
  * Taken verbatim from XRoar's src/tcc1014/font-gime.c, which font2c
  * generated; this file is byte-identical to it, header aside, as
  * pico-coco took the MC6847's (CoCo §5, chosen by the owner there,
- * 2026-11-17).
+ * 2026-11-17), and confirmed by the owner here, 2026-12-05.
  *
  *   XRoar — a Dragon and Tandy 8-bit computer emulator
  *   Copyright 2003-2026 Ciaran Anscomb <xroar@6809.org.uk>
