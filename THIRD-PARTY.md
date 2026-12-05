@@ -27,7 +27,19 @@ arithmetic as `psram_configure_params` in the Pico SDK's
 Raspberry Pi (Trading) Ltd., under the BSD-3-Clause licence below. The
 function writes only those fields, and is this project's.
 
-## XRoar, the reference and the CPU oracle
+## The GIME's character ROM — XRoar
+
+`src/core/gime_font.c` holds the GIME's internal 128-glyph character
+generator, 12 rows a glyph, which its text modes and its CoCo 1/2 text
+draw from (`docs/design.md` §6 M4). The table is taken **verbatim** from
+XRoar's `src/tcc1014/font-gime.c` and is byte-identical to it (checked
+against the pinned checkout, 2026-12-05, and by `test_video_oracle` on
+every run); only the comment header differs. Taken as pico-coco took the
+MC6847's and the MC6847T1's, as its owner chose there (2026-11-17), and
+confirmed by the owner here (2026-12-05). XRoar is Ciaran Anscomb's, Copyright
+2003-2026, under the GPL-3.0-or-later.
+
+## XRoar, the reference and the oracles
 
 Not in the tree, and in no image (`docs/design.md` §5, D2, D8).
 `tools/trace/build-xroar.sh` clones it at the pinned release (1.13) into
@@ -36,7 +48,10 @@ the gitignored `reference/`. CMake compiles its `src/mc6809/mc6809.c` and
 through `test/host/xroar_cpu.c`, pico-coco's driver; and, with its
 `src/mc6809/hd6309.c` besides, into `test_hd6309_oracle` and the
 `xroar_hd6309_cycles` tool alone, through the same driver built for the
-HD6309. Built headless in the gitignored `out/xroar`, the whole of
+HD6309; and its `src/tcc1014/tcc1014.c`, `src/tcc1014/font-gime.c`,
+`src/events.c` and `portalib/delegate.c` into `test_video_oracle` alone,
+through `test/host/xroar_gime.c`, which runs XRoar's GIME by itself as
+the picture's oracle (M4). Built headless in the gitignored `out/xroar`, the whole of
 XRoar runs beside `tools/trace/coco3-trace.c` for the trace diff
 (`tools/trace/trace-coco3.sh`, M2), as a separate program. XRoar is
 Ciaran Anscomb's, under the GPL-3.0-or-later.

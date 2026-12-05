@@ -11,6 +11,7 @@ set(PICO_COCO3_HOST_TESTS
     test_gime
     test_machine
     test_irq
+    test_video
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})
@@ -93,17 +94,37 @@ if (EXISTS ${PICO_COCO3_XROAR_DIR}/src/mc6809/mc6809.c)
     target_link_libraries(test_hd6309_oracle PRIVATE pico_coco3_core xroar_hd6309)
     target_include_directories(test_hd6309_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(test_hd6309_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
+
+    # The picture oracle (design.md §6 M4): XRoar's GIME, run alone.
+    add_library(xroar_gime STATIC
+        ${PICO_COCO3_XROAR_DIR}/src/tcc1014/tcc1014.c
+        ${PICO_COCO3_XROAR_DIR}/src/tcc1014/font-gime.c
+        ${PICO_COCO3_XROAR_DIR}/src/events.c
+        ${PICO_COCO3_XROAR_DIR}/portalib/delegate.c
+        xroar_gime.c
+    )
+    target_include_directories(xroar_gime PRIVATE
+        ${PICO_COCO3_XROAR_DIR}
+        ${PICO_COCO3_XROAR_DIR}/src
+        ${PICO_COCO3_XROAR_DIR}/portalib
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(xroar_gime PROPERTIES C_EXTENSIONS ON)
+
+    add_executable(test_video_oracle test_video_oracle.c)
+    target_link_libraries(test_video_oracle PRIVATE pico_coco3_core xroar_gime)
+    target_include_directories(test_video_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(test_video_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
 else()
-    message(STATUS "pico-coco3: no XRoar at ${PICO_COCO3_XROAR_DIR}; the CPU oracles will skip "
+    message(STATUS "pico-coco3: no XRoar at ${PICO_COCO3_XROAR_DIR}; the oracles will skip "
                    "(tools/trace/build-xroar.sh --checkout-only)")
-    foreach(t test_mc6809_oracle test_hd6309_oracle)
+    foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle)
         add_executable(${t} test_skip.c)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${t} PRIVATE
             SKIP_REASON="no XRoar checkout at ${PICO_COCO3_XROAR_DIR}: run tools/trace/build-xroar.sh --checkout-only")
     endforeach()
 endif()
-foreach(t test_mc6809_oracle test_hd6309_oracle)
+foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle)
     add_test(NAME ${t} COMMAND ${t})
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
 endforeach()

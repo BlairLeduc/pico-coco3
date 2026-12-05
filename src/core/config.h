@@ -76,6 +76,16 @@
 #define COCO3_SOUND_LEVEL_MAX  (470u * 126u)
 #define COCO3_SOUND_PB1_LOW    (141u * 126u)
 
+/* ---- The picture (design.md §3, §6 M4) -------------------------------- */
+
+/* A line fetches at most 160 bytes (80 characters and their attributes,
+ * or 640 pixels at four a byte); a frame keeps the lines from the end
+ * of the vertical sync, all a 50 Hz field's, which fit the panel's 320
+ * rows; and a line is drawn over 640 ticks of the pixel clock (video.h). */
+#define COCO3_VIDEO_LINE_BYTES    160u
+#define COCO3_FRAME_LINES         (COCO3_FIELD_LINES_50 - COCO3_SYNC_LINES)
+#define COCO3_VIDEO_WIDTH         640u
+
 /* ---- The keyboard (design.md §6 M2) ----------------------------------- */
 
 #define COCO3_KEY_COLS              8

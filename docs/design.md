@@ -345,6 +345,46 @@ the GIME's pending line events across RESET, which this core does not
 model. Held by `test_irq`, each rule beside a control, and by
 `synth-rom.py`'s eight settings of the interrupts in the trace diff.
 
+**M4, the GIME's picture** (item 5, on the host, 2026-12-05; record in
+`docs/milestones.md`). Presenting it on the panel moves to M5, beside
+the 1.79 MHz work, since §4 wants the real presenter's contention
+measured there anyway. As pico-coco's VDG (CoCo §9.1) there is no
+framebuffer: `coco3.c`, given a frame (`coco3_set_frame`), keeps for
+each line from the end of the vertical sync what the GIME needs to draw
+it, at the point XRoar draws it: the border latched at the line's
+vertical-border point, and at its HBORD point the mode (INIT0, VMODE,
+VRES, the VDG bits snooped from $FF22, the SAM's V), the row counter,
+the palette, the timer's flip for blinking, and the bytes fetched, read
+from RAM then. The address and row counter follow XRoar's: the address
+reloads from VOFF at the end of the sync (in the CoCo 1/2's modes with
+the SAM's F in bits 9-15), the row counter starts from VSC in the GIME's
+modes when the active area begins, steps at each HBORD point, and a row
+whose count is done moves the address on by its stride (256 with HVEN)
+at the next vertical-border point; each fetch is 16 bits from the
+address plus the X offset, which wraps within 256 bytes, and the
+16-colour modes of 16 bytes a row lose each fetch's second byte. A frame
+holds all a 50 Hz field's 307 lines, which fit the panel's 320 rows.
+`src/core/video.c` draws a line as the pixel clock has it, a tick a
+pixel, over 640 ticks centred on the active area (a 512-wide area has
+64 ticks of border each side), in six-bit colours: the GIME's graphics
+at every HRES and CRES, its text with and without attributes
+(underline on the row's last line, blink by the timer), and the CoCo
+1/2's text, semigraphics and graphics as XRoar's GIME draws them, its
+artefact-free RGB picture. The character ROM is XRoar's, taken verbatim
+as pico-coco took the MC6847's (`THIRD-PARTY.md`). The six-bit colour
+is shown as the RGB monitor shows it, each gun two bits of four levels,
+XRoar's;
+`tools/coco3-shot.c` writes a field as the panel will show it, each
+pixel the average of two ticks (D11), so a 256-wide mode sits 1:1 in its
+border and a 640-wide one is averaged. Not modelled: a register written
+in the middle of a line, which XRoar splits the line at, draws the whole
+line here if it falls before the line's HBORD point and none of it
+after; the composite monitor's
+colours and MOCH's greys; the 1987 part's timings. Held by
+`test_video_oracle`, which runs XRoar 1.13's GIME by itself beside this
+core over 162 still scenes and compares every line of a field tick for
+tick, and by `test_video`.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -355,8 +395,8 @@ the host harness) before it becomes a constant:
 | Fact | Source so far | Confidence |
 |---|---|---|
 | The GIME's MMU: 8 KB pages, two tasks of eight registers, constant RAM | XRoar 1.13's TCC1014 decode, followed (M2, `gime.c`): six-bit banks, $38-$3F with the MMU off, the ROM in $3C-$3F by MC1/MC0 at A & $7FFF, $FE00-$FEFF from bank $3F with MC3; Super Extended BASIC's boot agrees with XRoar's through it, 2026-12-05. Not checked against Tandy's documentation | High |
-| The GIME's modes: widths, colours, text columns, line counts | Memory | Medium |
-| The GIME's VDG-compatible modes differ from the MC6847's | Memory | Medium |
+| The GIME's modes: widths, colours, text columns, line counts | XRoar 1.13's TCC1014: bytes a row by HRES (16 to 160 graphics, 32 to 80 characters), the pixel clock's 512 or 640 ticks, rows of LPR's 1, 2, 3, 8, 9, 10, 11 lines or none; followed (M4) and held to it by `test_video_oracle`, 2026-12-05. Not checked against Tandy's documentation or a real part | Medium |
+| The GIME's VDG-compatible modes differ from the MC6847's | XRoar 1.13's TCC1014: no artefact colours on RGB, the T1's lower case and inverse by GM0 and GM1, the border black but in text with GM2 and not GM1 ($12 or $26 by CSS), rows by VSC in text (VSC 0 gives rows of 11 lines) and by the SAM's V in graphics; followed (M4) and held by `test_video_oracle`, 2026-12-05 | Medium |
 | The double-speed poke gives 1.79 MHz | XRoar's GIME: R1 ($FFD9) halves a cycle to 8 ticks for every address, from the write's own cycle; followed and traced (M2). Not yet measured on the board (M5) | Medium |
 | The CoCo 3's sound bus matches the CoCo 1/2's | Assumed | Low |
 | XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | XRoar 1.13's coco3 boots Super Extended BASIC to OK, and this core's boot agrees with it for 600 fields (M2, 2026-12-05). Its GIME timings cite measurements of real parts; not checked here against a real CoCo 3 | Medium |
@@ -374,3 +414,6 @@ the host harness) before it becomes a constant:
 | RESET leaves the timer running once from $FF95's old value | An effect of the order XRoar's reset writes the registers in, followed so the trace agrees across a RESET (M3); likely not the chip | Low |
 | HBORD at 759 or 825 ticks; VBORD after seven lines of sync, the top border and the active area, the borders 36, 34, 19 lines (63, 59, 46 at 50 Hz) by LPF | XRoar 1.13's tables, which it says it measured; followed (M3) | Medium |
 | The GIME's register accesses fall at the start of their cycle, before its events and before its lines reach the CPU; EI edges are sampled there | XRoar's order of `tcc1014_mem_cycle` then `cpu_cycle`; the stand-in's trace diverged by a line of the timer until it was followed (M3, 2026-12-05) | Medium |
+| The six-bit colour on the RGB monitor: bits 5-3 the guns' high bits (R, G, B), bits 2-0 their low, at levels in the ratio 0, 1, 1.6, 2 | XRoar 1.13's coco3.c, its RGB palette, which cites measured peak-to-peak voltages of 0, 1, 1.6 and 2 V; followed (M4) with white at full. Not measured here | Medium |
+| The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4); XRoar's source for it not checked | Medium |
+| A line's bytes are fetched at its HBORD point and a write in mid-line splits it | XRoar renders the active area up to each register write and at HBORD; this core takes the whole line at HBORD (M4), so a mid-line change is a line late | Medium |
