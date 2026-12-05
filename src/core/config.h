@@ -5,9 +5,9 @@
  * here, so the SRAM budget is a link-time fact.
  *
  * A guest fact becomes a #define only once it is settled (design.md §7).
- * The skeleton holds only the CPU's address space; the GIME's pages, the
- * RAM sizes, the field and the picture arrive with the milestones that
- * settle them (design.md §6).
+ * The CPU's address space, the RAM and ROM sizes and the GIME's line and
+ * field are here; the picture arrives with the video's milestone
+ * (design.md §6).
  *
  * Guest addresses are written $XXXX in comments and 0x in code.
  */
@@ -25,5 +25,45 @@
  * its constant page are to be placed when they are settled (design.md
  * §7). */
 #define COCO3_IO_PAGE         0xFFu
+
+/* ---- Memory (design.md §4, §6 M2) ------------------------------------ */
+
+/* RAM is 128 KB or 512 KB, as XRoar's `-ram` takes it; the GIME's six
+ * bank bits reach 512 KB, and 128 KB answers to the low four, so every
+ * bank mirrors there (XRoar's RAM_ORG(17, 9, 0)). The ROM is one 32 KB
+ * image, Super Extended Color BASIC, which XRoar knows by its CRC-32
+ * (design.md §7). */
+#define COCO3_RAM_MAX     0x80000u      /* 512 KB                           */
+#define COCO3_RAM_SMALL   0x20000u      /* 128 KB                           */
+#define COCO3_BANK_SIZE   0x2000u       /* the MMU's 8 KB                   */
+#define COCO3_ROM_SIZE    0x8000u
+
+/* ---- Time (design.md §6 M2) ------------------------------------------- */
+
+/* The machine's clock is the 14.31818 MHz oscillator, a tick; a CPU
+ * cycle is 16 ticks, or 8 at the double-speed rate (the SAM-compatible
+ * R1 bit). The GIME's line is 912 ticks whatever the mode. Its lines and
+ * field are XRoar's TCC1014 at 1.13, the 1986 part that XRoar's coco3
+ * machine is (design.md §7): HS falls as a line begins and rises 80
+ * ticks on; FS falls at the vertical-border point of a field's first
+ * line and rises there four lines later; a field is 263 lines, 314 with
+ * H50 set. */
+#define COCO3_TICK_HZ        14318180u
+#define COCO3_LINE_TICKS          912u
+#define COCO3_HS_LOW_TICKS         80u
+#define COCO3_FIELD_LINES         263u
+#define COCO3_FIELD_LINES_50      314u
+#define COCO3_FS_LOW_LINES          4u
+/* The GIME's lines begin this long after RESET, out of phase with the
+ * CPU (XRoar's tcc1014_reset). */
+#define COCO3_RESET_PHASE          10u
+
+/* The PIAs' four ports: PIA0 A, B, PIA1 A, B. */
+#define COCO3_PIA_PORTS             4u
+
+/* ---- The keyboard (design.md §6 M2) ----------------------------------- */
+
+#define COCO3_KEY_COLS              8
+#define COCO3_KEY_ROWS              7
 
 #endif /* PICO_COCO3_CONFIG_H */

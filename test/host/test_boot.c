@@ -1,0 +1,36 @@
+/* test_boot.c — Super Extended Color BASIC boots to its prompt on the
+ * host (design.md §6 M2): 128 and 512 KB, the MC6809 and the HD6309.
+ * Needs the owner's ROM in roms/ (guest3.h); skips without it, and a
+ * skip is not a pass. The trace diff holds the same boot against XRoar
+ * instruction by instruction (tools/trace/trace-coco3.sh).
+ */
+
+#include <stdio.h>
+#include <string.h>
+
+#include "guest3.h"
+#include "test_util.h"
+
+static guest3_t g;
+
+static int boot_one(const uint8_t *rom, unsigned ram_k, coco3_cpu_t cpu) {
+    guest3_build(&g, ram_k, cpu, rom);
+    bool ok = guest3_boot(&g, 600);
+    if (!ok)
+        for (int r = 0; r < 16; r++) fprintf(stderr, "|%s|\n", guest3_row(&g.m, r));
+    CHECK(ok, "%u KB, %s: no OK in ten seconds", ram_k, cpu == COCO3_CPU_6309 ? "6309" : "6809");
+    return 0;
+}
+
+int main(void) {
+    const char *dir;
+    const uint8_t *rom = guest3_find_rom(&dir);
+    if (!rom) {
+        printf("SKIP: no Super Extended Color BASIC (CRC-32 %08x) in %s\n", GUEST3_ROM_CRC, dir);
+        return 77;
+    }
+    if (boot_one(rom, 128, COCO3_CPU_6809)) return 1;
+    if (boot_one(rom, 512, COCO3_CPU_6809)) return 1;
+    if (boot_one(rom, 512, COCO3_CPU_6309)) return 1;
+    TEST_DONE();
+}
