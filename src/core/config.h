@@ -54,6 +54,7 @@
 #define COCO3_FIELD_LINES         263u
 #define COCO3_FIELD_LINES_50      314u
 #define COCO3_FS_LOW_LINES          4u
+#define COCO3_FIELD_TICKS         (COCO3_LINE_TICKS * COCO3_FIELD_LINES)
 /* FS's fall begins seven lines of sync and blanking before the top
  * border (XRoar's do_vb_irq). */
 #define COCO3_SYNC_LINES            7u
@@ -90,5 +91,42 @@
 
 #define COCO3_KEY_COLS              8
 #define COCO3_KEY_ROWS              7
+
+/* The joystick ports, right and left (CoCo §11.4). */
+#define COCO3_JOYSTICKS             2u
+#define COCO3_JOY_CENTRE        32767u
+
+/* The analog keyboard joystick (CoCo §11.4), pico-coco's: a run moves a
+ * stick one place of JOYSTK's 64 as it starts, then at a speed rising
+ * from V0 to V1 places a second over RAMP_MS, and stays at V1. */
+#define COCO3_JOY_PLACES           64u
+#define COCO3_JOY_V0                8u
+#define COCO3_JOY_V1               48u
+#define COCO3_JOY_RAMP_MS         600u
+
+/* ---- The keyboard's replay and layouts (CoCo §11), as pico-coco's ----- */
+
+#define COCO3_KEY_EVENT_QUEUE   64u  /* southbridge FIFO holds 31 (HW §6.2) */
+#define COCO3_KEY_HELD_MAX       8u  /* keys down at once                   */
+#define COCO3_KEY_TEXT_EVENTS    4u  /* one ASCII byte: a modifier around a key */
+#define COCO3_KEY_RING          COCO3_KEY_EVENT_QUEUE  /* core 1 to core 0 (kbd.c) */
+/* A key held at least this many fields, and this many between a release
+ * and the next press: pico-coco's, settled on Color BASIC (CoCo §11.1),
+ * not yet on Super Extended BASIC (design.md §7). */
+#define COCO3_KEY_MIN_FIELDS     4u
+#define COCO3_KEY_GAP_FIELDS     2u
+#define COCO3_KEYMAP_NAME_LEN    16u
+#define COCO3_KEYMAP_LAYOUTS     10u
+#define COCO3_KEYMAP_BINDINGS    16u
+#define COCO3_KEYMAP_FILES        4u
+#define COCO3_KEYMAP_FILE_LEN    48u
+#define COCO3_KEYMAP_FILE_MAX  1024u
+
+/* ---- The port (design.md §6 M5) --------------------------------------- */
+
+#define COCO3_PANEL_W          320u
+#define COCO3_PANEL_H          320u
+#define COCO3_LOG_RING        2048u
+#define COCO3_LOG_LINE         512u
 
 #endif /* PICO_COCO3_CONFIG_H */

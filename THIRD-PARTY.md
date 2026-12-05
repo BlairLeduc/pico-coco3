@@ -39,6 +39,60 @@ MC6847's and the MC6847T1's, as its owner chose there (2026-11-17), and
 confirmed by the owner here (2026-12-05). XRoar is Ciaran Anscomb's, Copyright
 2003-2026, under the GPL-3.0-or-later.
 
+## PicoCalc LCD initialisation values — ClockworkPi
+
+`src/port/lcd.c`, copied from pico-coco (M5, `docs/design.md` §6), which had
+it from pico-oric, pico-jupiter-ace and pico-atom, sends the panel's gamma, power, VCOM,
+frame-rate, inversion, display-function and manufacturer commands with the
+parameter bytes used by ClockworkPi's own driver,
+`Code/picocalc_helloworld/lcdspi/lcdspi.c` in
+<https://github.com/clockworkpi/PicoCalc> at commit
+`f91519806d4b2e0a62c4638a9f695cd5162c5479`. Only the register values were
+taken — the driver around them is the family's own — and hardware-notes.md
+§4.4 directs using them because generic controller defaults may not suit
+this glass. The pixel format (`0x55`) and entry mode (`0x06`) differ from that
+driver's 18-bit setup and come from hardware-notes.md §4.4 instead.
+
+GitHub detects no licence file in that repository at that revision. The
+southbridge reply layout in `src/port/southbridge.c` was likewise checked
+against the same repository's keyboard firmware, but no code was taken from it.
+
+## FatFs — ChaN
+
+The firmware links FatFs R0.15 (with patch 1) for the SD card, as its
+siblings do; the card files were copied from pico-coco's `src/port/` in M5. It is
+**not in the tree**: CMake copies `ff.c`, `ff.h`, `ffunicode.c` and
+`diskio.h` out of the Pico SDK's `lib/tinyusb/lib/fatfs/source/` into the
+build directory at configure time. The one FatFs file in the repository is
+`src/port/fatfs/ffconf.h`, which started as the SDK's copy and records in its
+header which values were changed.
+
+> FatFs — Generic FAT Filesystem Module
+> Copyright (C) 2022, ChaN, all right reserved.
+> <http://elm-chan.org/fsw/ff/>
+
+FatFs's licence, from the header of `ff.c`, is reproduced in full:
+
+```
+Copyright (C) 2022, ChaN, all right reserved.
+
+FatFs module is an open source software. Redistribution and use of FatFs in
+source and binary forms, with or without modification, are permitted provided
+that the following condition is met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this condition and the following disclaimer.
+
+This software is provided by the copyright holder and contributors "AS IS"
+and any warranties related to this software are DISCLAIMED.
+The copyright owner or contributors be NOT LIABLE for any damages caused
+by use of this software.
+```
+
+Its one condition applies to source, and `ffconf.h` carries the notice for
+that reason. Binary redistribution has no condition in this version of the
+licence; the notice is reproduced here anyway.
+
 ## XRoar, the reference and the oracles
 
 Not in the tree, and in no image (`docs/design.md` §5, D2, D8).

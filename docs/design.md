@@ -385,6 +385,35 @@ colours and MOCH's greys; the 1987 part's timings. Held by
 core over 162 still scenes and compares every line of a field tick for
 tick, and by `test_video`.
 
+**M5, Super Extended BASIC on the board** (item 6, with M4's presenting,
+2026-12-05; record in `docs/milestones.md`). The port layer comes from
+pico-coco: the LCD, the southbridge and its keyboard, the card through
+FatFs, the log ring that core 1 drains. Core 1 brings the panel up,
+finds the ROM in `/coco/roms/` by the SHA-1 of a file's last 32 KB (the
+owner's layout, 2026-12-05, shared with pico-coco; `coco3.ini` and
+`snap3/` there are later milestones'), and presents; core 0 runs the
+guest a field at a time on the timer, 128 KB in SRAM, and logs its load.
+Frames pass between the cores through a pool of three, a field's whole
+frame published when `coco3_run_field` returns, an older frame waiting
+dropped and counted. `src/core/panel.c` draws a line for the panel: each
+pixel the average of two ticks, through a table of the 64 by 64 pairs
+(D11), the active area centred on the panel's 320 rows, and only the
+rows whose line changed sent, found by a hash of the line (a border
+line by its kind and colour alone, since its row counter, blink and
+palette move each field and are not drawn). Beside the average, at the
+owner's asking, two sub-pixel views for the 640-wide lines, by the
+stripes' order on the glass, RGB or BGR: each stripe takes the third of
+its pixel's two ticks it sits over, filtered (1, 2, 3, 2, 1) across five
+stripes, which works through to six weights on the ticks about the
+pixel; a line whose tick pairs are all equal stays 1:1, and Alt+V steps
+the view. The keyboard's layer comes with its test, Ctrl as the CoCo 3's
+CTRL and F1 and F2 as its own, the joysticks into `coco3.c`. Audio, the
+menu, settings, cartridges and disks are later milestones'. Measured on
+the Plus 2 W at 300 MHz (`docs/milestones.md`): core 0 at most 57 % of
+wall scrolling 80 columns at 1.79 MHz, under the 60 % gate with little
+room, and the presenter costs core 0 under half a point against a build
+that does not draw (`PICO_COCO3_PRESENT=OFF`).
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -397,7 +426,7 @@ the host harness) before it becomes a constant:
 | The GIME's MMU: 8 KB pages, two tasks of eight registers, constant RAM | XRoar 1.13's TCC1014 decode, followed (M2, `gime.c`): six-bit banks, $38-$3F with the MMU off, the ROM in $3C-$3F by MC1/MC0 at A & $7FFF, $FE00-$FEFF from bank $3F with MC3; Super Extended BASIC's boot agrees with XRoar's through it, 2026-12-05. Not checked against Tandy's documentation | High |
 | The GIME's modes: widths, colours, text columns, line counts | XRoar 1.13's TCC1014: bytes a row by HRES (16 to 160 graphics, 32 to 80 characters), the pixel clock's 512 or 640 ticks, rows of LPR's 1, 2, 3, 8, 9, 10, 11 lines or none; followed (M4) and held to it by `test_video_oracle`, 2026-12-05. Not checked against Tandy's documentation or a real part | Medium |
 | The GIME's VDG-compatible modes differ from the MC6847's | XRoar 1.13's TCC1014: no artefact colours on RGB, the T1's lower case and inverse by GM0 and GM1, the border black but in text with GM2 and not GM1 ($12 or $26 by CSS), rows by VSC in text (VSC 0 gives rows of 11 lines) and by the SAM's V in graphics; followed (M4) and held by `test_video_oracle`, 2026-12-05 | Medium |
-| The double-speed poke gives 1.79 MHz | XRoar's GIME: R1 ($FFD9) halves a cycle to 8 ticks for every address, from the write's own cycle; followed and traced (M2). Not yet measured on the board (M5) | Medium |
+| The double-speed poke gives 1.79 MHz | XRoar's GIME: R1 ($FFD9) halves a cycle to 8 ticks for every address, from the write's own cycle; followed and traced (M2). Run on the Plus 2 W in real time (M5, 2026-12-05): core 0 at 42.5 % of wall in a GOTO loop, 57 % scrolling 80 columns. Not timed against a real CoCo 3 | Medium |
 | The CoCo 3's sound bus matches the CoCo 1/2's | Assumed | Low |
 | XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | XRoar 1.13's coco3 boots Super Extended BASIC to OK, and this core's boot agrees with it for 600 fields (M2, 2026-12-05). Its GIME timings cite measurements of real parts; not checked here against a real CoCo 3 | Medium |
 | The ROM is one 32 KB image | The owner's image, 32,768 bytes, CRC-32 b4c88d6c (XRoar's list), SHA-1 e0d82953fb6fd03768604933df1ce8bc51fc427d, boots on the host (M2, 2026-12-05) | High |
@@ -417,3 +446,6 @@ the host harness) before it becomes a constant:
 | The six-bit colour on the RGB monitor: bits 5-3 the guns' high bits (R, G, B), bits 2-0 their low, at levels in the ratio 0, 1, 1.6, 2 | XRoar 1.13's coco3.c, its RGB palette, which cites measured peak-to-peak voltages of 0, 1, 1.6 and 2 V; followed (M4) with white at full. Not measured here | Medium |
 | The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4); XRoar's source for it not checked | Medium |
 | A line's bytes are fetched at its HBORD point and a write in mid-line splits it | XRoar renders the active area up to each register write and at HBORD; this core takes the whole line at HBORD (M4), so a mid-line change is a line late | Medium |
+| The CoCo 3's ALT, CTRL, F1 and F2 at row 6, columns 3 to 6 of the matrix | XRoar's `dkbd.h`, scan codes $33-$36 as row × 8 + column; followed (M5). Not checked against a schematic | Medium |
+| The PicoCalc's panel has its stripes in RGB order | Not known: both orders are offered for the owner to look at (M5) | Low |
+| pico-coco's key replay timings suit Super Extended BASIC | Taken from pico-coco unchanged (M5); typing over the UART works, not swept here | Low |
