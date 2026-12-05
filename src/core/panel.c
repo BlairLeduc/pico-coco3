@@ -6,6 +6,8 @@
 
 #include <stddef.h>
 
+#include "hot.h"
+
 #define RGB565(r, g, b) \
     ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
 
@@ -71,7 +73,7 @@ static const video_line_t *row_line(const panel_t *p, const video_frame_t *f, un
     return &f->line[r];
 }
 
-unsigned panel_plan(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H]) {
+unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H]) {
     int top = panel_top(p, f);
     if (top != p->top) {
         p->top = top;
@@ -99,38 +101,39 @@ unsigned panel_plan(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H
  * (0, 0, 4, 8, 5, 1)/18; ticks past the line's ends are its end ticks.
  * Where those six ticks are one colour, the pixel is that colour, as
  * the filter would make it. */
-static void subpixel_row(const panel_t *p, const uint8_t px[COCO3_VIDEO_WIDTH],
-                         uint16_t out[COCO3_PANEL_W]) {
-    static const uint8_t w[3][6] = {
-        { 1, 5, 8, 4, 0, 0 }, { 0, 2, 7, 7, 2, 0 }, { 0, 0, 4, 8, 5, 1 },
-    };
+static void COCO3_HOT2(subpixel_row)(const panel_t *p, const uint8_t px[COCO3_VIDEO_WIDTH],
+                                     uint16_t out[COCO3_PANEL_W]) {
     const bool bgr = p->view == PANEL_SUB_BGR;
-    const int last = (int)COCO3_VIDEO_WIDTH - 1;
+    const uint8_t (*gun)[3] = p->gun;
+    /* The six ticks t - 2 to t + 3 slide on by two a pixel. */
+    uint8_t c0 = px[0] & 63u, c1 = c0, c2 = px[0] & 63u, c3 = px[1] & 63u;
+    uint8_t c4 = px[2] & 63u, c5 = px[3] & 63u;
     for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
-        int t = 2 * (int)x;
-        uint8_t c[6];
-        bool same = true;
-        for (int j = 0; j < 6; j++) {
-            int k = t - 2 + j;
-            c[j] = px[k < 0 ? 0 : k > last ? last : k] & 63u;
-            same = same && c[j] == c[0];
+        if (x) {
+            unsigned t = 2u * x;
+            c0 = c2; c1 = c3; c2 = c4; c3 = c5;
+            c4 = px[t + 2u < COCO3_VIDEO_WIDTH ? t + 2u : COCO3_VIDEO_WIDTH - 1u] & 63u;
+            c5 = px[t + 3u < COCO3_VIDEO_WIDTH ? t + 3u : COCO3_VIDEO_WIDTH - 1u] & 63u;
         }
-        if (same) {
-            out[x] = p->pair[c[0]][c[0]];
+        if (c0 == c1 && c1 == c2 && c2 == c3 && c3 == c4 && c4 == c5) {
+            out[x] = p->pair[c0][c0];
             continue;
         }
-        unsigned v[3];
-        for (unsigned m = 0; m < 3u; m++) {
-            unsigned g = bgr ? 2u - m : m;   /* the gun of stripe m */
-            unsigned acc = 0;
-            for (unsigned j = 0; j < 6u; j++) acc += w[m][j] * p->gun[c[j]][g];
-            v[g] = (acc + 9u) / 18u;
-        }
-        out[x] = RGB565(v[0], v[1], v[2]);
+        const uint8_t *g0 = gun[c0], *g1 = gun[c1], *g2 = gun[c2];
+        const uint8_t *g3 = gun[c3], *g4 = gun[c4], *g5 = gun[c5];
+        unsigned gl = bgr ? 2u : 0u, gr = bgr ? 0u : 2u;   /* the outer stripes' guns */
+        unsigned left = g0[gl] + 5u * g1[gl] + 8u * g2[gl] + 4u * g3[gl];
+        unsigned mid = 2u * g1[1] + 7u * (g2[1] + g3[1]) + 2u * g4[1];
+        unsigned right = 4u * g2[gr] + 8u * g3[gr] + 5u * g4[gr] + g5[gr];
+        /* (acc + 9) / 18, exactly for every acc up to 18 x 255. */
+        unsigned vl = ((left + 9u) * 3641u) >> 16;
+        unsigned vm = ((mid + 9u) * 3641u) >> 16;
+        unsigned vr = ((right + 9u) * 3641u) >> 16;
+        out[x] = bgr ? RGB565(vr, vm, vl) : RGB565(vl, vm, vr);
     }
 }
 
-void panel_row(panel_t *p, const video_frame_t *f, unsigned y,
+void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
                uint16_t out[COCO3_PANEL_W]) {
     const video_line_t *l = row_line(p, f, y);
     if (!l) {

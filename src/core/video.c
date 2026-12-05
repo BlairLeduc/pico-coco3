@@ -9,6 +9,8 @@
 
 #include "video.h"
 
+#include "hot.h"
+
 #include <string.h>
 
 extern const uint8_t gime_font[1536];
@@ -79,7 +81,7 @@ unsigned video_stride(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, ui
     return (unsigned)bpr_text[hres] << (vres & 1u);
 }
 
-void video_render(const video_line_t *l, uint8_t out[COCO3_VIDEO_WIDTH]) {
+void COCO3_HOT2(video_render)(const video_line_t *l, uint8_t out[COCO3_VIDEO_WIDTH]) {
     memset(out, l->border, COCO3_VIDEO_WIDTH);
     if (l->kind != VIDEO_ACTIVE) return;
 
