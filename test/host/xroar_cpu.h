@@ -1,4 +1,4 @@
-/* xroar_cpu.h — XRoar's MC6809 behind a plain interface, for the oracle
+/* xroar_cpu.h — XRoar's MC6809 or HD6309 behind a plain interface, for the oracle
  * (CoCo §7.4, CoCo §15.2).
  *
  * xroar_cpu.c is the only file that includes XRoar's headers; it is
@@ -17,10 +17,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* W, V, MD and the hidden M are the HD6309's (XR_HD6309), and zero
+ * from the MC6809. */
 typedef struct {
     uint8_t  cc, a, b, dp;
     uint16_t x, y, u, s, pc;
     bool     nmi_armed;
+    uint16_t w, v;
+    uint8_t  md, m;
 } xr_regs_t;
 
 typedef struct {

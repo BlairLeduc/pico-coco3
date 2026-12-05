@@ -13,15 +13,17 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M0, the skeleton, 2026-12-04** (`docs/design.md` §6,
-`docs/milestones.md`): pico-coco's 6809, PIA and bench with their tests,
-the board at 300 MHz with its PSRAM verified, the build and CI. No GIME
-yet. Every guest fact in `design.md` is from memory until settled (§7).
+**Status: M1, the HD6309, 2026-12-04** (`docs/design.md` §6,
+`docs/milestones.md`): on M0's skeleton (pico-coco's 6809, PIA and bench
+with their tests, the board at 300 MHz with its PSRAM verified, the build
+and CI), `src/core/hd6309.c` builds `mc6809.c` a second time as the
+HD6309, held to XRoar's `hd6309.c` by `test_hd6309_oracle`. No GIME yet.
+Every guest fact in `design.md` is from memory until settled (§7).
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
 PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
 1 contending for the XIP cache, so the real presenter's contention is
-measured before 512 KB is planned. The next step is M1, the HD6309
+measured before 512 KB is planned. The next step is the GIME, stage 3
 (§6).
 
 ## The documents
@@ -93,7 +95,9 @@ cmake -S . -B build/host -DPICO_COCO3_HOST=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/host -j
 ctest --test-dir build/host --output-on-failure
 
-# the CPU oracle needs XRoar's checkout; re-run cmake after it
+# the CPU oracles need XRoar's checkout; re-run cmake after it
+# (XROAR_UPSTREAM=https://github.com/stahta01/xroar.git where a proxy
+# refuses XRoar's own server: the commit is pinned and checked)
 tools/trace/build-xroar.sh --checkout-only
 
 # firmware: the newest SDK and toolchain under ~/.pico-sdk, unless
@@ -111,7 +115,7 @@ tools/flash.sh build/uart0/pico-coco3.elf
 ```
 
 Both targets build under `-Wall -Wextra -Werror`, and CI builds both on
-every push, with and without the UART, and fails if the CPU oracle skips.
+every push, with and without the UART, and fails if either CPU oracle skips.
 
 - **No ROM is committed.** Host tests find ROMs in `roms/` by SHA-1 and
   **skip** without them. A skip is not a pass.

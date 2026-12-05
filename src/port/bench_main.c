@@ -10,6 +10,9 @@
  * counts must equal test_bench's on the host, which bench.h records: the
  * same code ran.
  *
+ * Each runs three times: on the MC6809, and on the HD6309 in emulation
+ * mode and in native mode (design.md §6); "e" and "n" mark the last two.
+ *
  * Host cycles are microseconds times clk_sys, which is set to 300 MHz
  * (design.md §5, D3) and reported in the banner. The share of core 0 is
  * projected at the CoCo's 0.895 MHz, as pico-coco's M2 gate was.
@@ -38,7 +41,7 @@ static void run(const char *name, unsigned pass, uint32_t host_cycles,
     double guest_s = (double)c / BENCH_GUEST_HZ;
     bool same = c == host_cycles && insns == host_insns &&
                 g_bench.m.cpu.undoc_count == 0;
-    printf("bench %-5s pass %u: %llu cyc %llu insn %llu us | %.1f host cyc/insn "
+    printf("bench %-7s pass %u: %llu cyc %llu insn %llu us | %.1f host cyc/insn "
            "%.3f cyc/insn | core 0 %.1f %% at %.4f MHz | %s host\n",
            name, pass, (unsigned long long)c, (unsigned long long)insns,
            (unsigned long long)us, host / (double)insns, (double)c / (double)insns,
@@ -66,6 +69,18 @@ int main(void) {
         run("basic", pass, BENCH_BASIC_RUN_CYCLES, BENCH_BASIC_RUN_INSNS);
         bench_mix_load(&g_bench);
         run("mix", pass, BENCH_MIX_RUN_CYCLES, BENCH_MIX_RUN_INSNS);
+        bench_basic_load(&g_bench);
+        bench_set_cpu(&g_bench, BENCH_HD6309);
+        run("basic e", pass, BENCH_BASIC_RUN_CYCLES, BENCH_BASIC_RUN_INSNS);
+        bench_mix_load(&g_bench);
+        bench_set_cpu(&g_bench, BENCH_HD6309);
+        run("mix e", pass, BENCH_MIX_RUN_CYCLES, BENCH_MIX_RUN_INSNS);
+        bench_basic_load(&g_bench);
+        bench_set_cpu(&g_bench, BENCH_HD6309_NATIVE);
+        run("basic n", pass, BENCH_BASIC_NATIVE_RUN_CYCLES, BENCH_BASIC_NATIVE_RUN_INSNS);
+        bench_mix_load(&g_bench);
+        bench_set_cpu(&g_bench, BENCH_HD6309_NATIVE);
+        run("mix n", pass, BENCH_MIX_NATIVE_RUN_CYCLES, BENCH_MIX_NATIVE_RUN_INSNS);
         printf("bench die %d C\n", board_temp_c());
     }
 }

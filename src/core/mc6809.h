@@ -1,4 +1,10 @@
-/* mc6809.h — Motorola MC6809E interpreter (CoCo §7).
+/* mc6809.h — Motorola MC6809E and Hitachi HD6309E interpreters (CoCo §7,
+ * design.md §6).
+ *
+ * One source, mc6809.c, built twice: as the MC6809 (mc6809_run) and, by
+ * hd6309.c, as the HD6309 (hd6309_run), so the 6809's interpreter carries
+ * none of the 6309's tests. Both share this state and these entry points
+ * for the lines; a machine runs one or the other.
  *
  * Cycle-correct at instruction granularity (CoCo §7.1): every documented opcode
  * in every addressing mode takes its datasheet count, the indexed
@@ -35,12 +41,22 @@ struct coco3_s;
 #define MC6809_VEC_SWI   0xFFFAu
 #define MC6809_VEC_NMI   0xFFFCu
 #define MC6809_VEC_RESET 0xFFFEu
+#define HD6309_VEC_TRAP  0xFFF0u   /* illegal opcode, division by zero  */
+
+/* The HD6309's mode register, MD. NM and FM are written by LDMD; IL and
+ * D0 are set by the traps and read, and cleared, by BITMD. */
+#define HD6309_MD_NM 0x01u   /* native mode: fewer cycles, W stacked     */
+#define HD6309_MD_FM 0x02u   /* FIRQ stacks the entire state             */
+#define HD6309_MD_IL 0x40u   /* an illegal opcode trapped                */
+#define HD6309_MD_D0 0x80u   /* a division by zero trapped               */
 
 /* What the CPU is doing between instructions (wait). */
 #define MC6809_RUNNING 0u
 #define MC6809_SYNC    1u   /* waiting in SYNC for any interrupt line    */
 #define MC6809_CWAI    2u   /* stacked by CWAI, waiting for an unmasked one */
 #define MC6809_HCF     3u   /* locked by $14, $15 or $CD until RESET (D12) */
+#define HD6309_TFM     4u   /* moving a TFM's bytes, between which it can
+                             * be interrupted                            */
 
 /* Interrupt lines as the wait loop samples them (latch, active). */
 #define MC6809_LINE_IRQ  0x01u
@@ -50,6 +66,18 @@ struct coco3_s;
 typedef struct {
     uint16_t pc, x, y, u, s;
     uint8_t  a, b, dp, cc;
+
+    /* The HD6309's own; the MC6809 leaves them alone. M is a register the
+     * programmer cannot name: what some instructions leave in it shows
+     * through as the low byte of DP in a 16-bit inter-register operation
+     * (hoglet67's measurements, which XRoar follows). */
+    uint16_t w, v;
+    uint8_t  md, m;
+
+    /* A TFM in progress: its two registers as postbyte codes, not
+     * pointers, so the state copies whole, and its form, $1138-$113B,
+     * as 0-3. */
+    uint8_t  tfm_src, tfm_dst, tfm_form;
 
     uint64_t cycles;           /* E cycles since power-on                  */
     uint64_t instructions;     /* executed, trapped ones included; not
@@ -108,10 +136,12 @@ void     mc6809_init(mc6809_t *c);
 /* The RESET line's effect: DP zero, F and I set, NMI disarmed, any wait
  * ended, and PC from $FFFE. Other registers are left alone. */
 void     mc6809_reset(struct coco3_s *m);
+void     hd6309_reset(struct coco3_s *m);   /* MD cleared as well */
 
 /* One instruction, one interrupt entry, or one cycle of a wait or HALT.
  * Returns the cycles taken. */
 uint32_t mc6809_step(struct coco3_s *m);
+uint32_t hd6309_step(struct coco3_s *m);
 
 /* Whole instructions until at least `cycles` have passed, or sooner if
  * the machine calls mc6809_stop during one; returns the true count, and
@@ -119,6 +149,7 @@ uint32_t mc6809_step(struct coco3_s *m);
  * can end before the slice does is skipped in one go: lines change only
  * between slices (CoCo §7.1, EL §3.4). */
 uint32_t mc6809_run(struct coco3_s *m, uint32_t cycles);
+uint32_t hd6309_run(struct coco3_s *m, uint32_t cycles);
 
 /* End the run after the current instruction: something the slice's length
  * was computed from has changed (the SAM's rate, a PIA's interrupt

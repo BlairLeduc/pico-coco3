@@ -5,6 +5,7 @@
 set(PICO_COCO3_HOST_TESTS
     test_skeleton
     test_mc6809_behaviour
+    test_hd6309_behaviour
     test_bench
     test_mc6821
 )
@@ -45,19 +46,52 @@ if (EXISTS ${PICO_COCO3_XROAR_DIR}/src/mc6809/mc6809.c)
         ${CMAKE_CURRENT_SOURCE_DIR})
     set_target_properties(xroar_mc6809 PROPERTIES C_EXTENSIONS ON)
 
+    # The HD6309 (design.md §6): XRoar's hd6309.c beside its mc6809.c,
+    # whose MC6809 functions it calls, and the driver built for it.
+    add_library(xroar_hd6309 STATIC
+        ${PICO_COCO3_XROAR_DIR}/src/mc6809/mc6809.c
+        ${PICO_COCO3_XROAR_DIR}/src/mc6809/hd6309.c
+        ${PICO_COCO3_XROAR_DIR}/portalib/delegate.c
+        xroar_cpu.c
+    )
+    target_include_directories(xroar_hd6309 PRIVATE
+        ${PICO_COCO3_XROAR_DIR}
+        ${PICO_COCO3_XROAR_DIR}/src
+        ${PICO_COCO3_XROAR_DIR}/portalib
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(xroar_hd6309 PRIVATE XR_HD6309=1)
+    set_target_properties(xroar_hd6309 PROPERTIES C_EXTENSIONS ON)
+
+    # A tool, not a test: the 6309's cycle counts as the core's tables.
+    add_executable(xroar_hd6309_cycles xroar_hd6309_cycles.c)
+    target_link_libraries(xroar_hd6309_cycles PRIVATE xroar_hd6309)
+    target_include_directories(xroar_hd6309_cycles PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(xroar_hd6309_cycles PRIVATE ${PICO_COCO3_WARNINGS})
+
     add_executable(test_mc6809_oracle test_mc6809_oracle.c)
     target_link_libraries(test_mc6809_oracle PRIVATE pico_coco3_core xroar_mc6809)
     target_include_directories(test_mc6809_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(test_mc6809_oracle PRIVATE ${PICO_COCO3_WARNINGS})
     # A Release build of the oracle runs in about a tenth of the time.
     target_compile_options(test_mc6809_oracle PRIVATE -O2)
+
+    # The same test against the HD6309 (design.md §6).
+    add_executable(test_hd6309_oracle test_mc6809_oracle.c)
+    target_compile_definitions(test_hd6309_oracle PRIVATE ORACLE_HD6309=1)
+    target_link_libraries(test_hd6309_oracle PRIVATE pico_coco3_core xroar_hd6309)
+    target_include_directories(test_hd6309_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(test_hd6309_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
 else()
-    message(STATUS "pico-coco3: no XRoar at ${PICO_COCO3_XROAR_DIR}; test_mc6809_oracle will skip "
+    message(STATUS "pico-coco3: no XRoar at ${PICO_COCO3_XROAR_DIR}; the CPU oracles will skip "
                    "(tools/trace/build-xroar.sh --checkout-only)")
-    add_executable(test_mc6809_oracle test_skip.c)
-    target_include_directories(test_mc6809_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(test_mc6809_oracle PRIVATE
-        SKIP_REASON="no XRoar checkout at ${PICO_COCO3_XROAR_DIR}: run tools/trace/build-xroar.sh --checkout-only")
+    foreach(t test_mc6809_oracle test_hd6309_oracle)
+        add_executable(${t} test_skip.c)
+        target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(${t} PRIVATE
+            SKIP_REASON="no XRoar checkout at ${PICO_COCO3_XROAR_DIR}: run tools/trace/build-xroar.sh --checkout-only")
+    endforeach()
 endif()
-add_test(NAME test_mc6809_oracle COMMAND test_mc6809_oracle)
-set_tests_properties(test_mc6809_oracle PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
+foreach(t test_mc6809_oracle test_hd6309_oracle)
+    add_test(NAME ${t} COMMAND ${t})
+    set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
+endforeach()
