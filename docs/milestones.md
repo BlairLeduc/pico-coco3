@@ -7,8 +7,8 @@ file keeps the record (EL §14.3).
 ## M8: sound, the menu and settings
 
 On branch `claude/m8-sound-menu`, 2026-12-05 (`design.md` §6 M8).
-**Built, checked on the host and on the owner's Plus 2 W at 300 MHz;
-not yet heard or looked at by the owner.**
+**Built, checked on the host and on the owner's Plus 2 W at 300 MHz,
+and used there by the owner.**
 
 - `src/core/pcm.c`, `drivesnd.c`, `pwmshape.h` and `src/port/audio.c`
   from pico-coco, cut to mono: the bus's level box-filtered to 36,621 Hz,
@@ -70,12 +70,19 @@ KB in PSRAM, M7's card. Logs in `out/m8/` (gitignored):
   2,048: the first run showed 2,048 of 2,048, the paint all gone. With
   4 KB the same run peaks at 2,440 of 4,096. Core 0 at 1,452 of 2,048.
 
-**Not checked:** anyone listening to the sound or looking at the menu
-on the panel; pause and its backlight, Alt+M, Alt+O and the backlight
-and volume settings, none of which the UART can press; a disk inserted
-or ejected from the menu on the board; the 128 KB control build and
-`PICO_COCO3_AUDIO=OFF` on the board; a card without `coco3.ini`; the
-Plus 2.
+**Used by the owner, 2026-12-05**, on the Plus 2 W with the panel and
+keyboard, the branch's firmware: CoCo 3 demonstration programs ran
+"quite well", with disks changed from the menu between them; games ran;
+and OS-9 Level 2 booted and ran. No log was taken, and which CPU and
+which OS-9 build were not recorded, so this is a first sight of M9's
+work, not its record: M9 still measures core 0's load under OS-9
+against the 60 % goal, on both CPUs.
+
+**Not checked:** each of pause and its backlight, Alt+O and the
+backlight and volume settings on its own (the owner's use went through
+the menu, not item by item); the sound held to a real CoCo 3's; the 128
+KB control build and `PICO_COCO3_AUDIO=OFF` on the board; a card
+without `coco3.ini`; the Plus 2.
 
 ## M7: the cartridge port and the disk
 
