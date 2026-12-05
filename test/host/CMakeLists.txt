@@ -10,6 +10,7 @@ set(PICO_COCO3_HOST_TESTS
     test_mc6821
     test_gime
     test_machine
+    test_irq
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})

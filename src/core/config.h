@@ -54,6 +54,15 @@
 #define COCO3_FIELD_LINES         263u
 #define COCO3_FIELD_LINES_50      314u
 #define COCO3_FS_LOW_LINES          4u
+/* FS's fall begins seven lines of sync and blanking before the top
+ * border (XRoar's do_vb_irq). */
+#define COCO3_SYNC_LINES            7u
+/* The GIME's timer counts the 3.58 MHz clock, a quarter of the tick, with
+ * INIT1's TINS, and reaches zero two counts after its value on the 1986
+ * part (XRoar's timer_offset, which cites a measurement of its own, design.md
+ * §7). */
+#define COCO3_TIMER_TICKS           4u
+#define COCO3_TIMER_OFFSET          2u
 /* The GIME's lines begin this long after RESET, out of phase with the
  * CPU (XRoar's tcc1014_reset). */
 #define COCO3_RESET_PHASE          10u

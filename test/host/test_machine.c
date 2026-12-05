@@ -153,9 +153,9 @@ static int test_reset(void) {
     hs_rom(true, false);
     boot();
     for (int f = 0; f < 3; f++) coco3_run_field(&m);
-    /* RESET starts the GIME's lines again, and its line count runs to a
-     * whole field before FS falls (XRoar's lF is kept), so FS stays low
-     * from RESET to four lines past that fall. */
+    /* RESET starts the GIME's lines again, and its count as if FS had
+     * just fallen: FS rises four lines on, and falls when the count
+     * reaches a whole field (XRoar's lF is kept). */
     uint64_t r = coco3_ticks(&m);
     coco3_reset(&m);
     CHECK(!m.pia0.b.c1, "RESET left CB1 high");

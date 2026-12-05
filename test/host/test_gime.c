@@ -75,14 +75,15 @@ static int test_decode(void) {
 
 static int test_writes(void) {
     build(512);
-    CHECK(gime_write(&m.gime, 0xFF90, GIME_INIT0_MMUEN), "MMUEN did not change the map");
-    CHECK(!gime_write(&m.gime, 0xFF90, GIME_INIT0_MMUEN | GIME_INIT0_IEN),
-          "IEN changed the map");
-    CHECK(gime_write(&m.gime, 0xFFA3, 0x12), "a bank register did not change the map");
-    CHECK(!gime_write(&m.gime, 0xFFA3, 0x12), "the same bank again changed the map");
-    CHECK(!gime_write(&m.gime, 0xFFD9, 0) && gime_fast(&m.gime), "R1 not set");
-    CHECK(!gime_write(&m.gime, 0xFFD8, 0) && !gime_fast(&m.gime), "R1 not cleared");
-    CHECK(gime_write(&m.gime, 0xFFDF, 0), "TY did not change the map");
+#define MAPS(a, v) ((gime_write(&m.gime, (a), (v)) & GIME_W_MAP) != 0)
+    CHECK(MAPS(0xFF90, GIME_INIT0_MMUEN), "MMUEN did not change the map");
+    CHECK(!MAPS(0xFF90, GIME_INIT0_MMUEN | GIME_INIT0_IEN), "IEN changed the map");
+    CHECK(MAPS(0xFFA3, 0x12), "a bank register did not change the map");
+    CHECK(!MAPS(0xFFA3, 0x12), "the same bank again changed the map");
+    CHECK(!MAPS(0xFFD9, 0) && gime_fast(&m.gime), "R1 not set");
+    CHECK(!MAPS(0xFFD8, 0) && !gime_fast(&m.gime), "R1 not cleared");
+    CHECK(MAPS(0xFFDF, 0), "TY did not change the map");
+#undef MAPS
     /* RESET writes the registers zero, but not the banks. */
     gime_reset(&m.gime);
     CHECK(m.gime.reg[0] == 0 && m.gime.sam == 0 && m.gime.mmu[3] == 0x12,

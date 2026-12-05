@@ -13,15 +13,16 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M2, 128 KB, the MMU and the ROM, 2026-12-05** (`docs/design.md`
-§6, `docs/milestones.md`): on M1's CPU (the MC6809E and the HD6309 from
-one source, each held to XRoar by its oracle), `src/core/gime.c` decodes
-the GIME's MMU and `src/core/coco3.c` is the machine, with the GIME's
-lines and field on the PIAs. Super Extended BASIC boots to OK on the host
-and agrees with XRoar 1.13's coco3 instruction for instruction
-(`tools/trace/trace-coco3.sh`). The GIME's interrupts, timer and picture
-are M3 and M4. Guest facts in `design.md` are from memory until §7 says
-how they were settled.
+**Status: M3, the GIME's interrupts and timer, 2026-12-05**
+(`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
+the HD6309 from one source, each held to XRoar by its oracle),
+`src/core/gime.c` is the GIME's MMU and interrupt registers and
+`src/core/coco3.c` the machine, with the GIME's lines, field, timer and
+interrupts timed lazily. Super Extended BASIC boots to OK on the host and
+agrees with XRoar 1.13's coco3 instruction for instruction
+(`tools/trace/trace-coco3.sh`), and a stand-in ROM holds the interrupts
+the same way. The GIME's picture is M4. Guest facts in `design.md` are
+from memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
 PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
