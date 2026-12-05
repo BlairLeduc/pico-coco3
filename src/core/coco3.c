@@ -17,6 +17,7 @@
 void coco3_config_default(coco3_config_t *cfg) {
     cfg->ram_k = 512;
     cfg->cpu = COCO3_CPU_6809;
+    cfg->cart = CART_NONE;
 }
 
 /* ---- the map ---------------------------------------------------------- */
@@ -29,8 +30,9 @@ int32_t COCO3_HOT1(coco3_ram_index)(const coco3_t *m, uint16_t a) {
 
 /* Every page below $FF00 from the GIME's decode: RAM reads and writes
  * fast, the internal ROM reads fast at A & $7FFF (XRoar's rombank_d8 on
- * the CPU's address, whatever the bank), and the cartridge's ROM and a
- * write to ROM take the slow path. $FFxx is always slow. */
+ * the CPU's address, whatever the bank), the cartridge's ROM reads fast
+ * from the pool (cart_page), and an empty port and a write to ROM take
+ * the slow path. $FFxx is always slow. */
 static void map(coco3_t *m) {
     for (unsigned p = 0; p < COCO3_IO_PAGE; p++) {
         page_t *pg = &m->page[p];
@@ -45,6 +47,10 @@ static void map(coco3_t *m) {
         }
         case GIME_SEL_ROM:
             pg->read = m->rom_present ? &m->rom[a & (COCO3_ROM_SIZE - 1u)] : NULL;
+            pg->write = NULL;
+            break;
+        case GIME_SEL_CART:
+            pg->read = cart_page(m, a);
             pg->write = NULL;
             break;
         default:
@@ -709,7 +715,9 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
     if (off >= 0x90u && off < 0xE0u) return gime_read(&m->gime, a, open_bus(m));
     if (off >= 0xE0u)   /* the vectors, from the ROM whatever the map */
         return m->rom_present ? m->rom[a & (COCO3_ROM_SIZE - 1u)] : open_bus(m);
-    return open_bus(m);   /* the cartridge's $FF40-$FF5F, and the unused */
+    /* SCS, the cartridge's (cart.h): the bus unless it answers. */
+    if (cart_scs(m->gime.reg[0], a)) return cart_io_read(m, a, open_bus(m), access_tick(m));
+    return open_bus(m);   /* the unused */
 }
 
 static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
@@ -741,7 +749,9 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         /* The timing points, the field's shape, the timer and the
          * enables all move the slice's end. */
         if (r || off < 0xA0u) mc6809_stop(&m->cpu);
+        return;
     }
+    if (cart_scs(m->gime.reg[0], a)) cart_io_write(m, a, v, access_tick(m));
 }
 
 /* ---- the slow path (bus.c) -------------------------------------------- */
@@ -780,7 +790,14 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     m->field_lines = COCO3_FIELD_LINES;
     joysticks_centre(m);
     mc6809_init(&m->cpu);
+    cart_init(m, cfg->cart);
     map(m);
+}
+
+bool coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len) {
+    if (!cart_load_rom(m, data, len)) return false;
+    map(m);
+    return true;
 }
 
 bool coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len) {
@@ -828,6 +845,7 @@ static void reset_lines(coco3_t *m) {
     update_sound(m);   /* the bus holds what it had: nothing drives it */
     if (m->cfg.cpu == COCO3_CPU_6309) hd6309_reset(m);
     else mc6809_reset(m);
+    cart_reset(m);   /* RESET reaches the port; it sets NMI and HALT */
 }
 
 void coco3_reset(coco3_t *m) {
@@ -894,6 +912,15 @@ uint32_t COCO3_HOT2(coco3_run)(coco3_t *m, uint32_t ticks) {
         if (due != UINT64_MAX && due + m->tpc < stop) stop = due + m->tpc;
         due = gime_next(m);
         if (due != UINT64_MAX && due + m->tpc < stop) stop = due + m->tpc;
+        /* The cartridge's next event (cart.h): for the disk controller,
+         * a byte ready, which ends a HALT, or INTRQ, which is the NMI
+         * (rsdos.h). Its events run at their own ticks (wd1793.h). */
+        uint64_t cart_at = cart_due(&m->port);
+        if (cart_at <= now) {
+            cart_run(m, now);
+            continue;
+        }
+        if (cart_at < stop) stop = cart_at;
         if (stop <= now) stop = now + 1u;
         uint32_t left = (uint32_t)(stop - now);
         uint32_t cycles = left / m->tpc + (left % m->tpc != 0u);
@@ -904,6 +931,7 @@ uint32_t COCO3_HOT2(coco3_run)(coco3_t *m, uint32_t ticks) {
             (void)cpu_run(m, cycles);
         }
         hs_catch_up(m, coco3_ticks(m));
+        if (cart_due(&m->port) <= coco3_ticks(m)) cart_run(m, coco3_ticks(m));
     }
     return (uint32_t)(coco3_ticks(m) - start);
 }

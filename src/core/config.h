@@ -122,6 +122,41 @@
 #define COCO3_KEYMAP_FILE_LEN    48u
 #define COCO3_KEYMAP_FILE_MAX  1024u
 
+/* ---- The cartridge port (design.md §6 M7) ----------------------------- */
+
+/* The cartridge's ROM window: banks $3E-$3F, 16 KB, with INIT0's MC1
+ * clear, or $3C-$3F, 32 KB, with MC1 and MC0 set (gime.h). The pool
+ * holds one image of up to 16 KB, in a power of two of room, repeated
+ * through the window as the chip ignores the address lines above it; an
+ * image of any other size has 16 KB, followed by $FF (CoCo §12.2). 16 KB
+ * holds Disk BASIC and a 16 KB game; 32 KB would not leave the 128 KB
+ * control build room in SRAM (design.md §6 M7). */
+#define COCO3_CART_SIZE      0x8000u
+#define COCO3_CART_POOL      0x4000u
+
+/* ---- Disks: the RS-DOS controller (CoCo §12.4), as pico-coco's -------- */
+
+/* Four drives, as the latch selects (rsdos.h). */
+#define COCO3_DISK_DRIVES         4u
+/* A raw track as the WD1793 sees it after decoding (mfmdisk.h): a
+ * 5.25-inch drive at 300 rpm, double density, 250,000 bits a second, so
+ * 6,250 bytes a revolution, a byte every 32 us (CoCo §18). */
+#define COCO3_DISK_TRACK_LEN   6250u
+/* The heads' reach, the most tracks a drive may be given, and the IDs one
+ * track's index holds. */
+#define COCO3_DISK_TRACKS_MAX    80u
+#define COCO3_DISK_SECTORS_MAX   32u
+/* A drive's type until set (wd1793.h): two sides of 80 tracks, which the
+ * head never stops short of on any image (CoCo §12.4). */
+#define COCO3_DISK_DRIVE_SIDES    2u
+#define COCO3_DISK_DRIVE_TRACKS  80u
+/* One side of a track of a JVC image, every sector of it: 18 of 256
+ * bytes, RS-DOS's and OS-9's, is the most taken (jvc.h). */
+#define COCO3_DISK_TRACK_DATA_MAX 4608u
+/* The card's folder of images, shared with pico-coco (design.md §6 M7). */
+#define COCO3_DISK_DIR    "/coco/disks"
+#define COCO3_PATH_MAX     128u  /* a path on the card, with its NUL    */
+
 /* ---- The port (design.md §6 M5) --------------------------------------- */
 
 #define COCO3_PANEL_W          320u

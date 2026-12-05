@@ -16,9 +16,11 @@
 #include <string.h>
 
 #include "hardware/clocks.h"
+#include "hardware/sync.h"
 #include "pico/stdlib.h"
 
 #include "board.h"
+#include "dskio.h"
 #include "handoff.h"
 #include "kbd.h"
 #include "log.h"
@@ -130,6 +132,7 @@ typedef struct {
     uint64_t us, ticks, cycles, insns;
     uint32_t fields, late, presents, rows, present_us, dropped, key_events;
     uint64_t run_us, busy_us, slow_ticks;
+    uint32_t parks, park_us;
 } window_t;
 
 static void window_start(window_t *w, const coco3_t *m, uint32_t late) {
@@ -201,6 +204,23 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         fi = pool_claim();
         coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
 
+        /* A track the disk controller waits on (dskio.h): served by core
+         * 1 with the guest stopped between fields, guest time not
+         * passing; the schedule starts again after it, so the wait is
+         * not counted late (EL §6.3). */
+        if (coco3_disk_request(m)) {
+            uint32_t t_park = time_us_32();
+            g_disk.m = m;
+            __dmb();
+            g_disk.pending = true;
+            while (g_disk.pending) tight_loop_contents();
+            __dmb();
+            hb.park_us += time_us_32() - t_park;
+            hb.parks++;
+            sched_us = time_us_64();
+            sched_ticks = 0;
+        }
+
         if (!ok_seen && screen_has_ok(m)) {
             ok_seen = true;
             uint32_t at = time_us_32();
@@ -262,6 +282,14 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                        (unsigned long)(presents ? rows / presents : 0u), c1_s,
                        (unsigned long)g_c1.last_us, (unsigned long)g_c1.max_us,
                        (unsigned long)(g_pool.dropped - hb.dropped));
+            if (hb.parks || g_disk.serves)
+                log_printf("  disk         : %lu waits for the card, %lu ms of wall; since boot "
+                           "%lu tracks read, %lu written, %lu failed, %lu sectors lost, longest "
+                           "%lu us\n",
+                           (unsigned long)hb.parks, (unsigned long)(hb.park_us / 1000u),
+                           (unsigned long)dskio_tracks(false), (unsigned long)dskio_tracks(true),
+                           (unsigned long)g_disk.failed, (unsigned long)dskio_lost(),
+                           (unsigned long)g_disk.max_us);
             window_start(&hb, m, late);
         }
     }

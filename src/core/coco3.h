@@ -5,16 +5,17 @@
  * 512 KB of RAM, the 32 KB ROM, the two PIAs and the keyboard matrix,
  * and the run loop that times them in oscillator ticks, with the GIME's
  * HS and FS on the PIA0 lines that BASIC counts, and the GIME's own
- * interrupts and timer (M3). Its picture is M4; the cartridge port, the
- * tape and the sound the milestones after (design.md §6).
+ * interrupts and timer (M3). Its picture is M4, and the cartridge port
+ * with the RS-DOS controller M7 (cart.h); the tape and the sound are the
+ * milestones after (design.md §6).
  *
  * The bus's slow path is bus.c's, and it decodes this machine. A host
  * test or the bench that runs the CPU alone on its own memory supplies
  * bus_read_slow and bus_write_slow itself and uses none of the machine's
  * functions, so bus.c is never linked into it.
  *
- * Load the ROM, then power on (CoCo §13.3): coco3_init, coco3_load_rom,
- * coco3_power_on, in that order.
+ * Load the ROMs, then power on (CoCo §13.3): coco3_init, coco3_load_rom
+ * and any cartridge's (coco3_load_cart), coco3_power_on, in that order.
  *
  * Copy a machine with coco3_copy, never `=`: the page table points into
  * the struct (CoCo §6, EL §2.2).
@@ -26,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cart.h"
 #include "config.h"
 #include "gime.h"
 #include "mc6809.h"
@@ -45,6 +47,7 @@ typedef enum { COCO3_CPU_6809 = 0, COCO3_CPU_6309 = 1 } coco3_cpu_t;
 typedef struct {
     unsigned    ram_k;     /* 128 or 512                                  */
     coco3_cpu_t cpu;
+    cart_kind_t cart;      /* what is in the cartridge port (cart.h)      */
 } coco3_config_t;
 
 /* The CPU's interrupt sources (mc6809.h). */
@@ -159,9 +162,14 @@ typedef struct coco3_s {
      * 512 KB is in PSRAM, outside the struct (design.md §4). */
     uint8_t *ram;
     uint8_t  rom[COCO3_ROM_SIZE];
+
+    /* The cartridge port (cart.h), and its ROM's pool. */
+    cart_port_t port;
+    uint8_t  cart[COCO3_CART_POOL];
 } coco3_t;
 
-/* 512 KB and an MC6809, as XRoar's coco3. */
+/* 512 KB, an MC6809 and an empty port, as XRoar's coco3 with
+ * -no-machine-cart. */
 void     coco3_config_default(coco3_config_t *cfg);
 
 /* Every field cleared, the configuration taken, the page table built
@@ -172,10 +180,14 @@ void     coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram);
 /* Super Extended Color BASIC, 32 KB. False for any other length. */
 bool     coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len);
 
+/* The cartridge's ROM onto CTS (cart.h): for the RS-DOS controller,
+ * Disk BASIC's 8 KB. False if it is empty or larger than 16 KB. */
+bool     coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len);
+
 /* RAM cleared (CoCo §13.3), then RESET. */
 void     coco3_power_on(coco3_t *m);
 
-/* The RESET line: the CPU, both PIAs and the GIME. */
+/* The RESET line: the CPU, both PIAs, the GIME and the cartridge. */
 void     coco3_reset(coco3_t *m);
 
 /* Whole instructions until at least `ticks` have passed; returns the true

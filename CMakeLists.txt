@@ -26,6 +26,11 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/keylayout.c
     src/core/panel.c
     src/core/sha1.c
+    src/core/cart.c
+    src/core/rsdos.c
+    src/core/wd1793.c
+    src/core/mfmdisk.c
+    src/core/jvc.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -242,6 +247,7 @@ else()
         src/port/sd.c
         src/port/diskio.c
         src/port/storage.c
+        src/port/dskio.c
     )
     pico_coco3_firmware(pico-coco3)
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each

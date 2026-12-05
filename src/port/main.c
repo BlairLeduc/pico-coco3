@@ -23,6 +23,7 @@
 #include "coco3.h"
 #include "core0.h"
 #include "core1.h"
+#include "dskio.h"
 #include "handoff.h"
 #include "keymatrix.h"
 #include "log.h"
@@ -55,7 +56,7 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M6)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M7)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
@@ -104,9 +105,20 @@ int main(void) {
     coco3_config_t cfg;
     coco3_config_default(&cfg);
     cfg.ram_k = PICO_COCO3_RAM_K;
+    /* The RS-DOS controller wherever Disk BASIC is on the card, as XRoar
+     * fits a DOS cartridge by default (design.md §6 M7). */
+    if (r->disk_found) cfg.cart = CART_RSDOS;
     coco3_init(&g_coco, &cfg, ram);
     coco3_load_rom(&g_coco, g_boot.rom, COCO3_ROM_SIZE);   /* load, then power on */
+    if (r->disk_found) coco3_load_cart(&g_coco, g_boot.disk_rom, COCO3_DISK_ROM_SIZE);
+    handoff_boot_done();
     coco3_power_on(&g_coco);
+    dskio_attach(&g_coco);
+    if (r->disk_found)
+        log_printf("  cartridge    : RS-DOS, Disk BASIC 1.1 from %s, %u disk%s in (%s)\n",
+                   r->disk_name, g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", DSKIO_INI);
+    else
+        log_printf("  cartridge    : none; Disk BASIC 1.1 is not in %s\n", ROMS_DIR);
     log_printf("  guest        : CoCo 3, %u KB in " GUEST_RAM_WHERE ", %s, %lu ticks a field, hot code in SRAM "
                "to tier %u\n", cfg.ram_k, cfg.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
                (unsigned long)COCO3_FIELD_TICKS, (unsigned)PICO_COCO3_RAM_TIER);
