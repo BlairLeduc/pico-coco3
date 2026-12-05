@@ -93,13 +93,16 @@ static keylayout_status_t parse_line(keylayout_t *out, char *line) {
 keylayout_status_t keylayout_parse(keylayout_t *out, const char *name,
                                    const char *text, size_t len, unsigned *line) {
     memset(out, 0, sizeof *out);
+    *line = 0;
+    /* The default name is refused whole, as a "name =" line's is, rather
+     * than cut to a prefix another layout may share. */
+    if (name && strlen(name) > COCO3_KEYMAP_NAME_LEN) return KL_TOO_LONG;
     size_t i = 0;
-    for (; name && name[i] && i < COCO3_KEYMAP_NAME_LEN; i++) {
+    for (; name && name[i]; i++) {
         out->name[i] = (char)toupper((unsigned char)name[i]);
     }
     out->name[i] = 0;
 
-    *line = 0;
     size_t at = 0;
     while (at < len) {
         ++*line;

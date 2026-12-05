@@ -1148,6 +1148,12 @@ int main(void) {
                   "\"%s\": %s at line %u, not %s at %u", bad[i].text,
                   keylayout_status_str(st), line, keylayout_status_str(bad[i].st), bad[i].line);
         }
+        /* The default name, from the file's name, refused whole rather
+         * than cut to a prefix (16 characters fit, 17 do not). */
+        CHECK(keylayout_parse(&l, "sixteen-letters!", "", 0, &line) == KL_OK &&
+              strcmp(l.name, "SIXTEEN-LETTERS!") == 0, "a 16-character name");
+        CHECK(keylayout_parse(&l, "seventeen-letters", "", 0, &line) == KL_TOO_LONG,
+              "a 17-character default name taken");
 
         /* Every built-in, written out as the menu shows it, parses back
          * to itself; so does every target the parser knows, from every
