@@ -106,10 +106,9 @@ void core1_main(void) {
     uint8_t r[2];
     if (sb_read(SB_REG_VER, r) == SB_OK) g_c1.sb_version = r[1];
 
-    /* 2. The LCD. lcd_init sleeps through the panel's reset, whose alarm
-     *    IRQ is core 0's (hardware-notes.md §9.7): harmless, as core 0
-     *    only waits for `ready` and the guest has not started. Nothing
-     *    after this sleeps. */
+    /* 2. The LCD. lcd_init busy-waits through the panel's reset rather
+     *    than sleeping, as nothing on core 1 sleeps (hardware-notes.md
+     *    §9.7). */
     uint32_t t0 = time_us_32();
     g_c1.spi_hz = lcd_init();
     g_c1.lcd_us = time_us_32() - t0;

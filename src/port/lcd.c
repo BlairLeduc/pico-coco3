@@ -15,6 +15,7 @@
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
+#include "hardware/timer.h"
 #include "pico/stdlib.h"
 
 #include "config.h"
@@ -156,13 +157,13 @@ uint32_t lcd_init(void) {
      * software reset (hardware-notes.md §4.4). The 120 ms after SWRESET is
      * longer than the 5 ms minimum; it is the controller's own wait
      * before SLPOUT, and boot can afford it. */
-    sleep_ms(10);
+    busy_wait_ms(10);
     gpio_put(LCD_PIN_RST, 0);
-    sleep_ms(10);
+    busy_wait_ms(10);
     gpio_put(LCD_PIN_RST, 1);
-    sleep_ms(120);
+    busy_wait_ms(120);
     lcd_cmd(CMD_SWRESET, NULL, 0);
-    sleep_ms(120);
+    busy_wait_ms(120);
 
     /* ClockworkPi's panel settings (see the file header). */
     LCD_CMD(0xE0, 0x00, 0x03, 0x09, 0x08, 0x16, 0x0A, 0x3F, 0x78,
@@ -184,13 +185,13 @@ uint32_t lcd_init(void) {
     LCD_CMD(0xF7, 0xA9, 0x51, 0x2C, 0x82);      /* adjust control 3       */
 
     lcd_cmd(CMD_SLPOUT, NULL, 0);
-    sleep_ms(120);
+    busy_wait_ms(120);
 
     /* Clear visible frame memory before DISPON, so startup does not show
      * uninitialised pixels (hardware-notes.md §4.4). */
     lcd_fill(0, 0, COCO3_PANEL_W, COCO3_PANEL_H, 0x0000);
     lcd_cmd(CMD_DISPON, NULL, 0);
-    sleep_ms(20);
+    busy_wait_ms(20);
 
     return baud;
 }
