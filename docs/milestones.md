@@ -7,8 +7,8 @@ file keeps the record (EL §14.3).
 ## M3: the GIME's interrupts and timer
 
 On branch `claude/m3-gime-irq-1796436715`, 2026-12-05 (`design.md` §6).
-**Built and checked on the host, in a cloud container. No device step:
-the board's turn is M5.**
+**Built and checked on the host, in a cloud container and on the owner's
+Mac. No device step: the board's turn is M5.**
 
 - `src/core/gime.c`: IRQENR and FIRQENR, the requests latched where
   enabled, $FF92 and $FF93 read and cleared, a source enabled while
@@ -43,6 +43,14 @@ FIRQ (`test_irq`, the trace); RESET's timer from zero, the lines' points
 taken by the mode now, the border's skipped lines not stepped
 (`test_irq`); EI1 sampled a cycle late, the GIME's accesses at the end of
 their cycle (the trace alone).
+
+**Checked, 2026-12-05, on the owner's Mac** through a session there, at
+07f954c: all twelve host tests pass, `test_boot` and both CPU oracles
+among them. With VCC+'s clean image, the boot trace agrees with XRoar
+for 600 fields, 2,193,658 instructions, in 512 KB, in 128 KB and on the
+HD6309, as at M2: BASIC's boot enables none of the GIME's interrupts.
+The screen at the end: the banner, OK and the cursor. The stand-in's
+trace agrees for 600 fields there too.
 
 **Not checked:** the GIME's picture (M4); the serial input, EI2, and the
 cartridge's, EI0, which nothing drives yet; anything on the board.
