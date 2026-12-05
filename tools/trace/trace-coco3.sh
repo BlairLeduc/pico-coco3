@@ -9,7 +9,9 @@
 # The machine is XRoar's coco3 (NTSC, the 1986 GIME), or coco3h with
 # -cpu 6309. Needs XRoar built headless (tools/trace/build-xroar.sh) and
 # the host build's coco3-trace (build/host/coco3-trace, or COCO3_TRACE).
-# The ROM comes from roms/ (PICO_COCO3_ROMS) for both. Traces and the diff
+# The ROM comes from roms/ (PICO_COCO3_ROMS) for both, or for XRoar
+# from COCO3_ROM, a clean 32 KB image, where roms/ holds one with a
+# header that XRoar would load as it stands. Traces and the diff
 # go to out/trace/.
 set -eu
 
@@ -36,7 +38,7 @@ done
 
 machine=coco3; [ "$cpu" = 6309 ] && machine=coco3h
 tag="$machine-ram$ram"
-xrom=""; orom=""
+xrom="${COCO3_ROM:+-extbas $COCO3_ROM}"; orom=""
 if [ "$synth" = 1 ]; then
     python3 "$root/tools/trace/synth-rom.py" "$out/synth.rom"
     xrom="-extbas $out/synth.rom"; orom="-rom $out/synth.rom"; tag="$tag-synth"
