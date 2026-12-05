@@ -4,9 +4,9 @@
  * through (CoCo §8.1, EL §4.1), the GIME's registers and MMU, 128 or
  * 512 KB of RAM, the 32 KB ROM, the two PIAs and the keyboard matrix,
  * and the run loop that times them in oscillator ticks, with the GIME's
- * HS and FS on the PIA0 lines that BASIC counts. The GIME's own
- * interrupts and timer are M3; its picture M4; the cartridge port,
- * the tape and the sound the milestones after (design.md §6).
+ * HS and FS on the PIA0 lines that BASIC counts, and the GIME's own
+ * interrupts and timer (M3). Its picture is M4; the cartridge port, the
+ * tape and the sound the milestones after (design.md §6).
  *
  * The bus's slow path is bus.c's, and it decodes this machine. A host
  * test or the bench that runs the CPU alone on its own memory supplies
@@ -48,7 +48,9 @@ typedef struct {
 
 /* The CPU's interrupt sources (mc6809.h). */
 #define COCO3_IRQ_PIA0   0x01u
+#define COCO3_IRQ_GIME   0x02u
 #define COCO3_FIRQ_PIA1  0x01u
+#define COCO3_FIRQ_GIME  0x02u
 
 typedef struct coco3_s {
     mc6809_t cpu;
@@ -66,21 +68,47 @@ typedef struct coco3_s {
     uint64_t tick0, cyc0;
     uint32_t tpc;
 
-    /* The GIME's lines: line n's HS falls at line0 + n x COCO3_LINE_TICKS,
-     * for n from 1 (the first falls a line after RESET). */
+    /* The GIME's lines: line n begins, and its HS falls, at line0 + n x
+     * COCO3_LINE_TICKS. Lines are counted from the one FS last fell on,
+     * or from RESET before that; HS first falls at lines_start, a line
+     * after RESET. */
     uint64_t line0;
+    uint64_t lines_start;
     uint64_t hs_seen;          /* HS edges are accounted up to here      */
     uint64_t hs_change;        /* HS's next change of level after it, or
                                 * 0 to work it out; not state            */
 
-    /* FS: its next edge, on line fs_line at that line's vertical-border
-     * point, falling or rising; the lines the field it began has; and
-     * the tick it last fell, where the field began. */
-    uint32_t fs_line;
-    bool     fs_rising;
+    /* The field, XRoar's vertical counting, which steps at each line's
+     * vertical-border point: v_next the next line to step; FS's fall
+     * when the line count from the last fall reaches field_lines (XRoar's
+     * lF, latched at the fall, 0 at power-on); then four lines to FS's
+     * rise and seven of sync, the top border's lines (by the mode as each
+     * line steps, or none after VBORD until the mode is written), and
+     * v_active lines of picture, latched at the fall, to VBORD. v_base is
+     * the line where the present stage began. */
+    uint32_t v_next, v_base, v_active_lines;
+    bool     v_sync, v_active, v_no_border;
     uint32_t field_lines;
-    uint64_t field_start;
+    uint64_t field_start;      /* the tick FS last fell                  */
     uint32_t fields;
+
+    /* A write that moves the line's timing points keeps them, for the line
+     * it falls in, as that line began (the vertical-border point) and as
+     * it reached that point (the horizontal), as XRoar takes them. */
+    uint64_t lat_start;        /* that line's first tick                 */
+    uint16_t lat_vb, lat_hb;
+    bool     lat_vb_set, lat_hb_set;
+
+    /* The GIME's interrupts are accounted up to gime_seen. VBORD's tick
+     * waits in vbord_due until then (0 for none); the timer next reaches
+     * zero at tmr_due (UINT64_MAX for never), and again a reload later; the
+     * keyboard's line, EI1, takes il1_level at il1_due (0 for none). */
+    uint64_t gime_seen;
+    uint64_t vbord_due;
+    uint64_t tmr_due;
+    uint64_t il1_due;
+    bool     il1_level;
+    bool     blink;            /* the timer's half-rate flip (M4)        */
 
     uint64_t irq_due[COCO3_PIA_PORTS]; /* PIA0 A, B, PIA1 A, B: a rise due */
     uint64_t due_first;        /* the first of them, UINT64_MAX for none,

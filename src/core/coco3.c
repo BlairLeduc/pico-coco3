@@ -1,4 +1,4 @@
-/* coco3.c — the machine (coco3.h, design.md §6 M2).
+/* coco3.c — the machine (coco3.h, design.md §6 M2, M3).
  *
  * The run loop, the interrupts and the lazy HS are pico-coco's coco.c
  * (CoCo §8.3, §13), with the SAM and the VDG taken out and the GIME's
@@ -82,10 +82,13 @@ static void retime(coco3_t *m) {
 
 /* ---- interrupts ------------------------------------------------------- */
 
-/* PIA0's two outputs on IRQ, PIA1's on FIRQ; the GIME's own are M3. */
+/* PIA0's two outputs and the GIME's IRQ on IRQ, PIA1's and the GIME's
+ * FIRQ on FIRQ (XRoar's cpu_cycle). */
 static void update_irq(coco3_t *m) {
     mc6809_set_irq(&m->cpu, COCO3_IRQ_PIA0, mc6821_irq(&m->pia0.a) || mc6821_irq(&m->pia0.b));
+    mc6809_set_irq(&m->cpu, COCO3_IRQ_GIME, gime_irq_out(&m->gime));
     mc6809_set_firq(&m->cpu, COCO3_FIRQ_PIA1, mc6821_irq(&m->pia1.a) || mc6821_irq(&m->pia1.b));
+    mc6809_set_firq(&m->cpu, COCO3_FIRQ_GIME, gime_firq_out(&m->gime));
 }
 
 /* The PIAs' outputs rise tRS3 after an enabled edge: 1 us, 14 ticks as
@@ -136,26 +139,28 @@ static void raise_due(coco3_t *m, uint64_t t) {
  * from line 1 begins and rises COCO3_HS_LOW_TICKS on; before line 1 it
  * is low, as RESET left the PIA's C1. */
 
-/* Where `t` falls in its line, for t at or after line 1's start. Inside
- * this field the difference fits 32 bits, which the M33 divides in
- * hardware (CoCo's line_tick). */
+/* Where `t` falls in its line. line0 moves to each field's first line,
+ * so the distance fits 32 bits, which the M33 divides in hardware
+ * (CoCo's line_tick); a tick before line0 counts back. */
+static inline uint32_t mod_line(uint64_t d) {
+    return d <= UINT32_MAX ? (uint32_t)d % COCO3_LINE_TICKS : (uint32_t)(d % COCO3_LINE_TICKS);
+}
+
 static inline uint32_t line_tick(const coco3_t *m, uint64_t t) {
-    uint64_t d = t - m->line0;
-    uint64_t f = m->field_start > m->line0 ? m->field_start - m->line0 : 0;
-    f -= f % COCO3_LINE_TICKS;
-    if (d >= f && d - f <= UINT32_MAX) return (uint32_t)(d - f) % COCO3_LINE_TICKS;
-    return (uint32_t)(d % COCO3_LINE_TICKS);
+    if (t >= m->line0) return mod_line(t - m->line0);
+    uint32_t r = mod_line(m->line0 - t);
+    return r ? COCO3_LINE_TICKS - r : 0u;
 }
 
 static bool hs_level(const coco3_t *m, uint64_t t) {
-    if (t < m->line0 + COCO3_LINE_TICKS) return false;
+    if (t < m->lines_start) return false;
     return line_tick(m, t) >= COCO3_HS_LOW_TICKS;
 }
 
 /* The first HS edge after `t` of the kind CA1 is set to take. */
 static uint64_t hs_next_edge(const coco3_t *m, uint64_t t) {
     uint32_t off = (m->pia0.a.cr & MC6821_CR_C1_RISE) ? COCO3_HS_LOW_TICKS : 0u;
-    uint64_t first = m->line0 + COCO3_LINE_TICKS + off;
+    uint64_t first = m->lines_start + off;
     if (t < first) return first;
     uint32_t in = line_tick(m, t);
     uint32_t past = in >= off ? in - off : in + COCO3_LINE_TICKS - off;
@@ -176,49 +181,247 @@ static void COCO3_HOT1(hs_catch_up)(coco3_t *m, uint64_t t) {
     }
     c1_edge(m, 0, hs_level(m, t), t);
     m->hs_seen = t;
-    if (t < m->line0 + COCO3_LINE_TICKS) {
-        m->hs_change = m->line0 + COCO3_LINE_TICKS + COCO3_HS_LOW_TICKS;
+    if (t < m->lines_start) {
+        m->hs_change = m->lines_start + COCO3_HS_LOW_TICKS;
     } else {
         uint32_t in = line_tick(m, t);
         m->hs_change = t - in + (in < COCO3_HS_LOW_TICKS ? COCO3_HS_LOW_TICKS : COCO3_LINE_TICKS);
     }
 }
 
-/* ---- FS, on PIA0 CB1 -------------------------------------------------- */
+/* ---- the line's timing points ---------------------------------------- */
 
-/* Its next edge's tick: at the vertical-border point of its line, by the
- * mode now (XRoar takes the mode as the line begins; gime.h). */
-static uint64_t fs_edge_tick(const coco3_t *m) {
-    return m->line0 + (uint64_t)m->fs_line * COCO3_LINE_TICKS + gime_vb_ticks(&m->gime);
+/* The vertical-border point of the line beginning at tick `l`, and its
+ * horizontal-border point, by the mode now, or as a write within that
+ * line kept them (coco3.h). */
+static uint32_t vb_of(const coco3_t *m, uint64_t l) {
+    return (m->lat_vb_set && l == m->lat_start) ? m->lat_vb : gime_vb_ticks(&m->gime);
 }
 
-/* Every FS edge up to `t`: a fall begins a field of 263 lines, or 314
- * with H50 set, as the field begins (XRoar's do_vb_irq); a rise follows
- * COCO3_FS_LOW_LINES lines on. */
-static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
-    for (;;) {
-        uint64_t e = fs_edge_tick(m);
-        if (e > t) return;
-        if (m->fs_rising) {
+static uint32_t hb_of(const coco3_t *m, uint64_t l) {
+    return (m->lat_hb_set && l == m->lat_start) ? m->lat_hb : gime_hb_ticks(&m->gime);
+}
+
+/* Before a write at `w` that moves the points: XRoar takes the
+ * vertical-border point as the line begins and the horizontal as it
+ * reaches the vertical, so the line `w` falls in keeps what it had. */
+static void keep_points(coco3_t *m, uint64_t w) {
+    if (w < m->lines_start) return;   /* no line has begun */
+    uint64_t l = w - line_tick(m, w);
+    if (!m->lat_vb_set || m->lat_start != l) {
+        m->lat_start = l;
+        m->lat_vb = (uint16_t)gime_vb_ticks(&m->gime);
+        m->lat_vb_set = true;
+        m->lat_hb_set = false;
+    }
+    if (!m->lat_hb_set && w >= l + m->lat_vb) {
+        m->lat_hb = (uint16_t)gime_hb_ticks(&m->gime);
+        m->lat_hb_set = true;
+    }
+}
+
+/* The first horizontal-border point after `t`, on a line from line 1. */
+static uint64_t hb_next(const coco3_t *m, uint64_t t) {
+    uint64_t l = t < m->lines_start ? m->lines_start : t - line_tick(m, t);
+    uint64_t e = l + hb_of(m, l);
+    if (e <= t) {
+        l += COCO3_LINE_TICKS;
+        e = l + hb_of(m, l);
+    }
+    return e;
+}
+
+/* ---- the field: FS on PIA0 CB1, and VBORD ----------------------------- */
+
+static uint64_t line_at(const coco3_t *m, uint32_t n) {
+    return m->line0 + (uint64_t)n * COCO3_LINE_TICKS;
+}
+
+/* The next line on which the vertical count does anything, from v_next
+ * (XRoar's do_vb_irq, which steps on every line). */
+static uint32_t v_line(const coco3_t *m) {
+    uint32_t n = m->field_lines, c;
+    if (m->v_sync) {
+        c = m->v_base + (m->v_next <= m->v_base + COCO3_FS_LOW_LINES ? COCO3_FS_LOW_LINES
+                                                                       : COCO3_SYNC_LINES);
+    } else if (!m->v_active) {
+        unsigned b = m->v_no_border ? GIME_LINES_FOREVER : gime_top_border(&m->gime);
+        c = b == GIME_LINES_FOREVER ? UINT32_MAX : m->v_base + (b ? b : 1u);
+    } else {
+        c = m->v_base + (m->v_active_lines ? m->v_active_lines : 1u);
+    }
+    if (c < n) n = c;
+    return n < m->v_next ? m->v_next : n;
+}
+
+/* Its tick: that line's vertical-border point. */
+static uint64_t v_tick(const coco3_t *m) {
+    uint64_t l = line_at(m, v_line(m));
+    return l + vb_of(m, l);
+}
+
+/* Line n's step at tick e. Lines count from the last fall, or from RESET
+ * before one, as XRoar's scanline does; at a fall line0 moves to it. */
+static void v_step(coco3_t *m, uint32_t n, uint64_t e) {
+    gime_t *g = &m->gime;
+    uint32_t lc = n - m->v_base;
+    m->v_next = n + 1u;
+    if (n >= m->field_lines) {
+        c1_edge(m, 1, false, e);
+        m->field_start = e;
+        m->fields++;
+        m->field_lines = (g->reg[8] & 0x08u) ? COCO3_FIELD_LINES_50 : COCO3_FIELD_LINES;
+        m->v_active_lines = gime_active_lines(g);
+        m->v_sync = true;
+        m->v_no_border = false;
+        m->line0 = line_at(m, n);
+        m->v_base = 0;
+        m->v_next = 1;
+    } else if (m->v_sync) {
+        if (lc == COCO3_FS_LOW_LINES) {
             c1_edge(m, 1, true, e);
             m->sound_fed = true;   /* XRoar's sound updates at FS's rise */
-            m->fs_line += m->field_lines - COCO3_FS_LOW_LINES;
-            m->fs_rising = false;
-        } else {
-            c1_edge(m, 1, false, e);
-            m->field_start = e;
-            m->fields++;
-            m->field_lines = (m->gime.reg[8] & 0x08u) ? COCO3_FIELD_LINES_50 : COCO3_FIELD_LINES;
-            m->fs_line += COCO3_FS_LOW_LINES;
-            m->fs_rising = true;
+        } else if (lc >= COCO3_SYNC_LINES) {
+            m->v_sync = false;
+            m->v_base = n;
         }
+    } else if (!m->v_active) {
+        unsigned b = m->v_no_border ? GIME_LINES_FOREVER : gime_top_border(g);
+        if (b != GIME_LINES_FOREVER && lc >= b) {
+            m->v_active = true;
+            m->v_base = n;
+        }
+    } else if (lc >= m->v_active_lines) {
+        m->vbord_due = e;          /* VBORD, which gime_catch_up takes */
+        m->v_active = false;
+        m->v_no_border = true;     /* XRoar's lTB of 65535 */
+        m->v_base = n;
     }
+}
+
+static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
+    for (;;) {
+        uint32_t n = v_line(m);
+        uint64_t l = line_at(m, n);
+        uint64_t e = l + vb_of(m, l);
+        if (e > t) break;
+        v_step(m, n, e);
+    }
+    /* The lines between stepped too, doing nothing by the mode as it
+     * was: a later write takes effect from the first line still to come. */
+    if (t >= m->line0) {
+        uint64_t d = t - m->line0;
+        uint32_t n = d <= UINT32_MAX ? (uint32_t)d / COCO3_LINE_TICKS
+                                     : (uint32_t)(d / COCO3_LINE_TICKS);
+        uint64_t l = line_at(m, n);
+        if (l + vb_of(m, l) <= t) n++;
+        if (n > m->v_next) m->v_next = n;
+    }
+}
+
+/* ---- the GIME's interrupts and timer ----------------------------------- */
+
+/* The timer starts at `w` from `n` (XRoar's schedule_timer): it reaches
+ * zero n + 2 counts on (the 1986 part's offset, design.md §7), counting
+ * HS's falls, or with TINS the 3.58 MHz clock, 4 ticks. */
+static void timer_start(coco3_t *m, uint64_t w, unsigned n) {
+    gime_t *g = &m->gime;
+    g->tmr_zero = n == 0u;
+    if (!n) {
+        m->tmr_due = UINT64_MAX;
+        return;
+    }
+    uint32_t c = n + COCO3_TIMER_OFFSET;
+    if (g->reg[1] & GIME_INIT1_TINS) {
+        m->tmr_due = w + (uint64_t)c * COCO3_TIMER_TICKS;
+    } else {
+        uint64_t first = w < m->lines_start ? m->lines_start
+                                            : w - line_tick(m, w) + COCO3_LINE_TICKS;
+        m->tmr_due = first + (uint64_t)(c - 1u) * COCO3_LINE_TICKS;
+    }
+}
+
+/* It reached zero at tmr_due, at or before `t`: it reloads from the
+ * registers as they are, every time it reaches zero (XRoar's
+ * update_timer), and BLINK flips each time. */
+static void timer_expire(coco3_t *m, uint64_t t) {
+    gime_t *g = &m->gime;
+    unsigned n = gime_timer_reload(g);
+    m->blink = !m->blink;
+    if (!n) {
+        g->tmr_zero = true;
+        m->tmr_due = UINT64_MAX;
+        return;
+    }
+    uint32_t per = (n + COCO3_TIMER_OFFSET) *
+                   ((g->reg[1] & GIME_INIT1_TINS) ? COCO3_TIMER_TICKS : COCO3_LINE_TICKS);
+    uint64_t d = t - m->tmr_due;
+    uint64_t k = d <= UINT32_MAX ? (uint32_t)d / per : d / per;
+    if (k & 1u) m->blink = !m->blink;
+    m->tmr_due += (k + 1u) * per;
+}
+
+/* The keyboard's line, EI1, as XRoar has it: high while any row of PIA0
+ * port A is low, the joystick's comparator aside. */
+static uint8_t pia0a_pins(coco3_t *m);
+
+static void il1_update(coco3_t *m, uint64_t t) {
+    bool level = ((mc6821_out(&m->pia0.a) & pia0a_pins(m)) | 0x80u) != 0xFFu;
+    bool was = m->il1_due ? m->il1_level : (m->gime.il & GIME_INT_EI1) != 0;
+    if (level == was) return;
+    m->il1_level = level;
+    /* The GIME samples it as the next cycle begins, before that cycle's
+     * lines reach the CPU (XRoar's tcc1014_mem_cycle). */
+    if (!m->il1_due) {
+        m->il1_due = t + 1u;
+        mc6809_stop(&m->cpu);
+    }
+}
+
+/* Every GIME interrupt up to `t`. */
+static void COCO3_HOT1(gime_catch_up)(coco3_t *m, uint64_t t) {
+    if (t <= m->gime_seen) return;
+    gime_t *g = &m->gime;
+    unsigned v = 0;
+    if (m->vbord_due && m->vbord_due <= t) {
+        v |= GIME_INT_VBORD;
+        m->vbord_due = 0;
+    }
+    if (((g->reg[2] | g->reg[3]) & GIME_INT_HBORD) && hb_next(m, m->gime_seen) <= t)
+        v |= GIME_INT_HBORD;
+    if (m->tmr_due <= t) {
+        v |= GIME_INT_TMR;
+        timer_expire(m, t);
+    }
+    if (m->il1_due && m->il1_due <= t) {
+        if (m->il1_level && !(g->il & GIME_INT_EI1)) v |= GIME_INT_EI1;
+        g->il = (uint8_t)((g->il & ~GIME_INT_EI1) | (m->il1_level ? GIME_INT_EI1 : 0u));
+        m->il1_due = 0;
+    }
+    if (v) gime_interrupt(g, v);
+    m->gime_seen = t;
+}
+
+/* The first GIME interrupt that would move an output, or UINT64_MAX. */
+static uint64_t gime_next(const coco3_t *m) {
+    unsigned live = gime_live(&m->gime);
+    uint64_t d = UINT64_MAX;
+    if (!live) return d;
+    if ((live & GIME_INT_VBORD) && m->vbord_due) d = m->vbord_due;
+    if ((live & GIME_INT_TMR) && m->tmr_due < d) d = m->tmr_due;
+    if (live & GIME_INT_HBORD) {
+        uint64_t e = hb_next(m, m->gime_seen);
+        if (e < d) d = e;
+    }
+    if ((live & GIME_INT_EI1) && m->il1_due && m->il1_due < d) d = m->il1_due;
+    return d;
 }
 
 static void bring_up(coco3_t *m, uint64_t t) {
     hs_catch_up(m, t);
     fs_catch_up(m, t);
     raise_due(m, t);
+    gime_catch_up(m, t);
 }
 
 /* When the slow-path access now being made falls: the instruction began
@@ -228,10 +431,10 @@ static uint64_t access_tick(const coco3_t *m) {
     return coco3_ticks(m) + (uint64_t)(m->cpu.io_at & ~MC6809_IO_LAST) * m->tpc;
 }
 
-/* Before a PIA access: everything up to it, and if it is the instruction's
- * last cycle, the CPU decides at the boundary on the lines as they stood
- * at that cycle's start (mc6809.h). */
-static void COCO3_HOT1(before_pia)(coco3_t *m) {
+/* Before an access to a PIA: everything up to it, and if it is the
+ * instruction's last cycle, the CPU decides at the boundary on the lines
+ * as they stood at that cycle's start (mc6809.h). */
+static void COCO3_HOT1(before_io)(coco3_t *m) {
     uint64_t t = access_tick(m);
     if (m->cpu.io_at & MC6809_IO_LAST) {
         bring_up(m, t - m->tpc);
@@ -239,6 +442,20 @@ static void COCO3_HOT1(before_pia)(coco3_t *m) {
         mc6809_lines_late(&m->cpu);
     }
     bring_up(m, t);
+}
+
+/* Before an access to the GIME's registers, which XRoar makes as the
+ * cycle begins, before that cycle's events and before its lines reach the
+ * CPU (tcc1014_mem_cycle, then cpu_cycle): everything up to the cycle's
+ * start, which is the access's tick, returned. */
+static uint64_t COCO3_HOT1(before_gime)(coco3_t *m) {
+    uint64_t w = access_tick(m) - m->tpc;
+    bring_up(m, w);
+    if (m->cpu.io_at & MC6809_IO_LAST) {
+        update_irq(m);
+        mc6809_lines_late(&m->cpu);
+    }
+    return w;
 }
 
 /* ---- the PIAs' pins --------------------------------------------------- */
@@ -349,7 +566,7 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
     /* $FF00-$FF0F is PIA0 and $FF20-$FF2F PIA1; $FF10 and $FF30 answer
      * nothing on the CoCo 3 (XRoar's decode). */
     if (off < 0x40u && !(off & 0x10u)) {
-        before_pia(m);
+        before_io(m);
         uint8_t v;
         if (!(off & 0x20u)) {
             if (reg == 0u) m->pia0.a.in = pia0a_pins(m);
@@ -363,6 +580,12 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
         update_irq(m);
         return v;
     }
+    if (off == 0x92u || off == 0x93u) {
+        (void)before_gime(m);
+        uint8_t v = gime_read(&m->gime, a, open_bus(m));
+        update_irq(m);
+        return v;
+    }
     if (off >= 0x90u && off < 0xE0u) return gime_read(&m->gime, a, open_bus(m));
     if (off >= 0xE0u)   /* the vectors, from the ROM whatever the map */
         return m->rom_present ? m->rom[a & (COCO3_ROM_SIZE - 1u)] : open_bus(m);
@@ -373,19 +596,31 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
     unsigned off = a & 0xFFu;
     unsigned reg = a & 3u;
     if (off < 0x40u && !(off & 0x10u)) {
-        before_pia(m);
+        before_io(m);
         mc6821_write((off & 0x20u) ? &m->pia1 : &m->pia0, reg, v);
+        if (off & 0x20u) {
+            if (gime_snoop(&m->gime, a, v)) m->v_no_border = false;
+        } else {
+            il1_update(m, access_tick(m));
+        }
         update_sound(m);
         update_irq(m);
         if (reg & 1u) mc6809_stop(&m->cpu);   /* C1's enable moves the slice's end */
         return;
     }
     if (off >= 0x90u && off < 0xE0u) {
+        uint64_t w = before_gime(m);
         bool fast = gime_fast(&m->gime);
-        if (gime_write(&m->gime, a, v)) map(m);
+        if (off == 0x90u || off == 0x98u || off == 0x99u) keep_points(m, w);
+        unsigned r = gime_write(&m->gime, a, v);
+        if (r & GIME_W_MAP) map(m);
+        if (r & GIME_W_TIMER) timer_start(m, w, gime_timer_reload(&m->gime));
+        if (r & GIME_W_BORDER) m->v_no_border = false;
+        if (r & GIME_W_IRQ) update_irq(m);
         if (gime_fast(&m->gime) != fast) retime(m);
-        /* VMODE and VRES move FS's point in the line. */
-        if (off == 0x98u || off == 0x99u || off == 0x90u) mc6809_stop(&m->cpu);
+        /* The timing points, the field's shape, the timer and the
+         * enables all move the slice's end. */
+        if (r || off < 0xA0u) mc6809_stop(&m->cpu);
     }
 }
 
@@ -423,21 +658,33 @@ bool coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len) {
 }
 
 /* XRoar's coco3_reset: the PIAs, their C1s low; the GIME, whose lines
- * begin again COCO3_RESET_PHASE ticks on, and whose FS falls when its
- * line count reaches the field's lines (XRoar's lF, 0 at power-on, so
- * line 1 then); and the CPU. */
-static void reset_lines(coco3_t *m, uint32_t fall_line) {
+ * begin again COCO3_RESET_PHASE ticks on, and whose count starts again
+ * at FS's fall, so that FS rises four lines on and falls when the count
+ * reaches the field's lines (XRoar's lF, 0 at power-on, so line 1 then;
+ * it keeps whether the picture had begun); and the CPU. RESET writes
+ * $FF94 zero before $FF95, so the timer starts from $FF95's old value
+ * (XRoar's tcc1014_reset). */
+static void reset_lines(coco3_t *m) {
     mc6821_reset(&m->pia0);
     mc6821_reset(&m->pia1);
     m->pia0.a.c1 = m->pia0.b.c1 = m->pia1.a.c1 = m->pia1.b.c1 = false;
+    unsigned lsb = m->gime.reg[5];
     gime_reset(&m->gime);
     map(m);
     m->cpu.io_at = 0;
     retime(m);
     uint64_t t = coco3_ticks(m);
     m->line0 = t + COCO3_RESET_PHASE;
-    m->fs_line = fall_line;
-    m->fs_rising = false;
+    m->lines_start = m->line0 + COCO3_LINE_TICKS;
+    m->v_next = 1;
+    m->v_base = 0;
+    m->v_sync = true;
+    m->v_no_border = false;
+    m->lat_vb_set = m->lat_hb_set = false;
+    m->gime_seen = t;
+    m->vbord_due = 0;
+    m->il1_due = 0;
+    timer_start(m, t, lsb);
     memset(m->irq_due, 0, sizeof m->irq_due);
     m->due_first = 0;
     m->hs_seen = t;
@@ -449,7 +696,7 @@ static void reset_lines(coco3_t *m, uint32_t fall_line) {
 }
 
 void coco3_reset(coco3_t *m) {
-    reset_lines(m, m->field_lines);
+    reset_lines(m);
 }
 
 void coco3_power_on(coco3_t *m) {
@@ -467,10 +714,17 @@ void coco3_power_on(coco3_t *m) {
     m->tick0 = m->cyc0 = 0;
     m->field_start = 0;
     m->fields = 0;
-    m->field_lines = COCO3_FIELD_LINES;
+    m->field_lines = 0;
+    m->v_active = false;
+    m->v_active_lines = 0;
+    m->gime.reg[5] = 0;
+    m->gime.il = 0;
+    m->gime.pb_ddr = false;
+    m->il1_level = false;
+    m->blink = false;
     m->sound_fed = false;
     m->sound_level = 0;   /* XRoar's bus starts at 0 */
-    reset_lines(m, 1u);
+    reset_lines(m);
 }
 
 static uint32_t cpu_run(coco3_t *m, uint32_t cycles) {
@@ -485,6 +739,7 @@ uint32_t COCO3_HOT2(coco3_run)(coco3_t *m, uint32_t ticks) {
          * between runs, is seen at this boundary. */
         if (now >= m->tpc) raise_due(m, now - m->tpc);
         fs_catch_up(m, now);
+        if (now >= m->tpc) gime_catch_up(m, now - m->tpc);
         update_irq(m);
         if (now >= target) break;
         uint64_t stop = target;
@@ -492,9 +747,11 @@ uint32_t COCO3_HOT2(coco3_run)(coco3_t *m, uint32_t ticks) {
             uint64_t e = hs_next_edge(m, now);
             if (e < stop) stop = e;
         }
-        uint64_t fs = fs_edge_tick(m);
+        uint64_t fs = v_tick(m);
         if (fs < stop) stop = fs;
         uint64_t due = next_due(m);
+        if (due != UINT64_MAX && due + m->tpc < stop) stop = due + m->tpc;
+        due = gime_next(m);
         if (due != UINT64_MAX && due + m->tpc < stop) stop = due + m->tpc;
         if (stop <= now) stop = now + 1u;
         uint32_t left = (uint32_t)(stop - now);
@@ -515,7 +772,7 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
     uint32_t f = m->fields;
     while (m->fields == f) {
         uint64_t now = coco3_ticks(m);
-        uint64_t e = fs_edge_tick(m);
+        uint64_t e = v_tick(m);
         (void)coco3_run(m, e > now ? (uint32_t)(e - now) : 1u);
     }
     return (uint32_t)(coco3_ticks(m) - start);
@@ -525,6 +782,7 @@ void coco3_key_set(coco3_t *m, int row, int col, bool down) {
     if (row < 0 || row >= COCO3_KEY_ROWS || col < 0 || col >= COCO3_KEY_COLS) return;
     if (down) m->keys[col] |= (uint8_t)(1u << row);
     else      m->keys[col] &= (uint8_t)~(1u << row);
+    il1_update(m, coco3_ticks(m));
 }
 
 void coco3_copy(coco3_t *dst, const coco3_t *src) {
