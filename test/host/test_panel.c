@@ -1,0 +1,162 @@
+/* test_panel.c — a frame as the panel shows it (panel.h, design.md §6
+ * M5): each panel pixel two ticks averaged, as coco3-shot writes them;
+ * the active area centred at 60 and 50 Hz; and only the rows that
+ * changed planned, beside the controls that must send them all.
+ */
+
+#include <string.h>
+
+#include "bus.h"
+#include "coco3.h"
+#include "panel.h"
+#include "test_util.h"
+#include "video.h"
+
+static uint8_t ram[COCO3_RAM_MAX];
+static uint8_t rom[COCO3_ROM_SIZE];
+static coco3_t m;
+static video_frame_t frame;
+static panel_t p;
+static bool dirty[COCO3_PANEL_H];
+static uint16_t row[COCO3_PANEL_W];
+static uint8_t ticks[COCO3_VIDEO_WIDTH];
+
+#define RGB565(r, g, b) \
+    ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
+
+static void boot(void) {
+    memset(rom, 0x12, sizeof rom);
+    rom[0x0000] = 0x20; rom[0x0001] = 0xFE;           /* $8000: BRA $8000 */
+    rom[0x7FFE] = 0x80; rom[0x7FFF] = 0x00;
+    coco3_config_t cfg;
+    coco3_config_default(&cfg);
+    cfg.ram_k = 512;
+    coco3_init(&m, &cfg, ram);
+    coco3_load_rom(&m, rom, sizeof rom);
+    coco3_power_on(&m);
+    coco3_set_frame(&m, &frame);
+}
+
+/* 640x192 in four colours over a ramp of bytes, every tick its own: the
+ * averaging has something to do. */
+static void mode640(uint8_t vres_lpf) {
+    for (unsigned i = 0; i < 0x8000u; i++) ram[0x60000u + i] = (uint8_t)(i * 37u + (i >> 7));
+    bus_write(&m, 0xFF90, 0x00);
+    bus_write(&m, 0xFF98, 0x80);
+    bus_write(&m, 0xFF99, (uint8_t)(vres_lpf | 0x1Du));   /* HRES 7, CRES 1: 640 */
+    bus_write(&m, 0xFF9A, 0x09);
+    bus_write(&m, 0xFF9D, 0xC0);
+    bus_write(&m, 0xFF9E, 0x00);
+    static const uint8_t pal[4] = { 0x00, 0x24, 0x12, 0x3F };
+    for (unsigned i = 0; i < 4; i++) bus_write(&m, (uint16_t)(0xFFB0u + i), pal[i]);
+    for (unsigned i = 0; i < 3; i++) (void)coco3_run_field(&m);
+}
+
+static int first_active(void) {
+    for (unsigned r = 0; r < frame.lines; r++)
+        if (frame.line[r].kind == VIDEO_ACTIVE) return (int)r;
+    return -1;
+}
+
+int main(void) {
+    panel_init(&p);
+
+    /* The table: two colours averaged per gun, rounded half up. */
+    CHECK(p.pair[0][0] == 0 && p.pair[0x3F][0x3F] == 0xFFFFu, "black and white");
+    CHECK(p.pair[0x00][0x3F] == RGB565(128, 128, 128), "black and white: grey %04X",
+          p.pair[0x00][0x3F]);
+    CHECK(p.pair[0x24][0x12] == RGB565(255 / 2 + 1, 255 / 2 + 1, 0), "red and green: %04X",
+          p.pair[0x24][0x12]);
+
+    boot();
+    mode640(0x00);
+    unsigned lines = frame.lines;
+    int fa = first_active();
+    CHECK(fa > 0, "an active line");
+
+    /* Centred: the active area's middle on the panel's. */
+    int top = panel_top(&p, &frame);
+    int la = fa;
+    for (unsigned r = 0; r < frame.lines; r++)
+        if (frame.line[r].kind == VIDEO_ACTIVE) la = (int)r;
+    CHECK(la - fa + 1 == 192, "%d active lines", la - fa + 1);
+    CHECK((fa - top) + (la - top) == (int)COCO3_PANEL_H - 1 ||
+              (fa - top) + (la - top) == (int)COCO3_PANEL_H,
+          "active %d-%d on rows %d-%d", fa, la, fa - top, la - top);
+
+    /* Every row as coco3-shot draws it: two ticks averaged. */
+    unsigned n = panel_plan(&p, &frame, dirty);
+    CHECK(n == COCO3_PANEL_H, "the first plan sends %u rows", n);
+    unsigned bad = 0, black = 0;
+    for (unsigned y = 0; y < COCO3_PANEL_H; y++) {
+        panel_row(&p, &frame, y, row);
+        int r = p.top + (int)y;
+        if (r < 0 || r >= (int)lines) {
+            for (unsigned x = 0; x < COCO3_PANEL_W; x++) bad += row[x] != 0;
+            black++;
+            continue;
+        }
+        video_render(&frame.line[r], ticks);
+        for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
+            uint8_t r0, g0, b0, r1, g1, b1;
+            video_rgb(ticks[2 * x], &r0, &g0, &b0);
+            video_rgb(ticks[2 * x + 1], &r1, &g1, &b1);
+            uint16_t want = RGB565((r0 + r1 + 1u) / 2u, (g0 + g1 + 1u) / 2u, (b0 + b1 + 1u) / 2u);
+            if (row[x] != want && !bad++)
+                fprintf(stderr, "row %u x %u: %04X, want %04X\n", y, x, row[x], want);
+        }
+    }
+    CHECK(bad == 0, "%u pixels differ", bad);
+    CHECK(black == COCO3_PANEL_H - lines, "%u black rows, %u lines", black, lines);
+    /* Control: a row read as every other tick is not the average. */
+    {
+        int r = fa;
+        video_render(&frame.line[r], ticks);
+        panel_row(&p, &frame, (unsigned)(r - p.top), row);
+        unsigned differ = 0;
+        for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
+            uint8_t rr, gg, bb;
+            video_rgb(ticks[2 * x], &rr, &gg, &bb);
+            differ += row[x] != RGB565(rr, gg, bb);
+        }
+        CHECK(differ > 0, "the control: every other tick drew the same row");
+    }
+
+    /* The same field again: nothing to send. One byte of the picture
+     * changed: its line's row alone. */
+    for (unsigned i = 0; i < 1; i++) (void)coco3_run_field(&m);
+    n = panel_plan(&p, &frame, dirty);
+    CHECK(n == 0, "an unchanged field sends %u rows", n);
+    ram[0x60000u + 10u * 160u + 5u] ^= 0xFFu;
+    (void)coco3_run_field(&m);
+    n = panel_plan(&p, &frame, dirty);
+    unsigned want = (unsigned)(fa + 10 - p.top);
+    CHECK(n == 1 && dirty[want], "one byte: %u rows, row %u %s", n, want,
+          dirty[want] ? "among them" : "not");
+    /* A palette entry: every active row. */
+    bus_write(&m, 0xFFB1, 0x09);
+    (void)coco3_run_field(&m);
+    n = panel_plan(&p, &frame, dirty);
+    CHECK(n >= 192u, "the palette: %u rows", n);
+    /* Control: invalidated, every row. */
+    panel_invalidate(&p);
+    n = panel_plan(&p, &frame, dirty);
+    CHECK(n == COCO3_PANEL_H, "invalidated: %u rows", n);
+
+    /* 50 Hz: more lines, still centred. */
+    bus_write(&m, 0xFF98, 0x88);
+    for (unsigned i = 0; i < 3; i++) (void)coco3_run_field(&m);
+    fa = first_active();
+    top = panel_top(&p, &frame);
+    CHECK(frame.lines > lines, "50 Hz: %u lines", frame.lines);
+    CHECK(fa - top >= 60 && fa - top <= 70, "50 Hz: the active area starts on row %d", fa - top);
+
+    /* A frame with no active line keeps the last place. */
+    p.top = 17;
+    video_frame_t *f = &frame;
+    for (unsigned r = 0; r < f->lines; r++)
+        if (f->line[r].kind == VIDEO_ACTIVE) f->line[r].kind = VIDEO_BORDER;
+    CHECK(panel_top(&p, f) == 17, "no active line: top %d", panel_top(&p, f));
+
+    TEST_DONE();
+}

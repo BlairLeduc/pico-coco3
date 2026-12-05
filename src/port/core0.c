@@ -1,0 +1,252 @@
+/* core0.c — core 0's loop: the guest (design.md §6 M5), pico-coco's
+ * (CoCo §6) cut to M5.
+ *
+ * A field at a time, paced on the microsecond timer against a deadline
+ * worked out from the ticks run, so the rounding does not accumulate
+ * (EL §6.3); there is no audio yet to pace on. Before each field the
+ * keys reach the matrix (CoCo §11.1); during it the GIME's lines go into
+ * a frame from the pool, which is published as the field ends. The log,
+ * every five seconds, says how much of core 0 the guest takes at the
+ * speed it runs, which is design.md §6 item 6's gate.
+ */
+
+#include "core0.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "hardware/clocks.h"
+#include "pico/stdlib.h"
+
+#include "board.h"
+#include "handoff.h"
+#include "kbd.h"
+#include "log.h"
+#include "southbridge.h"
+
+#define HEARTBEAT_US 5000000u
+
+/* A field this far behind its deadline is not caught up: the schedule
+ * starts again from now, and the slip is counted (EL §6.3). */
+#define SLIP_US 60000u
+
+/* FS, which no key sends, asks for the screen as text in the log, so a
+ * run driven over the UART can read back what BASIC printed. */
+#define UART_SCREEN_DUMP 0x1Cu
+
+/* The 32-column screen at $0400 as BASIC keeps it (test/host/guest3.c's
+ * reading): the VDG's codes as ASCII, inverse as '#'. */
+static void screen_row(const coco3_t *m, int r, char out[33]) {
+    for (int c = 0; c < 32; c++) {
+        int32_t i = coco3_ram_index(m, (uint16_t)(0x0400 + r * 32 + c));
+        uint8_t v = i < 0 ? 0x60u : m->ram[i];
+        uint8_t ch = v & 0x3Fu;
+        ch = ch < 0x20u ? (uint8_t)(ch + 0x40u) : ch;
+        out[c] = (v & 0x80u) ? '#' : (char)ch;
+    }
+    out[32] = 0;
+}
+
+static bool screen_has_ok(const coco3_t *m) {
+    char row[33];
+    for (int r = 0; r < 16; r++) {
+        screen_row(m, r, row);
+        if (!strncmp(row, "OK", 2)) return true;
+    }
+    return false;
+}
+
+#if PICO_COCO3_UART
+static void dump_screen(const coco3_t *m) {
+    log_printf("  screen       : field %lu, $0400 as 32 columns\n", (unsigned long)m->fields);
+    for (int r = 0; r < 16; r++) {
+        char row[33];
+        screen_row(m, r, row);
+        log_printf("  |%s|\n", row);
+    }
+}
+#endif
+
+/* The UART's bytes typed at the guest as the PicoCalc would send them
+ * (CoCo §17 M6), taken only while keymatrix has room for their events. */
+static void uart_keys(keymatrix_t *k, const coco3_t *m) {
+#if PICO_COCO3_UART
+    if (k->q_len + k->n_open + 2u * COCO3_KEY_TEXT_EVENTS > COCO3_KEY_EVENT_QUEUE) return;
+    int ch = getchar_timeout_us(0);
+    if (ch == PICO_ERROR_TIMEOUT) return;
+    if (ch == UART_SCREEN_DUMP) {
+        dump_screen(m);
+        return;
+    }
+    picocalc_event_t ev[COCO3_KEY_TEXT_EVENTS];
+    unsigned n = keymap_picocalc_text((uint8_t)ch, ev);
+    for (unsigned i = 0; i < n; i++) keymatrix_event(k, ev[i].state, ev[i].code);
+#else
+    (void)k;
+    (void)m;
+#endif
+}
+
+/* The keys that ask the emulator for something (CoCo §14): Alt+K is the
+ * reset button. The menu, pause, power and screenshots are later
+ * milestones', and only logged. */
+static void requests(keymatrix_t *k, coco3_t *m) {
+    if (k->reset_request) {
+        coco3_reset(m);
+        log_printf("  keys         : the reset button\n");
+    }
+    if (k->menu_request || k->pause_request || k->power_request || k->shot_request)
+        log_printf("  keys         : the menu, pause, power and screenshots are not in M5\n");
+    k->reset_request = k->menu_request = k->pause_request = false;
+    k->power_request = k->shot_request = false;
+}
+
+static uint64_t ticks_us(uint64_t ticks) {
+    return ticks * 1000000u / COCO3_TICK_HZ;
+}
+
+/* v thousandths as "12.3" (tenths of a per cent) or "1.234". */
+static void permille(char *out, size_t n, uint32_t v) {
+    snprintf(out, n, "%lu.%lu", (unsigned long)(v / 10u), (unsigned long)(v % 10u));
+}
+
+typedef struct {
+    uint64_t us, ticks, cycles, insns;
+    uint32_t fields, late, presents, rows, present_us, dropped, key_events;
+    uint64_t run_us, busy_us, slow_ticks;
+} window_t;
+
+static void window_start(window_t *w, const coco3_t *m, uint32_t late) {
+    memset(w, 0, sizeof *w);
+    w->us = time_us_64();
+    w->ticks = coco3_ticks(m);
+    w->cycles = m->cpu.cycles;
+    w->insns = m->cpu.instructions;
+    w->fields = m->fields;
+    w->late = late;
+    w->presents = g_c1.presents;
+    w->rows = g_c1.rows;
+    w->present_us = g_c1.busy_us;
+    w->dropped = g_pool.dropped;
+    w->key_events = g_c1.key_events;
+}
+
+void core0_run(coco3_t *m, keymatrix_t *k) {
+    const uint32_t clk_mhz = clock_get_hz(clk_sys) / 1000000u;
+    const uint32_t power_on_us = time_us_32();
+    uint32_t late = 0, slips = 0;
+    uint64_t sched_us = time_us_64() + 1000u;
+    uint64_t sched_ticks = 0;
+    bool ok_seen = false;
+    window_t hb;
+    window_start(&hb, m, late);
+
+    int fi = pool_claim();
+    coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
+
+    for (;;) {
+        uint64_t due = sched_us + ticks_us(sched_ticks);
+        uint64_t now = time_us_64();
+        if (now < due) {
+            /* Core 0's own alarm: sleeping here interrupts nothing. */
+            sleep_until(from_us_since_boot(due));
+        } else if (now > due) {
+            late++;
+            if (now - due > SLIP_US) {
+                slips++;
+                sched_us = now;
+                sched_ticks = 0;
+            }
+        }
+
+        uint32_t t_busy = time_us_32();
+        /* Keys first, so the matrix the guest scans this field is the
+         * one the events describe (CoCo §11.1). */
+        uart_keys(k, m);
+        uint8_t state, code;
+        while (kbd_pop(&state, &code)) keymatrix_event(k, state, code);
+        keymatrix_field(k, m);
+        requests(k, m);
+
+        uint32_t t_run = time_us_32();
+        bool slow = m->tpc == 16u;
+        uint32_t ran = coco3_run_field(m);
+        uint32_t run_us = time_us_32() - t_run;
+        if (slow) hb.slow_ticks += ran;
+        sched_ticks += ran;
+        if (sched_ticks >= COCO3_TICK_HZ) {
+            sched_ticks -= COCO3_TICK_HZ;
+            sched_us += 1000000u;
+        }
+
+        /* The field is whole where FS falls (coco3.h): to core 1, and
+         * the next field into another frame. */
+        if (fi >= 0) pool_publish(fi);
+        fi = pool_claim();
+        coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
+
+        if (!ok_seen && screen_has_ok(m)) {
+            ok_seen = true;
+            uint32_t at = time_us_32();
+            uint64_t t = coco3_ticks(m);
+            log_printf("  boot         : OK at field %lu, %llu.%03llu s of guest, %lu.%03lu s "
+                       "after the guest's power-on, %lu.%03lu s after the board's reset\n",
+                       (unsigned long)m->fields, (unsigned long long)(ticks_us(t) / 1000000u),
+                       (unsigned long long)(ticks_us(t) / 1000u % 1000u),
+                       (unsigned long)((at - power_on_us) / 1000000u),
+                       (unsigned long)((at - power_on_us) / 1000u % 1000u),
+                       (unsigned long)(at / 1000000u), (unsigned long)(at / 1000u % 1000u));
+        }
+
+        hb.run_us += run_us;
+        hb.busy_us += time_us_32() - t_busy;
+
+        now = time_us_64();
+        if (now - hb.us >= HEARTBEAT_US) {
+            uint64_t wall = now - hb.us;
+            uint64_t ticks = coco3_ticks(m) - hb.ticks;
+            uint64_t gus = ticks_us(ticks);
+            uint64_t insns = m->cpu.instructions - hb.insns;
+            uint64_t cyc = m->cpu.cycles - hb.cycles;
+            uint32_t rt1000 = (uint32_t)(gus * 1000u / wall);
+            uint32_t busy1000 = (uint32_t)(hb.busy_us * 1000u / wall);
+            uint32_t guest1000 = (uint32_t)(hb.run_us * 1000u / wall);
+            uint32_t slow1000 = (uint32_t)(hb.slow_ticks * 1000u / (ticks + 1u));
+            uint32_t hpi10 = (uint32_t)(hb.run_us * clk_mhz * 10u / (insns + 1u));
+            uint32_t presents = g_c1.presents - hb.presents;
+            uint32_t rows = g_c1.rows - hb.rows;
+            uint32_t c1_1000 = (uint32_t)((uint64_t)(g_c1.busy_us - hb.present_us) * 1000u / wall);
+            char busy_s[12], guest_s[12], c1_s[12], hpi_s[12];
+            permille(busy_s, sizeof busy_s, busy1000);
+            permille(guest_s, sizeof guest_s, guest1000);
+            permille(c1_s, sizeof c1_s, c1_1000);
+            permille(hpi_s, sizeof hpi_s, hpi10);
+            board_stack_t stk;
+            board_stack_use(&stk);
+            log_printf("  heartbeat    : %lu fields, rt %lu.%03lu, late %lu (+%lu), slips %lu | "
+                       "keys %lu (%lu lost), polls %lu (longest %lu us), i2c errors %lu | "
+                       "undoc %lu, log dropped %u, stacks %lu/%lu %lu/%lu\n",
+                       (unsigned long)m->fields, (unsigned long)(rt1000 / 1000u),
+                       (unsigned long)(rt1000 % 1000u), (unsigned long)late,
+                       (unsigned long)(late - hb.late), (unsigned long)slips,
+                       (unsigned long)g_c1.key_events,
+                       (unsigned long)(kbd_overflows() + k->dropped), (unsigned long)g_c1.polls,
+                       (unsigned long)g_c1.poll_max_us, (unsigned long)sb_error_count(),
+                       (unsigned long)m->cpu.undoc_count, log_dropped(),
+                       (unsigned long)stk.used[0], (unsigned long)stk.size[0],
+                       (unsigned long)stk.used[1], (unsigned long)stk.size[1]);
+            log_printf("  perf         : %s MHz (%lu.%lu%% of ticks at 0.89), %lu MHz, core 0 busy "
+                       "%s%%, guest %s%% of wall, %s host cycles/insn, %llu insns, %llu cycles\n",
+                       slow1000 >= 500u ? "0.89" : "1.79", (unsigned long)(slow1000 / 10u),
+                       (unsigned long)(slow1000 % 10u), (unsigned long)clk_mhz, busy_s, guest_s,
+                       hpi_s, (unsigned long long)insns, (unsigned long long)cyc);
+            log_printf("  present      : %lu presents, %lu rows (%lu a present), core 1 presenting "
+                       "%s%% of wall, last %lu us, max %lu us, frames dropped %lu\n",
+                       (unsigned long)presents, (unsigned long)rows,
+                       (unsigned long)(presents ? rows / presents : 0u), c1_s,
+                       (unsigned long)g_c1.last_us, (unsigned long)g_c1.max_us,
+                       (unsigned long)(g_pool.dropped - hb.dropped));
+            window_start(&hb, m, late);
+        }
+    }
+}

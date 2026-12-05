@@ -1,0 +1,57 @@
+/* handoff.c — what the two cores share (handoff.h). */
+
+#include "handoff.h"
+
+#include "hardware/sync.h"
+
+enum { FREE, FILLING, WAITING, SHOWING };
+
+frame_pool_t g_pool;
+volatile core1_stats_t g_c1;
+boot_report_t g_boot;
+
+static spin_lock_t *s_lock;
+
+void handoff_init(void) {
+    s_lock = spin_lock_init(spin_lock_claim_unused(true));
+    for (unsigned i = 0; i < POOL_FRAMES; i++) g_pool.state[i] = FREE;
+    g_c1.sb_version = -1;
+}
+
+int pool_claim(void) {
+    uint32_t irq = spin_lock_blocking(s_lock);
+    int got = -1;
+    for (unsigned i = 0; i < POOL_FRAMES && got < 0; i++)
+        if (g_pool.state[i] == FREE) got = (int)i;
+    if (got >= 0) g_pool.state[got] = FILLING;
+    spin_unlock(s_lock, irq);
+    return got;
+}
+
+void pool_publish(int i) {
+    uint32_t irq = spin_lock_blocking(s_lock);
+    for (unsigned j = 0; j < POOL_FRAMES; j++) {
+        if (g_pool.state[j] == WAITING) {
+            g_pool.state[j] = FREE;
+            g_pool.dropped++;
+        }
+    }
+    g_pool.state[i] = WAITING;
+    spin_unlock(s_lock, irq);
+}
+
+int pool_take(void) {
+    uint32_t irq = spin_lock_blocking(s_lock);
+    int got = -1;
+    for (unsigned i = 0; i < POOL_FRAMES && got < 0; i++)
+        if (g_pool.state[i] == WAITING) got = (int)i;
+    if (got >= 0) g_pool.state[got] = SHOWING;
+    spin_unlock(s_lock, irq);
+    return got;
+}
+
+void pool_release(int i) {
+    uint32_t irq = spin_lock_blocking(s_lock);
+    g_pool.state[i] = FREE;
+    spin_unlock(s_lock, irq);
+}

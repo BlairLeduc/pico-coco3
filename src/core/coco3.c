@@ -579,17 +579,30 @@ static uint64_t COCO3_HOT1(before_gime)(coco3_t *m) {
 /* ---- the PIAs' pins --------------------------------------------------- */
 
 /* PIA0 port A: the keyboard's rows, low where a pressed key's column is
- * driven low; PA7 the joystick comparator, the sticks centred and the
- * DAC compared as XRoar's coco3.c does (CoCo §11.4). */
-#define JOY_CENTRE 32767u
+ * driven low, and PA7 the joystick comparator (CoCo §11.4): the axis
+ * PIA0's CA2 chooses, of the stick its CB2 chooses, against the DAC,
+ * high when the axis is at the DAC's level or above. A stick's button
+ * pulls its row low whatever the columns: the right's PA0, the left's
+ * PA1. As XRoar has them. Where each control line stands, as XRoar's
+ * PIA has it: an output set by hand drives its level; otherwise the A
+ * side reads high, having pull-ups, and the B side low (CoCo §10, §18). */
+static bool ca2_level(const mc6821_port_t *a) {
+    return (a->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(a) : true;
+}
+
+static bool cb2_level(const mc6821_port_t *b) {
+    return (b->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(b) : false;
+}
 
 static uint8_t pia0a_pins(coco3_t *m) {
     uint8_t cols_low = (uint8_t)~mc6821_out(&m->pia0.b);
     uint8_t rows = 0x7Fu;
     for (unsigned c = 0; c < COCO3_KEY_COLS; c++)
         if (cols_low & (1u << c)) rows &= (uint8_t)~m->keys[c];
+    rows &= (uint8_t)~(m->joy_buttons & 3u);
+    unsigned stick = cb2_level(&m->pia0.b), axis = ca2_level(&m->pia0.a);
     unsigned dac = (((unsigned)mc6821_out(&m->pia1.a) & 0xFCu) | 2u) << 8;
-    return (uint8_t)(rows | (JOY_CENTRE >= dac ? 0x80u : 0u));
+    return (uint8_t)(rows | (m->joy_axis[stick][axis] >= dac ? 0x80u : 0u));
 }
 
 /* Port B has no pull-ups: an input nothing drives reads low. The CoCo
@@ -601,17 +614,6 @@ static uint8_t pia0b_pins(const coco3_t *m) {
 }
 
 /* ---- the sound bus's level, for PB1 ---------------------------------- */
-
-/* Where each control line stands, as XRoar's PIA has it: an output set by
- * hand drives its level; otherwise the A side reads high, having pull-ups,
- * and the B side low (CoCo §10, §18). */
-static bool ca2_level(const mc6821_port_t *a) {
-    return (a->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(a) : true;
-}
-
-static bool cb2_level(const mc6821_port_t *b) {
-    return (b->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(b) : false;
-}
 
 /* The bus's level by source and by the single bit: pico-coco's model of
  * XRoar's measured voltages, in hundredths of a volt (CoCo §10, §18: low),
@@ -756,6 +758,19 @@ void COCO3_HOT1(coco3_slow_write)(coco3_t *m, uint16_t a, uint8_t v) {
 
 /* ---- the machine ------------------------------------------------------ */
 
+/* CRC $B4C88D6C, as XRoar and MAME know it; checked against the owner's
+ * image by test_sha1. */
+const uint8_t coco3_rom_sha1[20] = {
+    0xe0, 0xd8, 0x29, 0x53, 0xfb, 0x6f, 0xd0, 0x37, 0x68, 0x60,
+    0x49, 0x33, 0xdf, 0x1c, 0xe8, 0xbc, 0x51, 0xfc, 0x42, 0x7d,
+};
+
+static void joysticks_centre(coco3_t *m) {
+    for (unsigned s = 0; s < COCO3_JOYSTICKS; s++)
+        m->joy_axis[s][0] = m->joy_axis[s][1] = COCO3_JOY_CENTRE;
+    m->joy_buttons = 0;
+}
+
 void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     memset(m, 0, sizeof *m);
     m->cfg = *cfg;
@@ -763,6 +778,7 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     m->ram_mask = (cfg->ram_k >= 512u ? COCO3_RAM_MAX : COCO3_RAM_SMALL) - 1u;
     m->tpc = 16u;
     m->field_lines = COCO3_FIELD_LINES;
+    joysticks_centre(m);
     mc6809_init(&m->cpu);
     map(m);
 }
@@ -821,6 +837,7 @@ void coco3_reset(coco3_t *m) {
 void coco3_power_on(coco3_t *m) {
     memset(m->ram, 0, (size_t)m->ram_mask + 1u);   /* XRoar's -ram-init clear */
     memset(m->keys, 0, sizeof m->keys);
+    joysticks_centre(m);
     memset(m->gime.mmu, 0, sizeof m->gime.mmu);
     mc6809_init(&m->cpu);
     if (m->cfg.cpu == COCO3_CPU_6309) {
@@ -917,6 +934,37 @@ void coco3_key_set(coco3_t *m, int row, int col, bool down) {
     if (down) m->keys[col] |= (uint8_t)(1u << row);
     else      m->keys[col] &= (uint8_t)~(1u << row);
     il1_update(m, coco3_ticks(m));
+}
+
+void coco3_keys_set(coco3_t *m, const uint8_t keys[COCO3_KEY_COLS]) {
+    memcpy(m->keys, keys, sizeof m->keys);
+    il1_update(m, coco3_ticks(m));
+}
+
+void coco3_joystick_set(coco3_t *m, unsigned stick, int x, int y, bool fire) {
+    if (stick >= COCO3_JOYSTICKS) return;
+    m->joy_axis[stick][0] = x < 0 ? 0u : x > 0 ? 65535u : COCO3_JOY_CENTRE;
+    m->joy_axis[stick][1] = y < 0 ? 0u : y > 0 ? 65535u : COCO3_JOY_CENTRE;
+    if (fire) m->joy_buttons |= (uint8_t)(1u << stick);
+    else      m->joy_buttons &= (uint8_t)~(1u << stick);
+    il1_update(m, coco3_ticks(m));
+}
+
+/* JOYSTK reads place p when the axis is at or above the DAC's level for
+ * p, (p << 10) | 512 (pia0a_pins), and below p + 1's: p << 10 | 1023 is
+ * the middle of that step. */
+_Static_assert(COCO3_JOY_CENTRE == ((31u << 10) | 1023u), "the centre is place 31's middle");
+_Static_assert(COCO3_JOY_PLACES == 64u, "JOYSTK's six bits");
+
+void coco3_joystick_put(coco3_t *m, unsigned stick, unsigned axis, unsigned place) {
+    if (stick >= COCO3_JOYSTICKS || axis > 1u) return;
+    if (place >= COCO3_JOY_PLACES) place = COCO3_JOY_PLACES - 1u;
+    m->joy_axis[stick][axis] = (uint16_t)((place << 10) | 1023u);
+}
+
+unsigned coco3_joystick_place(const coco3_t *m, unsigned stick, unsigned axis) {
+    if (stick >= COCO3_JOYSTICKS || axis > 1u) return 0;
+    return m->joy_axis[stick][axis] >> 10;
 }
 
 void coco3_copy(coco3_t *dst, const coco3_t *src) {
