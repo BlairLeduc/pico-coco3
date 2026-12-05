@@ -4,6 +4,49 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M3: the GIME's interrupts and timer
+
+On branch `claude/m3-gime-irq-1796436715`, 2026-12-05 (`design.md` §6).
+**Built and checked on the host, in a cloud container. No device step:
+the board's turn is M5.**
+
+- `src/core/gime.c`: IRQENR and FIRQENR, the requests latched where
+  enabled, $FF92 and $FF93 read and cleared, a source enabled while
+  asserted latched at once, the snoop of PIA1 at $FF22. `src/core/coco3.c`:
+  the GIME's IRQ and FIRQ beside the PIAs'; the timer at line rate and
+  at 3.58 MHz; HBORD; XRoar's vertical count, which times FS and VBORD;
+  EI1 from the keyboard's rows; the GIME's register accesses at the start
+  of their cycle; the timer RESET leaves.
+- `test_irq`: the timer's periods at line rate (5 and 6, the control that
+  fixes the offset at two) and with TINS (forty periods of 100), $FF95
+  alone taken at the next reload, a zero count stopping it; HBORD at 759,
+  825 in a 640-wide mode and 759 again in the CoCo modes; VBORD's line in
+  192, 225 and 199 lines, at 50 Hz and in the CoCo modes, and none for
+  LPF's third choice; a write in mid-line keeping that line's points; a
+  shorter border written late taking effect from the next line; $FF92's
+  read and clear, disabled sources, TMR on a zero count; EI1 from a key
+  in a driven column and not from one in another, as an edge, and
+  latched when enabled with the key held; the CPU's FIRQ and IRQ from the
+  timer, gated by FEN and IEN; the timer after RESET.
+- `tools/trace/synth-rom.py`: eight settings of the interrupts, one every
+  eight changes of speed, with handlers that acknowledge the GIME on IRQ
+  and FIRQ.
+
+**Checked, 2026-12-05, in a cloud container**: all twelve host tests
+pass, `test_boot` skipping for want of the ROM; strict C11 builds of the
+new code; the firmware's UART0 build is clean. `trace-coco3.sh -synth`
+agrees with XRoar for 600 fields (2,428,974 instructions, each setting
+taken three times), on the HD6309 and in 128 KB. Planted bugs, one at a
+time: a timer offset of one, HBORD at 759 in the 640-wide modes, six
+lines of sync, no latch on enabling, $FF92's read not clearing, no GIME
+FIRQ (`test_irq`, the trace); RESET's timer from zero, the lines' points
+taken by the mode now, the border's skipped lines not stepped
+(`test_irq`); EI1 sampled a cycle late, the GIME's accesses at the end of
+their cycle (the trace alone).
+
+**Not checked:** the GIME's picture (M4); the serial input, EI2, and the
+cartridge's, EI0, which nothing drives yet; anything on the board.
+
 ## M2: 128 KB, the MMU and the ROM
 
 On branch `claude/m2-gime-mmu-1796430799`, 2026-12-05 (`design.md` §6).

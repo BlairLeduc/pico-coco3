@@ -312,6 +312,39 @@ the task switch, the constant page, the speed and HS's two edges
 pico-coco's: PIA1 PB1 reads the sound bus back as pico-coco's model has
 it, which Super Extended BASIC tests at boot.
 
+**M3, the GIME's interrupts and timer** (item 4, 2026-12-05; record in
+`docs/milestones.md`). `gime.c` gains IRQENR and FIRQENR: each of the six
+sources (TMR, HBORD, VBORD and the EI lines) is latched where its
+register enables it, a read of $FF92 or $FF93 returns that side's
+requests under the bus's top bits and clears them, a write drops the
+requests it disables and latches at once a source it newly enables that
+is asserted then (the timer at zero, an EI line high), and INIT0's IEN
+and FEN gate the GIME's IRQ onto the CPU's IRQ beside PIA0, its FIRQ
+onto FIRQ beside PIA1. `coco3.c` times them lazily, as it does HS: the
+timer reaches zero n + 2 counts after $FF94 is written, the 1986 part's
+offset, counting HS's falls or with TINS the 3.58 MHz clock, and reloads
+from $FF94-$FF95 as they are each time, so $FF95 alone takes effect at
+the next reload; HBORD at the end of the active area, 759 ticks into
+the line or 825 in the 640-wide modes, by the mode at the line's
+vertical-border point; VBORD by XRoar's vertical count, which steps at
+each line's vertical-border point and now times FS too: seven lines of
+sync from FS's fall, FS rising on the fourth, then the top border (36
+lines, 34, 19, or 63, 59, 46 at 50 Hz, by LPF; 36 or 63 in the CoCo 1/2's
+modes; none for LPF's third choice), by the mode as each line steps, then
+the active area latched at the fall (192, 199, 225), VBORD, and no border
+again until the mode is written. EI1 is high while a row of PIA0 port A
+is low. Two cycle facts from the trace: the GIME's register accesses
+fall as their cycle begins, before that cycle's events (XRoar's
+`tcc1014_mem_cycle` runs ahead of `cpu_cycle`), so a write that starts
+the timer misses a line beginning in its own cycle; and the GIME samples
+the EI lines there too, so an edge from a PIA write reaches the CPU a
+cycle later. RESET writes $FF94 zero before $FF95 and so leaves the
+timer to run once more from $FF95's old value; and FS now rises four
+lines after RESET, where M2 left it low to the next fall. XRoar keeps
+the GIME's pending line events across RESET, which this core does not
+model. Held by `test_irq`, each rule beside a control, and by
+`synth-rom.py`'s eight settings of the interrupts in the trace diff.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -336,3 +369,8 @@ the host harness) before it becomes a constant:
 | The GIME's line and field: 912 ticks, HS low 80, FS at the vertical-border point (225 ticks in the CoCo modes, text), 263 lines or 314 with H50, the lines starting 10 ticks after RESET | XRoar 1.13's 1986 TCC1014, followed (M2) and traced through the boot; XRoar measured them on real parts. The 1987 GIME differs (HS 72) and is not modelled | Medium |
 | Super Extended BASIC reads PIA1 PB1, the single bit's feedback, at boot | The trace diff diverged there until PB1 followed pico-coco's sound model (M2, 2026-12-05) | High |
 | XRoar's HD6309 powers on with D, X, Y, U, S, W and V all ones | XRoar's hd6309.c, followed for the trace (M2); XRoar notes it is not tested | Low |
+| The GIME's interrupts: six sources latched where enabled, $FF92 and $FF93 read and clear them, a source enabled while asserted latched at once, IEN and FEN gating the outputs | XRoar 1.13's TCC1014, followed (M3) and held by the stand-in's trace, 2026-12-05. Not checked against Tandy's documentation or a real part | Medium |
+| The GIME's timer: zero n + 2 counts after $FF94 is written on the 1986 part (n + 1 on the 1987), at line rate on HS's fall or every 4 ticks with TINS, reloading from the registers each time | XRoar 1.13, whose offsets cite measurements of real parts (its [sockgime] note); followed (M3) | Medium |
+| RESET leaves the timer running once from $FF95's old value | An effect of the order XRoar's reset writes the registers in, followed so the trace agrees across a RESET (M3); likely not the chip | Low |
+| HBORD at 759 or 825 ticks; VBORD after seven lines of sync, the top border and the active area, the borders 36, 34, 19 lines (63, 59, 46 at 50 Hz) by LPF | XRoar 1.13's tables, which it says it measured; followed (M3) | Medium |
+| The GIME's register accesses fall at the start of their cycle, before its events and before its lines reach the CPU; EI edges are sampled there | XRoar's order of `tcc1014_mem_cycle` then `cpu_cycle`; the stand-in's trace diverged by a line of the timer until it was followed (M3, 2026-12-05) | Medium |
