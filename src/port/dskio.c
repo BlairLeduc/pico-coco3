@@ -25,7 +25,8 @@ static struct {
     bool       protect;
 } s_drive[COCO3_DISK_DRIVES];
 
-static uint32_t s_got, s_put, s_lost;
+/* Counted on core 1, read by core 0's heartbeat. */
+static volatile uint32_t s_got, s_put, s_lost;
 
 /* One side of a track's sectors, in transit between the file and the
  * controller's raw track (mfmdisk.h). */
@@ -71,9 +72,12 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
     if (drive >= COCO3_DISK_DRIVES) return "NO SUCH DRIVE";
     settle_drive(m, drive);
     s_drive[drive].path[0] = 0;
+    s_drive[drive].protect = false;
     if (m) coco3_disk_eject(m, drive);
     if (!path || !path[0]) return NULL;
-    if (strlen(path) >= COCO3_PATH_MAX - sizeof DSKIO_DIR) return "NAME TOO LONG";
+    /* A bare name takes DSKIO_DIR and a slash in front (full_path). */
+    size_t room = path[0] == '/' ? COCO3_PATH_MAX : COCO3_PATH_MAX - sizeof DSKIO_DIR;
+    if (strlen(path) >= room) return "NAME TOO LONG";
 
     char full[COCO3_PATH_MAX];
     full_path(path, full);
@@ -106,7 +110,7 @@ const char *dskio_inserted(unsigned drive) {
 }
 
 bool dskio_protected(unsigned drive) {
-    return drive < COCO3_DISK_DRIVES && s_drive[drive].protect;
+    return drive < COCO3_DISK_DRIVES && s_drive[drive].path[0] && s_drive[drive].protect;
 }
 
 void dskio_attach(coco3_t *m) {
