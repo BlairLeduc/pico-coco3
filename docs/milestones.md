@@ -45,8 +45,21 @@ foreground. The four test cards, looked at: 320x225 in 16 colours,
 80 columns with attributes, the CoCo 1/2's text and semigraphics, and
 640x192 stripes averaged.
 
+**Checked, 2026-12-05, on the owner's Mac** through a session there, at
+7d331a6: all fourteen host tests pass, `test_boot`, both CPU oracles and
+`test_video_oracle` (162 scenes) among them. `coco3-shot` on VCC+'s
+clean image, looked at: the boot screen (32x16 text, the banner, OK and
+the cursor, in a black border); `WIDTH 40` legible; `WIDTH 80` readable
+but soft, as averaging pairs makes it; `HSCREEN 2` with `HCLS 1` and an
+`HCIRCLE` drawn round. That run lost the first key after an ENTER while
+BASIC took in a long line, a fault of the tool's typing, since fixed.
+The picture sits 36 lines below the end of the sync and 28 above the
+next field's, the GIME's own geometry; centring it on the panel is the
+presenter's (M5).
+
 **Not checked:** a register written in mid-line (not split, design.md
-§6 M4); the composite monitor; anything on the board. The firmware does
+§6 M4); BASIC's `RGB` command changed no colour seen in `WIDTH 40`, not
+yet compared with XRoar; the composite monitor; anything on the board. The firmware does
 not yet give the core a frame, so it draws nothing.
 
 ## M3: the GIME's interrupts and timer
