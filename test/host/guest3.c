@@ -1,0 +1,81 @@
+/* guest3.c — a real CoCo 3 on the host (guest3.h). */
+
+#include "guest3.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+uint32_t guest3_crc32(const uint8_t *p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(c & 1u));
+    }
+    return ~c;
+}
+
+const uint8_t *guest3_find_rom(const char **dir) {
+    static uint8_t img[COCO3_ROM_SIZE];
+    static bool found;
+    static char where[1024];
+    const char *d = getenv("PICO_COCO3_ROMS");
+    if (!d || !*d) d = PICO_COCO3_SOURCE_DIR "/roms";
+    snprintf(where, sizeof where, "%s", d);
+    if (dir) *dir = where;
+    if (found) return img;
+    DIR *dp = opendir(where);
+    if (!dp) return NULL;
+    struct dirent *e;
+    while (!found && (e = readdir(dp)) != NULL) {
+        char path[2048];
+        snprintf(path, sizeof path, "%s/%s", where, e->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        uint8_t buf[COCO3_ROM_SIZE + 3];
+        size_t n = fread(buf, 1, sizeof buf, f);
+        fclose(f);
+        /* The image alone, or after a two-byte header, as some tools
+         * write it (the owner's copy has $00 $80 first). */
+        size_t skip = n == COCO3_ROM_SIZE + 2u ? 2u : 0u;
+        if (n - skip == COCO3_ROM_SIZE && guest3_crc32(buf + skip, COCO3_ROM_SIZE) == GUEST3_ROM_CRC) {
+            memcpy(img, buf + skip, COCO3_ROM_SIZE);
+            found = true;
+        }
+    }
+    closedir(dp);
+    return found ? img : NULL;
+}
+
+void guest3_build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom) {
+    coco3_config_t cfg;
+    coco3_config_default(&cfg);
+    cfg.ram_k = ram_k;
+    cfg.cpu = cpu;
+    coco3_init(&g->m, &cfg, g->ram);
+    coco3_load_rom(&g->m, rom, COCO3_ROM_SIZE);   /* load, then power on */
+    coco3_power_on(&g->m);
+}
+
+const char *guest3_row(const coco3_t *m, int r) {
+    static char row[33];
+    for (int c = 0; c < 32; c++) {
+        int32_t i = coco3_ram_index(m, (uint16_t)(0x0400 + r * 32 + c));
+        uint8_t v = i < 0 ? 0x60u : m->ram[i];
+        uint8_t ch = v & 0x3Fu;
+        ch = ch < 0x20u ? (uint8_t)(ch + 0x40u) : ch;   /* VDG to ASCII */
+        row[c] = (v & 0x80u) ? '#' : (char)ch;
+    }
+    row[32] = 0;
+    return row;
+}
+
+bool guest3_boot(guest3_t *g, unsigned max) {
+    for (unsigned f = 0; f < max; f++) {
+        coco3_run_field(&g->m);
+        for (int r = 0; r < 16; r++)
+            if (!strncmp(guest3_row(&g->m, r), "OK", 2)) return true;
+    }
+    return false;
+}

@@ -8,6 +8,8 @@ set(PICO_COCO3_HOST_TESTS
     test_hd6309_behaviour
     test_bench
     test_mc6821
+    test_gime
+    test_machine
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})
@@ -19,6 +21,15 @@ foreach(t ${PICO_COCO3_HOST_TESTS})
     add_test(NAME ${t} COMMAND ${t})
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+
+# The tests on the owner's ROM, found by test/host/guest3.c.
+add_executable(test_boot test_boot.c guest3.c)
+target_link_libraries(test_boot PRIVATE pico_coco3_core)
+target_include_directories(test_boot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_boot PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_boot PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_boot COMMAND test_boot)
+set_tests_properties(test_boot PROPERTIES SKIP_RETURN_CODE 77)
 
 # The bench's library brings the slow path, which the CPU tests define
 # for themselves, so only test_bench links it.

@@ -12,7 +12,7 @@
 # the checkout itself, so CMake needs only the checkout: re-run cmake
 # after this script to turn its skip into a test. The headless build is
 # for M3's trace diff and M4's pictures, got building in M1 so it is ready
-# (EL §11.4). It needs autoconf, automake and pkg-config.
+# (EL §11.4). It needs autoconf, automake, pkg-config and xxd; the manual (makeinfo) is not built.
 #
 # The upstream server speaks only git's dumb HTTP protocol, so the clone
 # is whole, not shallow (about 15 s). XROAR_UPSTREAM names another clone
@@ -57,6 +57,12 @@ cd "$build"
     --without-coreaudio --without-jack --without-pulse --without-alsa --without-oss \
     --without-sndfile --without-libpng --without-zlib \
     --enable-trace > configure.log 2>&1 || { tail -20 configure.log >&2; exit 1; }
-make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" > make.log 2>&1 || { tail -20 make.log >&2; exit 1; }
+# XRoar's rule runs `xxd -i` on the ROM's path as given, and an
+# out-of-tree build gives it an absolute one, which names the array after
+# that path; make the file from inside the checkout instead, so the array
+# is bsdos_bsdos_rom as rom.c expects.
+mkdir -p src/bsdos
+(cd "$src/src" && xxd -i bsdos/bsdos.rom) > src/bsdos/bsdos.c
+make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" SUBDIRS="portalib src" > make.log 2>&1 || { tail -20 make.log >&2; exit 1; }
 "$build/src/xroar" -help > /dev/null
 echo "xroar: built $build/src/xroar"

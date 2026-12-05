@@ -13,18 +13,20 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M1, the HD6309, 2026-12-04** (`docs/design.md` §6,
-`docs/milestones.md`): on M0's skeleton (pico-coco's 6809, PIA and bench
-with their tests, the board at 300 MHz with its PSRAM verified, the build
-and CI), `src/core/hd6309.c` builds `mc6809.c` a second time as the
-HD6309, held to XRoar's `hd6309.c` by `test_hd6309_oracle`. No GIME yet.
-Every guest fact in `design.md` is from memory until settled (§7).
+**Status: M2, 128 KB, the MMU and the ROM, 2026-12-05** (`docs/design.md`
+§6, `docs/milestones.md`): on M1's CPU (the MC6809E and the HD6309 from
+one source, each held to XRoar by its oracle), `src/core/gime.c` decodes
+the GIME's MMU and `src/core/coco3.c` is the machine, with the GIME's
+lines and field on the PIAs. Super Extended BASIC boots to OK on the host
+and agrees with XRoar 1.13's coco3 instruction for instruction
+(`tools/trace/trace-coco3.sh`). The GIME's interrupts, timer and picture
+are M3 and M4. Guest facts in `design.md` are from memory until §7 says
+how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
 PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
 1 contending for the XIP cache, so the real presenter's contention is
-measured before 512 KB is planned. The next step is the GIME, stage 3
-(§6).
+measured before 512 KB is planned. Stage 3, the GIME, is under way (§6).
 
 ## The documents
 
@@ -99,6 +101,13 @@ ctest --test-dir build/host --output-on-failure
 # (XROAR_UPSTREAM=https://github.com/stahta01/xroar.git where a proxy
 # refuses XRoar's own server: the commit is pinned and checked)
 tools/trace/build-xroar.sh --checkout-only
+
+# the trace diff (design.md §6 M2): XRoar headless (needs xxd), the host
+# build's coco3-trace, and the ROM in roms/ (COCO3_ROM names a clean image
+# for XRoar); -synth uses a stand-in ROM and needs none
+tools/trace/build-xroar.sh
+tools/trace/trace-coco3.sh -fields 600            # -ram 128, -cpu 6309
+tools/trace/trace-coco3.sh -synth -fields 600
 
 # firmware: the newest SDK and toolchain under ~/.pico-sdk, unless
 # PICO_SDK_PATH names one that exists

@@ -4,6 +4,56 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M2: 128 KB, the MMU and the ROM
+
+On branch `claude/m2-gime-mmu-1796430799`, 2026-12-05 (`design.md` §6).
+**Built and checked on the host, in a cloud container and on the owner's
+Mac. No device step: the board's turn is M5.**
+
+- `src/core/gime.c`: the GIME's registers and decode, from XRoar 1.13's
+  `tcc1014.c`. `src/core/coco3.c`: the machine, its page table over the
+  MMU, RAM the caller's (128 or 512 KB), the 32 KB ROM, the PIAs, PB1's
+  feedback from pico-coco's sound model, and the run loop with the
+  GIME's HS and FS on PIA0. `src/core/bus.c`, the slow path.
+- `tools/trace/coco3-trace.c` and `trace-coco3.sh`, the trace diff
+  against XRoar's coco3 and coco3h, and `trace-diff.py` from pico-coco,
+  now reading the HD6309's lines too. `tools/trace/synth-rom.py`, a
+  stand-in ROM of this project's own. `build-xroar.sh` names XRoar's
+  embedded ROM array as its `rom.c` expects in an out-of-tree build, and
+  skips the manual, which wants makeinfo.
+- `test_gime`: the decode, the registers' writes and RESET, 128 KB's
+  mirroring, the ROM at A & $7FFF, the constant page, a copy's own RAM.
+  `test_machine`: the first FS fall at tick 1,147, fields of 263 lines
+  and 314 with H50, 263 HS flags and one FS interrupt a field at either
+  speed, twice the cycles at double speed, HS's level across every phase
+  of the line, and FS after RESET. `test_boot`: the ROM to OK in 128 and
+  512 KB and on the HD6309, a skip without the image.
+  `test_trace_synth`: the stand-in's trace, where XRoar is built.
+
+**Checked, 2026-12-05, in a cloud container** (as M1's; XRoar 1.13 built
+headless from the GitHub mirror): all eleven host tests pass, `test_boot`
+skipping for want of the ROM; `trace-coco3.sh -synth` agrees with XRoar
+for 600 fields (2,924,833 instructions), and for 300 in 128 KB and on the
+HD6309. The firmware's UART0 build is clean. Planted bugs, one at a time:
+the constant page left to the ROM bits (`test_gime`, the trace); a field
+of 262 lines (`test_machine`, the trace); FS at 221 ticks in text modes
+(`test_machine`, the trace); HS low for 64 ticks (`test_machine`, the
+trace); the double speed from the writing instruction's first cycle (the
+trace alone).
+
+**Checked, 2026-12-05, on the owner's Mac** through a session there, with
+the owner's image (`roms/coco3.rom`, the 32 KB ROM after a two-byte
+header, which `guest3.c` accepts; XRoar given VCC+'s clean copy): all ten
+host tests pass, `test_boot` among them, and both CPU oracles. The boot
+trace first diverged at instruction 49,033, `LDA $FF22`, where XRoar read
+PB1 high; with PB1's feedback it agrees for 600 fields, 2,193,658
+instructions, in 512 KB, in 128 KB and on the HD6309. The screen at the
+end: the banner, OK and the cursor.
+
+**Not checked:** typing through the trace (XRoar's -type breakpoints in
+a ROM BASIC runs from RAM); the cartridge port; the GIME's interrupts,
+timer and picture (M3, M4); anything on the board.
+
 ## M1: the HD6309
 
 On branch `claude/project-thread-97532n`, 2026-12-04 (`design.md` §6).

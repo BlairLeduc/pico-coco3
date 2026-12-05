@@ -16,6 +16,9 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/mc6809.c
     src/core/hd6309.c
     src/core/mc6821.c
+    src/core/gime.c
+    src/core/coco3.c
+    src/core/bus.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -59,6 +62,22 @@ if (PICO_COCO3_HOST)
 
     enable_testing()
     add_subdirectory(test/host)
+
+    # This core's half of the trace diff against XRoar (design.md §6 M2),
+    # run by tools/trace/trace-coco3.sh beside XRoar.
+    add_executable(coco3-trace tools/trace/coco3-trace.c test/host/guest3.c)
+    target_link_libraries(coco3-trace PRIVATE pico_coco3_core)
+    target_include_directories(coco3-trace PRIVATE test/host)
+    target_compile_options(coco3-trace PRIVATE ${PICO_COCO3_WARNINGS})
+    target_compile_definitions(coco3-trace PRIVATE
+        PICO_COCO3_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+    # The trace diff on synth-rom.py's stand-in ROM, which needs no image
+    # of the owner's: a test where XRoar is built headless in out/xroar
+    # (tools/trace/build-xroar.sh), a skip where it is not.
+    add_test(NAME test_trace_synth
+        COMMAND sh -c "[ -x '${CMAKE_CURRENT_SOURCE_DIR}/out/xroar/src/xroar' ] || { echo 'SKIP: no headless XRoar in out/xroar'; exit 77; }; COCO3_TRACE='$<TARGET_FILE:coco3-trace>' '${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/trace-coco3.sh' -synth -fields 120 && COCO3_TRACE='$<TARGET_FILE:coco3-trace>' '${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/trace-coco3.sh' -synth -cpu 6309 -ram 128 -fields 60")
+    set_tests_properties(test_trace_synth PROPERTIES SKIP_RETURN_CODE 77)
 else()
     # One image for the owner's Pimoroni Pico Plus 2 and Plus 2 W: both
     # RP2350B, 16 MB of flash and 8 MB of PSRAM on CS1 at GPIO 47, which
