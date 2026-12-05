@@ -58,7 +58,8 @@ bool dskio_list(const char *path, dirlist_t *l) {
     static FILINFO fi;
     dirlist_clear(l);
     if (f_opendir(&dir, path) != FR_OK) return false;
-    while (f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
+    FRESULT fr;
+    while ((fr = f_readdir(&dir, &fi)) == FR_OK && fi.fname[0]) {
         if (fi.fname[0] == '.' || (fi.fattrib & (AM_HID | AM_SYS))) continue;
         bool folder = (fi.fattrib & AM_DIR) != 0;
         if (!folder && !is_disk(fi.fname)) continue;
@@ -68,6 +69,11 @@ bool dskio_list(const char *path, dirlist_t *l) {
                           (uint32_t)fi.fsize);
     }
     f_closedir(&dir);
+    /* A read that fails part-way is not shown as the whole folder. */
+    if (fr != FR_OK) {
+        dirlist_clear(l);
+        return false;
+    }
     dirlist_sort(l);
     return true;
 }
