@@ -55,17 +55,43 @@ typedef struct {
 
 extern volatile core1_stats_t g_c1;
 
-/* The ROM off the card, left by core 1 before g_c1.ready. */
+/* The ROMs off the card, left by core 1 before g_c1.ready. They are
+ * read into the pool's first frame, which nothing uses until the guest
+ * starts, and main copies them into the machine before then: 40 KB of
+ * SRAM that the 128 KB control build needs (design.md §6 M7). */
 typedef struct {
     roms_report_t report;
-    uint8_t       rom[COCO3_ROM_SIZE];
+    uint8_t      *rom;          /* COCO3_ROM_SIZE, in g_pool.buf[0]       */
+    uint8_t      *disk_rom;     /* COCO3_DISK_ROM_SIZE, after it          */
+    unsigned      disks_in;   /* the boot's disks put in (dskio_boot)      */
     uint32_t      ready_us;
 } boot_report_t;
 
 extern boot_report_t g_boot;
 
+/* Core 0, once the ROMs are in the machine: the frame they were read
+ * into cleared, as .bss left it. The first field's frame is published
+ * part-filled, and its unfilled lines must read as nothing, not as ROM
+ * (core 1 faulted in panel_plan on them, 2026-12-05). */
+void handoff_boot_done(void);
+
 /* How core 1 draws 640-wide lines (panel.h's PANEL_ views): core 0's
  * Alt+V or the UART's GS steps it, core 1 takes it before a present. */
 extern volatile uint8_t g_view;
+
+/* A track for the disk controller (dskio.h, design.md §6 M7): core 0,
+ * between two fields, names its machine and sets `pending`, and waits;
+ * core 1 serves the request and clears it. While it is set the machine
+ * is core 1's. The counts and times are core 1's. */
+struct coco3_s;
+typedef struct {
+    struct coco3_s *m;
+    bool     pending;
+    bool     ok;
+    uint32_t serves, failed;
+    uint32_t last_us, max_us;
+} disk_job_t;
+
+extern volatile disk_job_t g_disk;
 
 #endif /* PICO_COCO3_HANDOFF_H */

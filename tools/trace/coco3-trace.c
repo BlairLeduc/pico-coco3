@@ -1,9 +1,12 @@
 /* coco3-trace.c — this core's half of the trace diff against XRoar
  * (CoCo §15.2, EL §11.4, design.md §6 M2).
  *
- *   coco3-trace [-ram 128|512] [-cpu 6309] [-fields N] [-rom FILE] > ours.trace
+ *   coco3-trace [-ram 128|512] [-cpu 6309] [-fields N] [-rom FILE]
+ *               [-cart rsdos] > ours.trace
  *
  * -rom runs another 32 KB image instead, such as synth-rom.py's.
+ * -cart rsdos fits the RS-DOS controller, Disk BASIC 1.1 from roms/ by
+ * its SHA-1, with no disk in a drive (design.md §6 M7).
  * Boots a CoCo 3 on the owner's ROM (found as test/host/guest3.c finds
  * it) and prints a line after each instruction: its address and every
  * register after it, in the form XRoar's -trace prints, so that
@@ -41,14 +44,17 @@ int main(int argc, char **argv) {
     unsigned ram_k = 512, fields = 300;
     coco3_cpu_t cpu = COCO3_CPU_6809;
     const char *rom_file = NULL;
+    bool rsdos = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-fields") && i + 1 < argc) fields = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-rom") && i + 1 < argc) rom_file = argv[++i];
+        else if (!strcmp(argv[i], "-cart") && i + 1 < argc && !strcmp(argv[i + 1], "rsdos"))
+            rsdos = true, i++;
         else if (!strcmp(argv[i], "-cpu") && i + 1 < argc)
             cpu = !strcmp(argv[++i], "6309") ? COCO3_CPU_6309 : COCO3_CPU_6809;
         else {
-            fprintf(stderr, "usage: %s [-ram 128|512] [-cpu 6809|6309] [-fields N] [-rom FILE]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-ram 128|512] [-cpu 6809|6309] [-fields N] [-rom FILE] [-cart rsdos]\n", argv[0]);
             return 2;
         }
     }
@@ -72,7 +78,12 @@ int main(int argc, char **argv) {
                 GUEST3_ROM_CRC, dir);
         return 1;
     }
-    guest3_build(&g, ram_k, cpu, rom);
+    const uint8_t *disk = NULL;
+    if (rsdos && !(disk = guest3_find_disk_rom())) {
+        fprintf(stderr, "coco3-trace: no Disk BASIC 1.1 in %s\n", dir);
+        return 1;
+    }
+    guest3_build_disk(&g, ram_k, cpu, rom, disk);
     last_pc = g.m.cpu.pc;
     last_insns = g.m.cpu.instructions;
     g.m.step_hook = hook;

@@ -446,6 +446,55 @@ same field, and core 0 is within a point of the SRAM control in every
 workload but HSCREEN 2's drawing, 6 points over. The settings that will
 choose 128 or 512 KB at run time are the menu's milestone.
 
+**Stage 4, cut** (item 8; the owner agreed the cut, 2026-12-05). Three
+milestones, each its own branch and pull request (D14):
+
+- **M7, the cartridge port and the disk.** pico-coco's `cart.h`, its
+  RS-DOS controller (the WD1793, the latch, JVC and DSK images) and
+  their tests, wired to the GIME's decode: CTS for the cartridge's ROM,
+  SCS, NMI and HALT. The CART line (PIA1 CB1 and the GIME's EI0) comes
+  with the first cartridge that drives it, a ROM's autostart.
+  Disk Extended BASIC held to XRoar's trace on the host, then booting
+  and using a disk on the board, its tracks served from the card with
+  the guest parked (CoCo §12.4).
+- **M8, sound, the menu and settings.** The sound bus to the speaker,
+  with core 1's refill deadline; `coco3.ini`, written through `.new`
+  and a rename (D10); and the menu, which chooses at run time the RAM,
+  the CPU and the disks in each drive. Without it no disk can be changed
+  on the board, so it comes before OS-9 is run there.
+- **M9, NitrOS-9 Level 2** from disk, on the MC6809 and the HD6309: the
+  working set that spreads over the whole 512 KB map, so the PSRAM's
+  real test (M6 left it unchecked), with core 0's load measured again
+  against the 60 % goal.
+
+Each copies only what it needs from pico-coco, with its tests, as M0
+did. The other cartridges (the Multi-Pak, the Orchestra-90, the
+Speech/Sound Cartridge, the RS-232 pak, the SmartWatch), the tape and
+snapshots are not yet placed.
+
+**M7, the cartridge port and the disk** (2026-12-05; record in
+`docs/milestones.md`). `cart.h` is pico-coco's cut to one slot and two
+kinds, empty and the RS-DOS controller, numbered as pico-coco numbers
+them; `rsdos.c`, `wd1793.c`, `mfmdisk.c` and `jvc.c` come across
+unchanged but for the names, the drives' sounds left for M8. The GIME
+decodes the port as XRoar 1.13's `tcc1014.c` does: CTS where `gime.h`
+already said (banks $3E-$3F, or $3C-$3F with MC1 and MC0), read fast
+from the pool through the page table; SCS at $FF50-$FF5F always and at
+$FF40-$FF4F only with INIT0's MC2, which Super Extended BASIC sets. The
+pool is 16 KB, Disk BASIC's 8 KB and any 16 KB cartridge: 32 KB did not
+leave the 128 KB control build room in SRAM, and the cartridge's A14,
+which XRoar inverts, matters only to a 32 KB image, so it is not
+modelled. With Disk BASIC 1.1 the CoCo 3 boots to DISK EXTENDED COLOR
+BASIC 2.1 (Super Extended BASIC's patches over it), held instruction for
+instruction to XRoar's coco3 with its RS-DOS cartridge and no disk for
+600 fields (`trace-coco3.sh -cart rsdos`). On the board the controller
+is fitted whenever Disk BASIC 1.1 is in `/coco/roms/` (its SHA-1, as
+XRoar fits a DOS by default), and the disks go in at boot from
+`/coco/coco3.ini`'s `boot_disk` to `boot_disk3`, pico-coco's keys, read
+and never written until M8's settings. A track is served by core 1
+between two fields while core 0 waits, guest time stopped, and the
+pacing starts again after it (`dskio.c`, CoCo §12.4).
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -481,3 +530,5 @@ the host harness) before it becomes a constant:
 | The CoCo 3's ALT, CTRL, F1 and F2 at row 6, columns 3 to 6 of the matrix | XRoar's `dkbd.h`, scan codes $33-$36 as row × 8 + column; followed (M5). Not checked against a schematic | Medium |
 | The PicoCalc's panel has its stripes in RGB order | The owner's close-up photographs of the Plus 2 W's panel, 2026-12-05: red, green, blue from the left across the glass and at its edge, and text crisp by the RGB filter where BGR fringed (M5) | High |
 | pico-coco's key replay timings suit Super Extended BASIC | Taken from pico-coco unchanged (M5); typing over the UART works, not swept here | Low |
+| The GIME puts $FF40-$FF4F on SCS only with INIT0's MC2, $FF50-$FF5F always | XRoar 1.13's `tcc1014.c`, read 2026-12-05; Super Extended BASIC sets MC2, so the trace does not settle the other case | Medium |
+| Disk BASIC 1.1, the CoCo 1/2's, is the CoCo 3's disk ROM, patched by Super Extended BASIC to 2.1 | Settled 2026-12-05 by the real ROMs executed on the host, held to XRoar for 600 fields, and on the board | High |

@@ -16,6 +16,7 @@
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 
+#include "dskio.h"
 #include "handoff.h"
 #include "kbd.h"
 #include "lcd.h"
@@ -23,6 +24,7 @@
 #include "panel.h"
 #include "roms.h"
 #include "southbridge.h"
+#include "storage.h"
 
 /* Keyboard polls (hardware-notes.md §6.1; CoCo §11.1); the poll also
  * feeds the MCU's 2.5 s bus watchdog. */
@@ -114,9 +116,13 @@ void core1_main(void) {
     g_c1.lcd_us = time_us_32() - t0;
     panel_init(&s_panel);
 
-    /* 3. The ROM. */
-    roms_load(g_boot.rom, &g_boot.report);
+    /* 3. The ROMs, and with Disk BASIC the boot's disks (dskio.h). */
+    roms_load(g_boot.rom, g_boot.disk_rom, &g_boot.report);
     if (g_boot.report.state != ROMS_FOUND) rom_page(&g_boot.report);
+    if (g_boot.report.state == ROMS_FOUND && g_boot.report.disk_found && storage_mount() == 0) {
+        g_boot.disks_in = dskio_boot();
+        storage_unmount();
+    }
 
     g_boot.ready_us = time_us_32();
     __dmb();
@@ -143,6 +149,20 @@ void core1_main(void) {
             g_c1.busy_us += us;
             g_c1.last_us = us;
             if (us > g_c1.max_us) g_c1.max_us = us;
+        }
+
+        /* A track for the controller, with core 0 waiting (handoff.h). */
+        if (g_disk.pending) {
+            __dmb();
+            uint32_t us = 0;
+            bool ok = dskio_serve((coco3_t *)g_disk.m, &us);
+            g_disk.serves++;
+            if (!ok) g_disk.failed++;
+            g_disk.last_us = us;
+            if (us > g_disk.max_us) g_disk.max_us = us;
+            g_disk.ok = ok;
+            __dmb();
+            g_disk.pending = false;
         }
 
         log_pump();

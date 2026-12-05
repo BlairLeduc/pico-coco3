@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "sha1.h"
+
 uint32_t guest3_crc32(const uint8_t *p, size_t n) {
     uint32_t c = 0xFFFFFFFFu;
     for (size_t i = 0; i < n; i++) {
@@ -48,14 +50,57 @@ const uint8_t *guest3_find_rom(const char **dir) {
     return found ? img : NULL;
 }
 
-void guest3_build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom) {
+const uint8_t *guest3_find_disk_rom(void) {
+    static uint8_t img[COCO3_DISK_ROM_SIZE];
+    static bool found;
+    if (found) return img;
+    const char *where;
+    (void)guest3_find_rom(&where);
+    DIR *dp = opendir(where);
+    if (!dp) return NULL;
+    struct dirent *e;
+    while (!found && (e = readdir(dp)) != NULL) {
+        char path[2048];
+        snprintf(path, sizeof path, "%s/%s", where, e->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        uint8_t buf[COCO3_DISK_ROM_SIZE + 1];
+        size_t n = fread(buf, 1, sizeof buf, f);
+        fclose(f);
+        uint8_t h[SHA1_DIGEST_LEN];
+        if (n != COCO3_DISK_ROM_SIZE) continue;
+        sha1(buf, n, h);
+        if (!memcmp(h, coco3_disk_rom_sha1, sizeof h)) {
+            memcpy(img, buf, n);
+            found = true;
+        }
+    }
+    closedir(dp);
+    return found ? img : NULL;
+}
+
+static void build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom,
+                  const uint8_t *disk) {
     coco3_config_t cfg;
     coco3_config_default(&cfg);
     cfg.ram_k = ram_k;
     cfg.cpu = cpu;
+    if (disk) cfg.cart = CART_RSDOS;
     coco3_init(&g->m, &cfg, g->ram);
     coco3_load_rom(&g->m, rom, COCO3_ROM_SIZE);   /* load, then power on */
+    if (disk) coco3_load_cart(&g->m, disk, COCO3_DISK_ROM_SIZE);
     coco3_power_on(&g->m);
+    keymatrix_init(&g->k);
+    g->after_field = NULL;
+}
+
+void guest3_build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom) {
+    build(g, ram_k, cpu, rom, NULL);
+}
+
+void guest3_build_disk(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom,
+                       const uint8_t *disk) {
+    build(g, ram_k, cpu, rom, disk);
 }
 
 const char *guest3_row(const coco3_t *m, int r) {
@@ -71,9 +116,42 @@ const char *guest3_row(const coco3_t *m, int r) {
     return row;
 }
 
+void guest3_fields(guest3_t *g, int n) {
+    for (int i = 0; i < n; i++) {
+        keymatrix_field(&g->k, &g->m);
+        coco3_run_field(&g->m);
+        if (g->after_field) g->after_field(g);
+    }
+}
+
+static bool settle(guest3_t *g, int max) {
+    for (int f = 0; f < max && !keymatrix_idle(&g->k); f++) guest3_fields(g, 1);
+    return keymatrix_idle(&g->k);
+}
+
+void guest3_type(guest3_t *g, const char *s) {
+    for (; *s; s++) {
+        uint8_t ch = (uint8_t)*s;
+        if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch - 'A' + 'a');
+        picocalc_event_t ev[COCO3_KEY_TEXT_EVENTS];
+        unsigned n = keymap_picocalc_text(ch, ev);
+        if (n == 0) fprintf(stderr, "guest3_type: no PicoCalc key for 0x%02X\n", ch);
+        for (unsigned i = 0; i < n; i++) keymatrix_event(&g->k, ev[i].state, ev[i].code);
+        if (!settle(g, 100)) fprintf(stderr, "guest3_type: 0x%02X still held after 100 fields\n", ch);
+    }
+    guest3_fields(g, 10);
+}
+
+int guest3_find_row(const coco3_t *m, const char *s, int from) {
+    for (int r = from; r < 16; r++)
+        if (!strncmp(guest3_row(m, r), s, strlen(s))) return r;
+    return -1;
+}
+
 bool guest3_boot(guest3_t *g, unsigned max) {
     for (unsigned f = 0; f < max; f++) {
         coco3_run_field(&g->m);
+        if (g->after_field) g->after_field(g);
         for (int r = 0; r < 16; r++)
             if (!strncmp(guest3_row(&g->m, r), "OK", 2)) return true;
     }

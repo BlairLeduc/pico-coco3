@@ -15,19 +15,33 @@
 #include <stdint.h>
 
 #include "coco3.h"
+#include "keymatrix.h"
 
 #define GUEST3_ROM_CRC 0xB4C88D6Cu
 
-typedef struct {
+typedef struct guest3_s {
     coco3_t m;
     uint8_t ram[COCO3_RAM_MAX];
+    keymatrix_t k;   /* the keys typed (guest3_type), as the board has it */
+    /* Called after each field of guest3_fields and guest3_boot, when set:
+     * test_disk serves the controller's tracks there, as the board does
+     * at a field boundary. */
+    void (*after_field)(struct guest3_s *g);
 } guest3_t;
 
 /* The ROM, or NULL; *dir is where it looked, for the skip message. */
 const uint8_t *guest3_find_rom(const char **dir);
 
+/* Disk BASIC 1.1's 8 KB (coco3_disk_rom_sha1), found by its SHA-1 in the
+ * same place, or NULL. */
+const uint8_t *guest3_find_disk_rom(void);
+
 /* A CoCo 3 with `ram_k` of RAM and `cpu`, the ROM loaded, powered on. */
 void guest3_build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom);
+
+/* The same with the RS-DOS controller in the port, `disk` its ROM. */
+void guest3_build_disk(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom,
+                       const uint8_t *disk);
 
 /* Row r of the 32-column text screen at $0400 as the CPU maps it now,
  * as ASCII (the VDG's codes, inverse or not). */
@@ -36,6 +50,17 @@ const char *guest3_row(const coco3_t *m, int r);
 /* Fields until "OK" starts a row of that screen, or `max` fields. True
  * if it showed. */
 bool guest3_boot(guest3_t *g, unsigned max);
+
+/* n fields, the held keys given to the machine before each. */
+void guest3_fields(guest3_t *g, int n);
+
+/* Text typed through the PicoCalc's keys and the keyboard's layer, as
+ * pico-coco's guest_type: each character held until the matrix is idle,
+ * then ten fields. */
+void guest3_type(guest3_t *g, const char *s);
+
+/* The first row from `from` whose text starts with s, or -1. */
+int guest3_find_row(const coco3_t *m, const char *s, int from);
 
 uint32_t guest3_crc32(const uint8_t *p, size_t n);
 

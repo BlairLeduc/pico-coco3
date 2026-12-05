@@ -2,6 +2,8 @@
 
 #include "handoff.h"
 
+#include <string.h>
+
 #include "hardware/sync.h"
 
 enum { FREE, FILLING, WAITING, SHOWING };
@@ -10,6 +12,7 @@ frame_pool_t g_pool;
 volatile core1_stats_t g_c1;
 boot_report_t g_boot;
 volatile uint8_t g_view;
+volatile disk_job_t g_disk;
 
 static spin_lock_t *s_lock;
 
@@ -17,7 +20,17 @@ void handoff_init(void) {
     s_lock = spin_lock_init(spin_lock_claim_unused(true));
     for (unsigned i = 0; i < POOL_FRAMES; i++) g_pool.state[i] = FREE;
     g_c1.sb_version = -1;
+    g_boot.rom = (uint8_t *)&g_pool.buf[0];
+    g_boot.disk_rom = g_boot.rom + COCO3_ROM_SIZE;
 }
+
+void handoff_boot_done(void) {
+    memset(&g_pool.buf[0], 0, sizeof g_pool.buf[0]);
+    g_boot.rom = g_boot.disk_rom = NULL;
+}
+
+_Static_assert(sizeof(video_frame_t) >= COCO3_ROM_SIZE + COCO3_DISK_ROM_SIZE,
+               "the ROMs fit a frame until the guest starts");
 
 int pool_claim(void) {
     uint32_t irq = spin_lock_blocking(s_lock);

@@ -1,0 +1,144 @@
+/* rsdos.c — the RS-DOS controller cartridge (rsdos.h). */
+
+#include "rsdos.h"
+
+#include "cart.h"
+#include "coco3.h"
+#include "hot.h"
+
+/* After anything that can move INTRQ, DRQ or the latch: the lines the
+ * cartridge drives, by XRoar's rule (rsdos.h), and the port's onto the
+ * CPU. */
+static void COCO3_HOT1(lines)(coco3_t *m, cart_t *c) {
+    rsdos_t *d = &m->port.dk;
+    bool intrq = d->fdc.intrq;
+    if (intrq != d->intrq) {
+        d->intrq = intrq;
+        if (intrq) {
+            d->halt_enable = false;
+            if (d->latch & DK_DDEN) d->nmi = true;
+        } else {
+            d->nmi = false;
+        }
+    }
+    c->nmi = d->nmi;
+    c->halt = d->halt_enable && !d->fdc.drq;
+    cart_lines(m);
+}
+
+void rsdos_lines(coco3_t *m, cart_t *c) {
+    lines(m, c);
+}
+
+static void latch(coco3_t *m, cart_t *c, uint8_t v, uint64_t now) {
+    rsdos_t *d = &m->port.dk;
+    unsigned drive = 0, side = (v & DK_DS3) ? 1u : 0u;
+    if (v & DK_DS0)      drive = 0;
+    else if (v & DK_DS1) drive = 1;
+    else if (v & DK_DS2) drive = 2;
+    else if (v & DK_DS3) drive = 3, side = 0;   /* then not the side */
+    d->latch = v;
+    wd_select(&d->fdc, drive, side, now);
+    lines(m, c);   /* INTRQ as of now, before the latch's own effects */
+    if ((v & DK_DDEN) && d->intrq) d->nmi = true;
+    d->halt_enable = (v & DK_HALT) && !d->intrq;
+    lines(m, c);
+}
+
+uint8_t COCO3_HOT1(rsdos_read)(coco3_t *m, cart_t *c, uint16_t a, uint8_t bus, uint64_t now) {
+    if (!(a & 0x08u)) return bus;
+    uint8_t v = wd_read(&m->port.dk.fdc, a & 3u, now);
+    lines(m, c);
+    return v;
+}
+
+void COCO3_HOT1(rsdos_write)(coco3_t *m, cart_t *c, uint16_t a, uint8_t v, uint64_t now) {
+    if (a & 0x08u) {
+        wd1793_t *f = &m->port.dk.fdc;
+        wd_write(f, a & 3u, v, now);
+        f->pulse_n = 0;   /* the drives' sounds are M8's */
+        lines(m, c);
+    } else {
+        latch(m, c, v, now);
+    }
+    /* A command's first event, or HALT, may fall inside this run slice. */
+    mc6809_stop(&m->cpu);
+}
+
+void rsdos_reset(coco3_t *m, cart_t *c) {
+    rsdos_t *d = &m->port.dk;
+    uint64_t now = coco3_ticks(m);
+    wd_reset(&d->fdc);
+    d->intrq = false;
+    d->nmi = false;
+    d->halt_enable = false;
+    latch(m, c, 0, now);
+}
+
+void COCO3_HOT1(rsdos_run)(coco3_t *m, cart_t *c, uint64_t now) {
+    wd_run(&m->port.dk.fdc, now);
+    lines(m, c);
+}
+
+/* ---- the port's -------------------------------------------------------- */
+
+wd1793_t *coco3_disk_fdc(coco3_t *m) {
+    cart_t *c = cart_rsdos(m);
+    return c ? &m->port.dk.fdc : NULL;
+}
+
+const wd1793_t *coco3_disk_fdc_c(const coco3_t *m) {
+    const cart_t *c = cart_rsdos_c(m);
+    return c ? &m->port.dk.fdc : NULL;
+}
+
+const wd_req_t *coco3_disk_request(const coco3_t *m) {
+    const wd1793_t *f = coco3_disk_fdc_c(m);
+    return f ? wd_request(f) : NULL;
+}
+
+void coco3_disk_served(coco3_t *m, bool ok) {
+    cart_t *c = cart_rsdos(m);
+    if (!c) return;
+    wd_served(&m->port.dk.fdc, ok, coco3_ticks(m));
+    lines(m, c);
+}
+
+void coco3_disk_insert(coco3_t *m, unsigned drive, bool protect) {
+    cart_t *c = cart_rsdos(m);
+    if (!c) return;
+    wd_insert(&m->port.dk.fdc, drive, protect, coco3_ticks(m));
+    lines(m, c);
+}
+
+void coco3_disk_eject(coco3_t *m, unsigned drive) {
+    cart_t *c = cart_rsdos(m);
+    if (!c) return;
+    wd_eject(&m->port.dk.fdc, drive, coco3_ticks(m));
+    lines(m, c);
+}
+
+void coco3_disk_drive_type(coco3_t *m, unsigned drive, wd_type_t type) {
+    cart_t *c = cart_rsdos(m);
+    if (!c) return;
+    wd_drive_type(&m->port.dk.fdc, drive, type, coco3_ticks(m));
+    lines(m, c);
+}
+
+bool coco3_disk_busy(const coco3_t *m) {
+    const wd1793_t *f = coco3_disk_fdc_c(m);
+    return f && (wd_busy(f) || wd_request(f) != NULL || (f->buf_dirty && !f->buf_void));
+}
+
+void coco3_disk_flush(coco3_t *m) {
+    cart_t *c = cart_rsdos(m);
+    if (!c) return;
+    wd_flush(&m->port.dk.fdc);
+    lines(m, c);
+}
+
+int coco3_disk_active(const coco3_t *m) {
+    const wd1793_t *f = coco3_disk_fdc_c(m);
+    if (!f || !wd_head_loaded(f, coco3_ticks(m))) return -1;
+    return f->drive;
+}

@@ -35,6 +35,16 @@ target_compile_definitions(test_boot PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SO
 add_test(NAME test_boot COMMAND test_boot)
 set_tests_properties(test_boot PROPERTIES SKIP_RETURN_CODE 77)
 
+# The RS-DOS controller (design.md §6 M7): the chip's parts run
+# everywhere, Disk BASIC's where guest3.c finds both ROMs.
+add_executable(test_disk test_disk.c guest3.c)
+target_link_libraries(test_disk PRIVATE pico_coco3_core)
+target_include_directories(test_disk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_disk PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_disk PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_disk COMMAND test_disk)
+set_tests_properties(test_disk PROPERTIES SKIP_RETURN_CODE 77)
+
 # SHA-1 and the digest the board looks for (design.md §6 M5): runs
 # everywhere, and checks the owner's image too where guest3.c finds it.
 add_executable(test_sha1 test_sha1.c guest3.c)

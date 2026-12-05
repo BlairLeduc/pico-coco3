@@ -4,6 +4,75 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M7: the cartridge port and the disk
+
+On branch `claude/m7-disk`, 2026-12-05 (`design.md` §6 M7).
+**Built, checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/core/cart.c`/`.h`: pico-coco's port cut to one slot, empty or the
+  RS-DOS controller, its ROM read fast from a 16 KB pool through the
+  page table; CTS and SCS as the GIME decodes them, SCS's $FF40-$FF4F
+  only with MC2. `rsdos.c`, `wd1793.c`, `mfmdisk.c`, `jvc.c` from
+  pico-coco, renamed, without the drives' sounds. `coco3.c` stops its
+  slices at the controller's events and resets the port with RESET.
+- `test_disk`: pico-coco's mfm, jvc and wd1793 parts unchanged; a port
+  part (the window by MC1 and MC0, mirroring and $FF fill, SCS by MC2,
+  RESET); Disk BASIC on the CoCo 3 in 128 KB, 512 KB and on the HD6309,
+  then DSKINI, SAVE, LOAD, LIST, RUN, KILL, the same at 1.79 MHz,
+  BACKUP 0 TO 1, ?WP ERROR on a protected disk, a disk swapped, and the
+  machine's copy. `guest3.c` types and serves disks between fields.
+- `tools/trace/`: `-cart rsdos` in both halves of the trace diff.
+- `src/port/dskio.c` from pico-coco, cut to serving, inserting and
+  `/coco/coco3.ini`'s `boot_disk` keys; `roms.c` finds Disk BASIC 1.1 by
+  SHA-1 beside the ROM; core 1 serves a track while core 0 waits between
+  fields. `tools/board-m7.sh`.
+
+**Checked on the host, 2026-12-05**, on the owner's Mac with the ROMs:
+all eighteen tests pass. The trace with the RS-DOS cartridge and no disk
+agrees with XRoar 1.13's coco3 for 600 fields in 512 KB, 128 KB and on
+the HD6309 (2,184,275 instructions each); without it, 2,193,658 as
+before. DSKINI0 takes 39.8 s of guest time, 71 tracks read, 35 written,
+and its track 0 is byte for byte the one `mfm_build_track` builds.
+Planted, one at a time, each caught: SCS ignoring MC2; the run loop not
+stopping at the controller's events (DSKINI wrote nothing; the test
+crashed, exit 139); RESET not reaching the port (caught only after a
+RESET case was added: the latch's HALT held the CPU); the window
+without the A14 inversion, since removed (`design.md` §6 M7).
+
+**Checked on the board, 2026-12-05**, the owner's Plus 2 W through the
+Debug Probe, the UART0 build at `e645a95` plus this branch's tree, 512 KB
+in PSRAM. Logs in `out/m7/` (gitignored): `20261205-144918.log` and
+`after-reset-run-20261205-145453.log`. On the card: Disk BASIC 1.1 in
+`/coco/roms/`, `coco3.ini` with `boot_disk = M7TEST.DSK`, and that disk
+empty, 0 bytes (the owner, 2026-12-05).
+
+- DISK EXTENDED COLOR BASIC 2.1 boots to OK at field 29 (M6: 23, with no
+  cartridge). Core 0 idle at the prompt 23.3 % of wall (M6: 22.8 %).
+- DSKINI0 formats the empty disk on the card, 35 tracks written and read
+  back; SAVE, NEW, LOAD, LIST and RUN give HELLO, 7, 14, 21; the same at
+  1.79 MHz; DIR lists PROG and FAST. After a reset over SWD the image
+  reads back as 35 tracks, DIR lists both, and LOAD and RUN give HELLO
+  again. No track failed and no sector was lost.
+- A track read takes 15-27 ms of wall on the card, a track put back and
+  the next read 37-83 ms. Formatting, the waits came to 238-431 ms in
+  each five seconds, and core 0 busy, those waits included, 31-39 %.
+- Two faults found on the way, fixed: core 1 faulted in `panel_plan` at
+  boot (a precise bus fault at `0x20082054`, read off core 1's stacked
+  frame over SWD), because the frame the ROMs were read into was
+  published part-filled with ROM bytes in its unfilled lines; it is now
+  cleared once the ROMs are copied out (`handoff_boot_done`). And the
+  FatFs objects in `roms.c` were made static before that was found, as
+  hardware-notes.md §2.3 advises; core 1 now peaks at 804 of 2,048 bytes,
+  where the firmware on the board before the first flash (likely M6's, not
+  confirmed) last read 1,928.
+- The screen dumps came back with corrupt runs in places, as in M6, and
+  keys typed while LOAD reads are lost, as on a real CoCo; the RUN after
+  the reset was typed again by hand.
+
+**Not checked:** the HD6309, the 128 KB control build and BACKUP on the
+board; ?WP ERROR on the board; core 0's load reading a disk at 1.79 MHz;
+the card taken out mid-session; the Plus 2.
+
 ## M6: 512 KB in PSRAM
 
 On branch `claude/m6-psram-1796487949`, 2026-12-05 (`design.md` §6).
