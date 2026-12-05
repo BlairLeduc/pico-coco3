@@ -31,9 +31,17 @@
 #include "kbd.h"
 #include "log.h"
 #include "panel.h"
+#include "settings.h"
 #include "southbridge.h"
 
 #define HEARTBEAT_US 5000000u
+
+/* Where core 0 is, for an underrun's report (audio.h). */
+#if PICO_COCO3_AUDIO
+#define AT(x) audio_at(x)
+#else
+#define AT(x) ((void)0)
+#endif
 
 /* A field this far behind its deadline is not caught up: the schedule
  * starts again from now, and the slip is counted (EL §6.3). */
@@ -44,6 +52,11 @@
 #define UART_SCREEN_DUMP 0x1Cu
 /* GS steps the panel's view, as Alt+V does (panel.h). */
 #define UART_VIEW 0x1Du
+/* RS opens the menu at its main page, as Alt+M does, which no byte can
+ * type (menu.h). */
+#define UART_MENU 0x1Eu
+
+static bool s_uart_menu;
 
 /* The 32-column screen at $0400 as BASIC keeps it (test/host/guest3.c's
  * reading): the VDG's codes as ASCII, inverse as '#'. */
@@ -96,6 +109,11 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
     }
     if (ch == UART_VIEW) {
         next_view("uart");
+        g_ui.set.view = g_view;
+        return;
+    }
+    if (ch == UART_MENU) {
+        s_uart_menu = true;
         return;
     }
     picocalc_event_t ev[COCO3_KEY_TEXT_EVENTS];
@@ -107,22 +125,138 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
 #endif
 }
 
-/* The keys that ask the emulator for something (CoCo §14): Alt+K is the
- * reset button. The menu, pause, power and screenshots are later
- * milestones', and only logged. */
-static void requests(keymatrix_t *k, coco3_t *m) {
-    if (k->reset_request) {
+/* RAM in the build: 512 KB only where it has the PSRAM for it
+ * (design.md §6 M6). */
+unsigned core0_ram_k(unsigned want) {
+#if PICO_COCO3_RAM_K == 512
+    return want == 512u ? 512u : 128u;
+#else
+    (void)want;
+    return 128u;
+#endif
+}
+
+/* The machine switched off and on with a RAM and a CPU (design.md §6
+ * M8): the ROMs and the cartridge as main.c loaded them, which are not
+ * kept anywhere else once the guest runs (handoff_boot_done); RAM
+ * cleared, and the drives' disks back in. */
+void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
+    coco3_reconfigure(m, core0_ram_k(ram_k), cpu);
+    coco3_power_on(m);
+    dskio_attach(m);
+    g_ui.ram_k = m->cfg.ram_k;
+    g_ui.cpu = m->cfg.cpu;
+}
+
+/* The arrows' layout the settings name: a built-in, or the keys
+ * (settings.h; keymatrix.h). */
+static const keylayout_t *layout_named(const char *name) {
+    if (!name[0]) return NULL;
+    const char *n = keylayout_current_name(name);
+    for (size_t i = 0; i < keylayout_builtin_len; i++)
+        if (!strcmp(n, keylayout_builtin[i].name)) return &keylayout_builtin[i];
+    return NULL;
+}
+
+/* What the menu changed, applied by the core that owns the machine (EL
+ * §2.5). True if it was powered on again. */
+static bool apply_ui(coco3_t *m, keymatrix_t *k) {
+    const settings_t *st = &g_ui.set;
+#if PICO_COCO3_AUDIO
+    audio_set_volume(st->volume * 32u);
+#endif
+    g_view = (uint8_t)(st->view < PANEL_VIEWS ? st->view : PANEL_AVERAGE);
+    keymatrix_set_layout(k, layout_named(st->layout));
+    coco3_disk_sounds(m, st->disk_sounds);
+    if (g_ui.power) {
+        g_ui.power = g_ui.reset = false;
+        core0_power_on(m, st->ram_k, st->cpu);
+        log_printf("  power        : off and on, %u KB, %s\n", g_ui.ram_k,
+                   g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E");
+        return true;
+    }
+    if (g_ui.reset) {
+        g_ui.reset = false;
+        coco3_reset(m);
+        log_printf("  menu         : the reset button\n");
+    }
+    return false;
+}
+
+/* Core 0's, while the menu or pause has the keyboard: the UART's bytes
+ * as key events for core 1, so a run over the UART can drive them.
+ * ^P ^N ^B ^F are the arrows, which no ASCII byte is; FS goes as itself,
+ * for the menu to log its page (menu.c). */
+static void uart_ui(void) {
+#if PICO_COCO3_UART
+    int ch;
+    while ((ch = getchar_timeout_us(0)) != PICO_ERROR_TIMEOUT) {
+        uint8_t raw = ch == 0x10 ? PICOCALC_KEY_UP : ch == 0x0E ? PICOCALC_KEY_DOWN
+                    : ch == 0x02 ? PICOCALC_KEY_LEFT : ch == 0x06 ? PICOCALC_KEY_RIGHT
+                    : ch == UART_SCREEN_DUMP ? UART_SCREEN_DUMP : 0;
+        if (raw) {
+            kbd_push_uart(KEY_EV_PRESSED, raw);
+            kbd_push_uart(KEY_EV_RELEASED, raw);
+            continue;
+        }
+        picocalc_event_t ev[COCO3_KEY_TEXT_EVENTS];
+        unsigned n = keymap_picocalc_text((uint8_t)ch, ev);
+        for (unsigned i = 0; i < n; i++) kbd_push_uart(ev[i].state, ev[i].code);
+    }
+#endif
+}
+
+/* Between two fields: the machine and the keyboard to core 1 for the
+ * menu or pause, and back (handoff.h's g_park). The queue is kept fed
+ * with silence meanwhile, at the rate the PWM drains it (EL §6.3).
+ * Returns the wall time parked. */
+static uint32_t park(coco3_t *m, uint8_t why, unsigned page, bool alt) {
+    uint32_t t0 = time_us_32();
+    g_park.m = m;
+    g_park.page = page;
+    g_park.alt = alt;
+    __dmb();
+    g_park.why = why;
+    AT(AUDIO_AT_PARKED);
+    while (g_park.why != PARK_NONE) {
+        uart_ui();
+#if PICO_COCO3_AUDIO
+        static const int16_t silence[128];
+        audio_push(silence, sizeof silence / sizeof silence[0]);
+#else
+        /* Core 0's own alarm: sleeping here interrupts nothing. */
+        sleep_us(100);
+#endif
+    }
+    __dmb();
+    return time_us_32() - t0;
+}
+
+/* The keys that ask the emulator rather than the guest for something
+ * (CoCo §14): the menu and pause park the guest; Alt+K is the reset
+ * button; Alt+O switches it off and on, with the settings' RAM and CPU,
+ * as the menu's Hard reset does; Alt+V steps the 640-wide view. Returns
+ * the park, or PARK_NONE. */
+static uint8_t requests(keymatrix_t *k, coco3_t *m) {
+    uint8_t why = PARK_NONE;
+    if (k->power_request) {
+        g_ui.power = true;
+    } else if (k->reset_request) {
         coco3_reset(m);
         log_printf("  keys         : the reset button\n");
     }
     if (k->menu_request && k->menu_page == KM_PAGE_VIEW) {
         next_view("keys");
-        k->menu_request = false;
+        g_ui.set.view = g_view;
+    } else if (k->menu_request) {
+        why = PARK_MENU;
+    } else if (k->pause_request) {
+        why = PARK_PAUSE;
     }
-    if (k->menu_request || k->pause_request || k->power_request || k->shot_request)
-        log_printf("  keys         : the menu, pause, power and screenshots are not in M5\n");
+    if (k->shot_request) log_printf("  keys         : screenshots are not in this firmware\n");
     k->reset_request = k->menu_request = k->pause_request = false;
     k->power_request = k->shot_request = false;
+    return why;
 }
 
 static uint64_t ticks_us(uint64_t ticks) {
@@ -169,9 +303,6 @@ static void log_gap(void) {
                g.at < AUDIO_AT_COUNT ? where[g.at] : "?", (unsigned long)g.at_us,
                (unsigned long)g.push_us);
 }
-#define AT(x) audio_at(x)
-#else
-#define AT(x) ((void)0)
 #endif
 
 typedef struct {
@@ -198,7 +329,7 @@ static void window_start(window_t *w, const coco3_t *m, uint32_t late) {
 
 void core0_run(coco3_t *m, keymatrix_t *k) {
     const uint32_t clk_mhz = clock_get_hz(clk_sys) / 1000000u;
-    const uint32_t power_on_us = time_us_32();
+    uint32_t power_on_us = time_us_32();
     uint32_t late = 0, slips = 0;   /* the timer's pacing; 0 on audio */
 #if PICO_COCO3_AUDIO
     /* A field's samples, drained after it and pushed to the queue. */
@@ -211,6 +342,7 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
     uint64_t sched_ticks = 0;
 #endif
     bool ok_seen = false;
+    (void)apply_ui(m, k);
     window_t hb;
     window_start(&hb, m, late);
 
@@ -243,7 +375,42 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         uint8_t state, code;
         while (kbd_pop(&state, &code)) keymatrix_event(k, state, code);
         keymatrix_field(k, m);
-        requests(k, m);
+        unsigned page = k->menu_page;
+        bool alt = k->alt;
+        uint8_t why = requests(k, m);
+        if (s_uart_menu) {
+            s_uart_menu = false;
+            why = PARK_MENU;
+            page = KM_PAGE_MAIN;
+            alt = false;
+        }
+
+        /* The menu or pause, between two fields; then what it changed,
+         * and an Alt+O's power. Guest time does not pass, so the
+         * measuring window and any timer schedule start again from now,
+         * and the keys from none held: theirs were not the guest's. */
+        if (why != PARK_NONE || g_ui.power) {
+            AT(AUDIO_AT_PARK);
+            uint32_t parked = why != PARK_NONE ? park(m, why, page, alt) : 0u;
+            AT(AUDIO_AT_APPLY);
+            keymatrix_init(k);
+            if (apply_ui(m, k)) {
+                ok_seen = false;
+                power_on_us = time_us_32();
+                coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
+            }
+            if (why != PARK_NONE)
+                log_printf("  park         : %s, %lu us\n", why == PARK_MENU ? "the menu" : "pause",
+                           (unsigned long)parked);
+            window_start(&hb, m, late);
+#if PICO_COCO3_AUDIO
+            audio_stats(&au_last, true);
+            hb_edges = m->sound_edges;
+#else
+            sched_us = time_us_64() + 1000u;
+            sched_ticks = 0;
+#endif
+        }
 
         AT(AUDIO_AT_RUN);
         uint32_t t_run = time_us_32();

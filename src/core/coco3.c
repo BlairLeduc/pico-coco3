@@ -812,6 +812,13 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     map(m);
 }
 
+void coco3_reconfigure(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
+    m->cfg.ram_k = ram_k;
+    m->cfg.cpu = cpu;
+    m->ram_mask = (ram_k >= 512u ? COCO3_RAM_MAX : COCO3_RAM_SMALL) - 1u;
+    map(m);
+}
+
 bool coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len) {
     if (!cart_load_rom(m, data, len)) return false;
     map(m);

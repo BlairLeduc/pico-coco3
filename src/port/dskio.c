@@ -12,6 +12,7 @@
 #include "ff.h"
 
 #include "log.h"
+#include "settingsio.h"
 #include "mfmdisk.h"
 #include "rsdos.h"
 #include "storage.h"
@@ -43,6 +44,32 @@ static void settle_drive(coco3_t *m, unsigned drive) {
         uint32_t us;
         (void)serve_mounted(m, true, time_us_32(), &us);
     }
+}
+
+/* Neither a directory nor macOS's AppleDouble "._" shadow of a file. */
+static bool is_disk(const char *fname) {
+    if (fname[0] == '.') return false;
+    size_t n = strlen(fname);
+    return n > 4 && (strcasecmp(fname + n - 4, ".dsk") == 0 || strcasecmp(fname + n - 4, ".jvc") == 0);
+}
+
+bool dskio_list(const char *path, dirlist_t *l) {
+    DIR dir;
+    static FILINFO fi;
+    dirlist_clear(l);
+    if (f_opendir(&dir, path) != FR_OK) return false;
+    while (f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
+        if (fi.fname[0] == '.' || (fi.fattrib & (AM_HID | AM_SYS))) continue;
+        bool folder = (fi.fattrib & AM_DIR) != 0;
+        if (!folder && !is_disk(fi.fname)) continue;
+        (void)dirlist_add(l, fi.fname,
+                          (uint8_t)((folder ? DIRLIST_FOLDER : 0u) |
+                                    ((fi.fattrib & AM_RDO) ? DIRLIST_RDONLY : 0u)),
+                          (uint32_t)fi.fsize);
+    }
+    f_closedir(&dir);
+    dirlist_sort(l);
+    return true;
 }
 
 /* A bare name is in DSKIO_DIR, as the settings file writes it. */
@@ -281,70 +308,13 @@ static bool serve_mounted(coco3_t *m, bool mounted, uint32_t t0, uint32_t *us) {
 
 /* ---- the boot's disks ---------------------------------------------------- */
 
-/* The line's value for `key` ("key = value", a '#' at the start or after
- * a space beginning a comment), or NULL. pico-coco's rule (its
- * settings.c), for these keys alone until the settings come (M8). */
-static char *value_of(char *line, const char *key) {
-    for (char *p = line; *p; p++)
-        if (*p == '#' && (p == line || p[-1] == ' ' || p[-1] == '\t')) {
-            *p = 0;
-            break;
-        }
-    char *s = line;
-    while (*s == ' ' || *s == '\t') s++;
-    size_t k = strlen(key);
-    if (strncasecmp(s, key, k) != 0) return NULL;
-    s += k;
-    while (*s == ' ' || *s == '\t') s++;
-    if (*s != '=') return NULL;
-    s++;
-    while (*s == ' ' || *s == '\t') s++;
-    char *e = s + strlen(s);
-    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) *--e = 0;
-    return s;
-}
-
-/* The file is read whole: a settings file is a few lines (pico-coco's
- * is under a kilobyte); a longer one is read to here. */
-#define INI_MAX 2048u
-
-unsigned dskio_boot(void) {
-    static const char *const keys[COCO3_DISK_DRIVES] = {
-        "boot_disk", "boot_disk1", "boot_disk2", "boot_disk3",
-    };
-    static char text[INI_MAX + 1u];
-    static char want[COCO3_DISK_DRIVES][COCO3_PATH_MAX];
+unsigned dskio_boot(const settings_t *set) {
     unsigned in = 0;
-    UINT got = 0;
-    if (f_open(&s_file, DSKIO_INI, FA_READ) != FR_OK) {
-        log_core1("  disk         : no %s, no disk in a drive\n", DSKIO_INI);
-        return 0;
-    }
-    bool ok = f_read(&s_file, text, INI_MAX, &got) == FR_OK;
-    f_close(&s_file);
-    if (!ok) {
-        log_core1("  disk         : %s could not be read\n", DSKIO_INI);
-        return 0;
-    }
-    text[got] = 0;
-    memset(want, 0, sizeof want);
-    for (char *line = text; line && *line;) {
-        char *next = strchr(line, '\n');
-        if (next) *next++ = 0;
-        for (unsigned d = 0; d < COCO3_DISK_DRIVES; d++) {
-            /* boot_disk is a prefix of the others: value_of wants '='
-             * after the key and its spaces, so only whole keys match. */
-            static char copy[INI_MAX + 1u];
-            snprintf(copy, sizeof copy, "%s", line);
-            char *v = value_of(copy, keys[d]);
-            if (v && *v) snprintf(want[d], sizeof want[d], "%s", v);
-        }
-        line = next;
-    }
     for (unsigned d = 0; d < COCO3_DISK_DRIVES; d++) {
-        if (!want[d][0]) continue;
-        const char *why = dskio_insert(NULL, d, want[d]);
-        if (why) log_core1("  disk         : drive %u: %s: %s\n", d, want[d], why);
+        const char *want = set->boot_disk[d];
+        if (!want[0]) continue;
+        const char *why = dskio_insert(NULL, d, want);
+        if (why) settingsio_fail(want, why);
         else in++;
     }
     return in;

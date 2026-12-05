@@ -1,0 +1,116 @@
+/* settings.h — the emulator's settings at power-on, and the card file
+ * that changes them, /coco/coco3.ini (design.md §6 M8; CoCo §12.6;
+ * EL §8.7).
+ *
+ * settings_default() is where every default lives: the machine's own
+ * (coco3_config_default's RAM and CPU) and the host's. The file names
+ * only what it changes, one `key = value` a line:
+ *
+ *   ram         = 128 | 512        KB
+ *   cpu         = 6809 | 6309      the MC6809E or the HD6309
+ *   volume      = 0-8
+ *   backlight   = 1-15
+ *   layout      = standard | <name>    a game layout: L ANALOG, L DIGITAL,
+ *                                  R DIGITAL, R ANALOG (CoCo §11.4)
+ *   view        = averaged | subpixel  how a 640-wide line is drawn on
+ *                                  the panel's 320 (panel.h)
+ *   disk_sounds = on | off         the drives' steps and motor heard
+ *   boot_disk   = <file>           a disk in /coco/disks/ put in drive 0;
+ *   boot_disk1 .. boot_disk3       and in drives 1 to 3
+ *
+ * The keys, the values and the file's name are pico-coco's where the
+ * machines share them, so the two emulators read a card alike; a file
+ * of the other's keys is refused a line at a time and the rest applies.
+ *
+ * The parser is here, in the core, so it is tested on the host. What a
+ * value names on the card is the port's to find, and it says so when it
+ * cannot.
+ *
+ * pico-coco's settings.c with the CoCo 3's keys, the rewrite unchanged.
+ */
+#ifndef PICO_COCO3_SETTINGS_H
+#define PICO_COCO3_SETTINGS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "coco3.h"
+#include "config.h"
+
+/* Where a bare disk name in the file is looked for. */
+#define SETTINGS_DISK_DIR COCO3_DISK_DIR
+
+typedef struct {
+    unsigned    ram_k;       /* 128 or 512                                */
+    coco3_cpu_t cpu;
+    unsigned    volume;      /* 0-8, as the menu shows it                 */
+    unsigned    backlight;   /* 1-15, as the menu shows it; 0 leaves the
+                                panel's own, and a save keeps the file's  */
+    unsigned    view;        /* PANEL_AVERAGE or PANEL_SUB_RGB            */
+    bool        disk_sounds; /* the drives' steps and motor (drivesnd.h)  */
+    /* A layout's name, upper case; "" is the standard map. */
+    char        layout[COCO3_KEYMAP_NAME_LEN + 1];
+    /* As written in the file, "" for none. The port resolves a bare name
+     * against SETTINGS_DISK_DIR. */
+    char        boot_disk[COCO3_DISK_DRIVES][COCO3_PATH_MAX];   /* by drive */
+} settings_t;
+
+void settings_default(settings_t *s);
+
+typedef enum {
+    SET_OK = 0,
+    SET_SYNTAX,         /* not key = value                  */
+    SET_UNKNOWN,        /* no such setting                  */
+    SET_BAD_VALUE,      /* not one of the setting's values  */
+    SET_DUPLICATE,      /* the setting was given twice      */
+    SET_TOO_LONG,       /* a line, a path, or a rewritten file */
+    SET_MISMATCH,       /* a rewrite that does not read back */
+} settings_status_t;
+
+/* Apply the file's text over *s, which holds the defaults or an earlier
+ * file's values. A line that is wrong changes nothing and the lines after
+ * it still apply, so one typing mistake does not cost the rest of the
+ * file. Returns the first line's status, and its number in *line (0 when
+ * every line was good). */
+settings_status_t settings_parse(settings_t *s, const char *text, size_t len,
+                                 unsigned *line);
+const char *settings_status_str(settings_status_t st);
+
+/* *s written into the file's text, for the menu's save. The text is
+ * edited, not regenerated (EL §8.7):
+ *
+ *   - a key the file already gives keeps its line, its place, its
+ *     indentation and its comment; only the value changes, and not even
+ *     that if the value there already says the same;
+ *   - a key the file does not give is appended only if the value differs
+ *     from the default, so a default the user never touched keeps
+ *     following the firmware's;
+ *   - a line naming a key with a value the parser refuses is that key's
+ *     line if no other line gives the key a good value, and the value in
+ *     force is written over the refused one; if another line does, the
+ *     refused line becomes a comment, "# " before its text, as it does
+ *     when the value in force is one no line can say (a backlight of 0);
+ *   - everything else — comments, blank lines, other keys, lines that do
+ *     not parse — is copied as it stands;
+ *   - the file's own line ending is kept, and appended lines use it.
+ *
+ * A key given twice is SET_DUPLICATE, and a result longer than
+ * COCO3_SETTINGS_FILE_MAX is SET_TOO_LONG. The result is parsed back
+ * before it is returned, and must give *s's values again, or it is
+ * SET_MISMATCH. On SET_OK, *out is the new text in a static buffer, valid
+ * until the next call. No I/O. */
+settings_status_t settings_rewrite(const char *text, size_t len, const settings_t *s,
+                                   const char **out, size_t *out_len);
+
+/* How the file names what is at `path`: a bare name for a file directly
+ * in `dir`, otherwise the path as it is. "" stays "". */
+void settings_card_name(const char *dir, const char *path, char out[COCO3_PATH_MAX]);
+
+/* The values as the file writes them: "128", "512"; "6809", "6309";
+ * "averaged", "subpixel". */
+const char *settings_ram_str(unsigned ram_k);
+const char *settings_cpu_str(coco3_cpu_t cpu);
+const char *settings_view_str(unsigned view);
+
+#endif /* PICO_COCO3_SETTINGS_H */

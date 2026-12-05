@@ -16,6 +16,8 @@ set(PICO_COCO3_HOST_TESTS
     test_panel
     test_audio
     test_pwmshape
+    test_settings
+    test_dirlist
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})

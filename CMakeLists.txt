@@ -33,6 +33,8 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/jvc.c
     src/core/pcm.c
     src/core/drivesnd.c
+    src/core/settings.c
+    src/core/dirlist.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -184,6 +186,10 @@ else()
             PICO_COCO3_UART=${PICO_COCO3_UART_ON}
             PICO_COCO3_RAM_TIER=${PICO_COCO3_RAM_TIER}
             PICO_CLOCK_ADJUST_PERI_CLOCK_WITH_SYS_CLOCK=1
+            # Core 1 has the whole of SCRATCH_X, which holds nothing else:
+            # the menu's card work went past the SDK's 2 KB on the board,
+            # 2026-12-05 (design.md §6 M8; hardware-notes.md §2.3).
+            PICO_CORE1_STACK_SIZE=0x1000
             # 115200 8-N-1 on the pins chosen above (hardware-notes.md §1.1,
             # §2.7); the SDK picks UART_AUX for GP2/GP3 itself.
             PICO_DEFAULT_UART=${PICO_COCO3_UART_PORT}
@@ -251,6 +257,8 @@ else()
         src/port/storage.c
         src/port/dskio.c
         src/port/audio.c
+        src/port/settingsio.c
+        src/port/menu.c
     )
     pico_coco3_firmware(pico-coco3)
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each

@@ -495,6 +495,33 @@ and never written until M8's settings. A track is served by core 1
 between two fields while core 0 waits, guest time stopped, and the
 pacing starts again after it (`dskio.c`, CoCo §12.4).
 
+**M8, sound, the menu and settings** (2026-12-05; record in
+`docs/milestones.md`). The sound is pico-coco's, cut to mono: `pcm.c`
+box-filters the bus's level to 36,621 Hz (300 MHz over 8,192, PWM
+divider 2), with the DC blocker and the drives' synthesised sounds, and
+`audio.c` plays it through a chained DMA ring from a queue of 1,024
+samples. Core 0 is paced on that queue, pushing each field's samples
+after it; `PICO_COCO3_AUDIO=OFF` keeps the timer's pacing as the
+control. While a track is served the queue is fed with the drives'
+sounds. The settings are pico-coco's parser and rewrite with this
+machine's keys (`ram`, `cpu`, `volume`, `backlight`, `layout`, `view`,
+`disk_sounds`, `boot_disk` to `boot_disk3`), read from
+`/coco/coco3.ini` at boot and written through `/coco/coco3.new` and a
+rename (D10). The menu is pico-coco's, cut to the pages this machine
+has: Disks (a folder of `/coco/disks/` and a drive chosen by Left and
+Right), Setup (the CPU and the RAM, taken at the next hard reset, the
+640-wide view, the arrows, the backlight, the volume and the drives'
+sounds), Soft reset, Hard reset, Save settings, About and Help, drawn
+in the GIME's font, 40 by 26, white on blue. F3 opens Disks, where
+pico-coco has snapshots. A hard reset is `coco3_reconfigure` and a
+power-on: the ROMs live in a frame of the pool until the guest starts
+(`handoff_boot_done`), so a power-on keeps the machine's copy of them
+rather than loading them again. Two costs: core 1's stack is the whole
+of SCRATCH_X, 4 KB, as the menu's card work went past the SDK's 2 KB
+(hardware-notes.md §2.3); and the 128 KB control build keeps the HD6309
+in flash (`PICO_COCO3_HD6309_FLASH`), as the sound left it 10 KB short
+of SRAM.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -508,7 +535,7 @@ the host harness) before it becomes a constant:
 | The GIME's modes: widths, colours, text columns, line counts | XRoar 1.13's TCC1014: bytes a row by HRES (16 to 160 graphics, 32 to 80 characters), the pixel clock's 512 or 640 ticks, rows of LPR's 1, 2, 3, 8, 9, 10, 11 lines or none; followed (M4) and held to it by `test_video_oracle`, 2026-12-05. Not checked against Tandy's documentation or a real part | Medium |
 | The GIME's VDG-compatible modes differ from the MC6847's | XRoar 1.13's TCC1014: no artefact colours on RGB, the T1's lower case and inverse by GM0 and GM1, the border black but in text with GM2 and not GM1 ($12 or $26 by CSS), rows by VSC in text (VSC 0 gives rows of 11 lines) and by the SAM's V in graphics; followed (M4) and held by `test_video_oracle`, 2026-12-05 | Medium |
 | The double-speed poke gives 1.79 MHz | XRoar's GIME: R1 ($FFD9) halves a cycle to 8 ticks for every address, from the write's own cycle; followed and traced (M2). Run on the Plus 2 W in real time (M5, 2026-12-05): core 0 at 42.5 % of wall in a GOTO loop, 57 % scrolling 80 columns. Not timed against a real CoCo 3 | Medium |
-| The CoCo 3's sound bus matches the CoCo 1/2's | Assumed | Low |
+| The CoCo 3's sound bus matches the CoCo 1/2's | Assumed, and followed as pico-coco's model: Super Extended BASIC's SOUND and PLAY drive it as the model predicts (`test_audio_rom`, M8, 2026-12-05), and the boot's PB1 feedback agrees with XRoar (M2). Not heard against a real CoCo 3 | Low |
 | XRoar's pinned release emulates the CoCo 3 well enough to be an oracle | XRoar 1.13's coco3 boots Super Extended BASIC to OK, and this core's boot agrees with it for 600 fields (M2, 2026-12-05). Its GIME timings cite measurements of real parts; not checked here against a real CoCo 3 | Medium |
 | The ROM is one 32 KB image | The owner's image, 32,768 bytes, CRC-32 b4c88d6c (XRoar's list), SHA-1 e0d82953fb6fd03768604933df1ce8bc51fc427d, boots on the host (M2, 2026-12-05) | High |
 | Most CoCo 3 games use 320-wide 16-colour modes | Memory | Low |

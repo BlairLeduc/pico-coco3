@@ -21,8 +21,11 @@
 #include "kbd.h"
 #include "lcd.h"
 #include "log.h"
+#include "menu.h"
 #include "panel.h"
 #include "roms.h"
+#include "sd.h"
+#include "settingsio.h"
 #include "southbridge.h"
 #include "storage.h"
 
@@ -99,6 +102,38 @@ static unsigned present(const video_frame_t *f) {
     return n;
 }
 
+/* The settings' backlight, or the panel's own where they leave it
+ * (settings.h): register values step by 16, 16-240 (hardware-notes.md
+ * §6). */
+static void apply_backlight(settings_t *st) {
+    uint8_t r[2];
+    if (st->backlight) {
+        (void)sb_write(SB_REG_BKL, (uint8_t)(st->backlight * 16u), NULL);
+    } else if (sb_read(SB_REG_BKL, r) == SB_OK && r[1] >= 16u) {
+        st->backlight = r[1] / 16u > 15u ? 15u : r[1] / 16u;
+    }
+}
+
+/* The guest parked for the menu or pause (handoff.h): the machine and the
+ * keyboard are core 1's until PARK_NONE goes back; then the guest's
+ * picture is drawn again whole. */
+static void serve_park(void) {
+    uint8_t why = g_park.why;
+    if (why == PARK_NONE) return;
+    __dmb();
+    coco3_t *m = (coco3_t *)g_park.m;
+    if (why == PARK_MENU) {
+        menu_run(m, g_park.page, g_park.alt);
+    } else {
+        bool alt;
+        int page = pause_run(g_park.alt, &alt);
+        if (page >= 0) menu_run(m, (unsigned)page, alt);
+    }
+    panel_invalidate(&s_panel);
+    __dmb();
+    g_park.why = PARK_NONE;
+}
+
 void core1_main(void) {
     g_c1.start_us = time_us_32();
 
@@ -116,13 +151,19 @@ void core1_main(void) {
     g_c1.lcd_us = time_us_32() - t0;
     panel_init(&s_panel);
 
-    /* 3. The ROMs, and with Disk BASIC the boot's disks (dskio.h). */
+    /* 3. The ROMs; then the settings (settingsio.h), and with Disk BASIC
+     *    the disks they name (dskio.h). */
     roms_load(g_boot.rom, g_boot.disk_rom, &g_boot.report);
     if (g_boot.report.state != ROMS_FOUND) rom_page(&g_boot.report);
-    if (g_boot.report.state == ROMS_FOUND && g_boot.report.disk_found && storage_mount() == 0) {
-        g_boot.disks_in = dskio_boot();
+    if (sd_present() && storage_mount() == 0) {
+        settingsio_load(&g_ui.set);
+        if (g_boot.report.state == ROMS_FOUND && g_boot.report.disk_found)
+            g_boot.disks_in = dskio_boot(&g_ui.set);
         storage_unmount();
+    } else {
+        settingsio_none(&g_ui.set);
     }
+    apply_backlight(&g_ui.set);
 
     g_boot.ready_us = time_us_32();
     __dmb();
@@ -165,6 +206,7 @@ void core1_main(void) {
             g_disk.pending = false;
         }
 
+        serve_park();
         log_pump();
 
         /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md

@@ -16,9 +16,9 @@
  * the file, the tracks between filled with zeros; a side the image does
  * not have makes a one-sided image two-sided (jvc.h).
  *
- * Until the menu and the settings (design.md §6 M8), the disks go in at
- * boot from /coco/coco3.ini's boot_disk and boot_disk1 to boot_disk3
- * lines, pico-coco's keys, and stay for the session.
+ * The disks go in at boot from the settings' boot_disk and boot_disk1
+ * to boot_disk3 (settings.h), and the menu changes them (design.md §6
+ * M8).
  */
 #ifndef PICO_COCO3_DSKIO_H
 #define PICO_COCO3_DSKIO_H
@@ -28,16 +28,22 @@
 
 #include "coco3.h"
 #include "config.h"
+#include "dirlist.h"
 #include "jvc.h"
+#include "settings.h"
 
 #define DSKIO_DIR  COCO3_DISK_DIR
-#define DSKIO_INI  "/coco/coco3.ini"
 
 /* The request coco3_disk_request names, put and got: mounts the card,
  * does the work and unmounts. False if the card failed it, in which case
  * the track read is unformatted and the track written is lost
  * (wd_served). The time taken is in *us. */
 bool dskio_serve(coco3_t *m, uint32_t *us);
+
+/* The folder's images (.dsk and .jvc) and its folders into *l, sorted
+ * (dirlist.h): as many as it holds, l->total counting them all. The
+ * card must be mounted. False if the folder cannot be read. */
+bool dskio_list(const char *dir, dirlist_t *l);
 
 /* A written track the controller has in hand put back now (wd_flush).
  * The card must be mounted, and core 0 waiting. */
@@ -56,10 +62,11 @@ bool        dskio_protected(unsigned drive);
 /* The drives into a machine just powered on. */
 void dskio_attach(coco3_t *m);
 
-/* /coco/coco3.ini's boot_disk lines, each disk put in its drive
- * (dskio_insert, with no machine yet), and logged with why where one
- * does not go in. The card must be mounted. Returns the disks in. */
-unsigned dskio_boot(void);
+/* The settings' boot disks, each put in its drive (dskio_insert, with no
+ * machine yet), and where one does not go in, why, as the settings'
+ * problem (settingsio_fail). The card must be mounted. Returns the disks
+ * in. */
+unsigned dskio_boot(const settings_t *set);
 
 /* Tracks read and written since boot, and written sectors no image could
  * keep, for the heartbeat. */

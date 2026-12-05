@@ -191,6 +191,11 @@ bool     coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len);
  * Disk BASIC's 8 KB. False if it is empty or larger than 16 KB. */
 bool     coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len);
 
+/* Another RAM and CPU for the next power-on (design.md §6 M8), the ROMs
+ * and cartridge as they were loaded: call coco3_power_on next. The RAM
+ * is the caller's still, and must hold ram_k KB. */
+void     coco3_reconfigure(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu);
+
 /* RAM cleared (CoCo §13.3), then RESET. */
 void     coco3_power_on(coco3_t *m);
 

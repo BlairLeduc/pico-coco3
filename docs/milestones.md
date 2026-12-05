@@ -4,6 +4,79 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M8: sound, the menu and settings
+
+On branch `claude/m8-sound-menu`, 2026-12-05 (`design.md` §6 M8).
+**Built, checked on the host and on the owner's Plus 2 W at 300 MHz;
+not yet heard or looked at by the owner.**
+
+- `src/core/pcm.c`, `drivesnd.c`, `pwmshape.h` and `src/port/audio.c`
+  from pico-coco, cut to mono: the bus's level box-filtered to 36,621 Hz,
+  the DC blocker and the drives' sounds, a chained DMA ring from a queue
+  of 1,024. Core 0 pushes each field's samples and is paced on the
+  queue; `PICO_COCO3_AUDIO=OFF` keeps the timer as the control. The
+  drives' sounds play on while a track is served.
+- `src/core/settings.c` (pico-coco's parser and rewrite, this machine's
+  keys), `dirlist.c`, `src/port/settingsio.c`: `/coco/coco3.ini`, read at
+  boot, written through `/coco/coco3.new` and a rename. `dskio_boot`
+  takes the settings' disks; `dskio_list` lists a folder.
+- `src/port/menu.c`: the main page, Disks, Setup, About, Help and pause,
+  in the GIME's font, 40 by 26; core 0 parks between fields for it
+  (`g_park`) and applies what it changed (`g_ui`) after. Alt+O and Hard
+  reset power on with the settings' RAM and CPU through
+  `coco3_reconfigure`; F3 opens Disks. Over the UART, RS opens the menu,
+  FS dumps its page, and ^P ^N ^B ^F are the arrows. `tools/board-m8.sh`.
+- Core 1's stack is the whole 4 KB of SCRATCH_X
+  (`PICO_CORE1_STACK_SIZE=0x1000`); the 128 KB control build keeps the
+  HD6309 in flash (`PICO_COCO3_HD6309_FLASH`), as the sound left it
+  10,236 bytes short of SRAM.
+
+**Checked on the host, 2026-12-05**, on the owner's Mac with the ROMs:
+all twenty-five tests pass. `test_audio` holds the PCM to a model of the
+bus for scripts at 0.89 and 1.79 MHz, each beside a control a cycle
+late that must fail; `test_audio_rom` holds Super Extended BASIC's SOUND
+and PLAY to it; `test_drivesnd` hears DIR's 17 steps. `test_settings`,
+`test_dirlist` and `test_machine`'s new part (512 KB as an MC6809E, then
+128 KB as an HD6309 running LDW and STW, then back, the ROM never loaded
+again). Planted, one at a time, each caught: the `cpu` key matching every
+line (three checks); `coco3_reconfigure` not setting the CPU.
+
+**Checked on the board, 2026-12-05**, the owner's Plus 2 W through the
+Debug Probe, the UART0 build at `c6d43d6` plus this branch's tree, 512
+KB in PSRAM, M7's card. Logs in `out/m8/` (gitignored):
+`audio-20261205-152831.log`, `menu-20261205-154340.log`,
+`menu-20261205-154907.log` and `menu-20261205-155311.log`.
+
+- Sound: 36,621-36,624 Hz consumed against 36,621 nominal, the queue at
+  900-1,024, no late refills, and no underrun once BASIC is at OK. Core
+  0 busy at the prompt 24.8 % of wall (M7: 23.3 %, timer-paced).
+- At boot, and after every power-on, the first second of fields takes
+  14-19 ms of wall each (core 0 72 % busy), and the queue underruns,
+  6,058 samples at boot and 7,338 after each power-on, while Super
+  Extended BASIC starts cold. It is silence. M7's timer-paced boot was
+  slow there as well (rt 0.976); the cause is not yet looked into.
+- The menu, driven over the UART: every page drew, and its dump matched
+  what was asked. Save settings wrote `/coco/coco3.ini`, 37 bytes, its
+  `boot_disk` line kept. Disks listed `/coco/disks/` with M7TEST.DSK in
+  drive 0. Setup's CPU to HD6309 and Hard reset powered on as an HD6309,
+  BASIC at OK at field 29 and `PRINT 2+2` giving 4; and back to the
+  MC6809E. F3 opened Disks and Esc went straight back to the guest.
+  Opening and closing the menu underran nothing (core 0 feeds the queue
+  silence while parked); a power-on's RAM clear, 28 ms of wall,
+  underran about 1,130 samples, before the slow first second.
+- `SOUND200,60` made 10,497 changes of the bus in its five seconds
+  (`menu-20261205-155311.log`).
+- Core 1's stack reached **2,440 bytes** in the menu, past the SDK's
+  2,048: the first run showed 2,048 of 2,048, the paint all gone. With
+  4 KB the same run peaks at 2,440 of 4,096. Core 0 at 1,452 of 2,048.
+
+**Not checked:** anyone listening to the sound or looking at the menu
+on the panel; pause and its backlight, Alt+M, Alt+O and the backlight
+and volume settings, none of which the UART can press; a disk inserted
+or ejected from the menu on the board; the 128 KB control build and
+`PICO_COCO3_AUDIO=OFF` on the board; a card without `coco3.ini`; the
+Plus 2.
+
 ## M7: the cartridge port and the disk
 
 On branch `claude/m7-disk`, 2026-12-05 (`design.md` §6 M7).

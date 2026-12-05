@@ -198,6 +198,19 @@
 /* The card's folder of images, shared with pico-coco (design.md §6 M7). */
 #define COCO3_DISK_DIR    "/coco/disks"
 #define COCO3_PATH_MAX     128u  /* a path on the card, with its NUL    */
+/* The Disks page's list of one folder (dirlist.h): its entries, folders
+ * and images, their names in one pool, pico-coco's sizes. The CoCo SDC
+ * image's largest folder holds 306 of 8.3 names, 4 KB of them (CoCo
+ * §12.4). A folder that fills either shows the entries that fit. */
+#define COCO3_DISK_LIST_MAX     320u
+#define COCO3_DIR_POOL         8192u
+
+/* ---- Settings (design.md §6 M8), as pico-coco's ------------------------ */
+
+/* /coco/coco3.ini: the largest file read or written, and its longest
+ * line, a key and a path (settings.h). */
+#define COCO3_SETTINGS_FILE_MAX 2048u
+#define COCO3_SETTINGS_LINE_MAX (COCO3_PATH_MAX + 32u)
 
 /* ---- The port (design.md §6 M5) --------------------------------------- */
 

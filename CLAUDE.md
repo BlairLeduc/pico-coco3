@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M6, 512 KB in PSRAM, 2026-12-05**
+**Status: M8, sound, the menu and settings, 2026-12-05**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -29,7 +29,11 @@ SHA-1 and presents each field's changed rows through `src/core/panel.c`
 (640 ticks averaged to 320 and centred, or by the panel's RGB stripes, Alt+V), while
 core 0 runs the guest at 0.89 or 1.79 MHz from 512 KB of PSRAM (M6;
 `PICO_COCO3_RAM_K=128` builds the SRAM control), under the
-60 % goal (headroom for later work, watched but not a hard limit). Guest facts in `design.md` are from
+60 % goal (headroom for later work, watched but not a hard limit). M7
+added the RS-DOS controller and disks served from the card; M8 the sound
+bus on the speaker (core 0 paced on the audio queue), `/coco/coco3.ini`
+and the menu (Alt+M), which chooses the RAM, the CPU and the disks.
+Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
@@ -134,6 +138,7 @@ tools/board-run.sh bench 120         # the bench image, 120 s; out/board/*.log
 tools/board-m5.sh                    # core 0's load, the presenter on and off
 tools/board-view.sh                  # the panel's views, WIDTH 80 left on screen
 tools/board-m6.sh                    # core 0: 512 KB PSRAM, 128 KB SRAM, presenter off
+tools/board-m8.sh                    # the menu over the UART (RS opens it), a SOUND, the HD6309
 tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
 # or by hand:
 tools/uart-log.sh 60 out/m0/run.log &
