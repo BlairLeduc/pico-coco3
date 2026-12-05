@@ -61,6 +61,12 @@
 /* The PIAs' four ports: PIA0 A, B, PIA1 A, B. */
 #define COCO3_PIA_PORTS             4u
 
+/* The sound bus's level in hundredths of a volt over 126 (CoCo §10): 4.70 V
+ * the full scale; at 0.3 of it or more PIA1 PB1, set as an input, reads
+ * low. */
+#define COCO3_SOUND_LEVEL_MAX  (470u * 126u)
+#define COCO3_SOUND_PB1_LOW    (141u * 126u)
+
 /* ---- The keyboard (design.md §6 M2) ----------------------------------- */
 
 #define COCO3_KEY_COLS              8

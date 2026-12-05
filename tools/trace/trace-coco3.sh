@@ -38,18 +38,21 @@ done
 
 machine=coco3; [ "$cpu" = 6309 ] && machine=coco3h
 tag="$machine-ram$ram"
-xrom="${COCO3_ROM:+-extbas $COCO3_ROM}"; orom=""
+xrom="${COCO3_ROM:-}"; orom=""
 if [ "$synth" = 1 ]; then
     python3 "$root/tools/trace/synth-rom.py" "$out/synth.rom"
-    xrom="-extbas $out/synth.rom"; orom="-rom $out/synth.rom"; tag="$tag-synth"
+    xrom="$out/synth.rom"; orom="$out/synth.rom"; tag="$tag-synth"
 fi
 # XRoar's timeout is in emulated seconds; give it a second more than ours.
 secs=$(( fields / 60 + 2 ))
 
-# shellcheck disable=SC2086
-"$xroar" -machine "$machine" -ram "$ram" -no-machine-cart $xrom \
+# Paths go in as words of their own, spaces and all.
+set -- -machine "$machine" -ram "$ram" -no-machine-cart
+[ -z "$xrom" ] || set -- "$@" -extbas "$xrom"
+"$xroar" "$@" \
     -rompath "$roms" -ram-init clear -ui null -ao null -trace \
     -timeout "$secs" > "$out/$tag.xroar" 2>&1 || true
-# shellcheck disable=SC2086
-"$ours" -ram "$ram" -cpu "$cpu" -fields "$fields" $orom > "$out/$tag.ours" 2> "$out/$tag.screen"
+set -- -ram "$ram" -cpu "$cpu" -fields "$fields"
+[ -z "$orom" ] || set -- "$@" -rom "$orom"
+"$ours" "$@" > "$out/$tag.ours" 2> "$out/$tag.screen"
 python3 "$root/tools/trace/trace-diff.py" "$out/$tag.xroar" "$out/$tag.ours"

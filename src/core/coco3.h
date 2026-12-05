@@ -86,6 +86,11 @@ typedef struct coco3_s {
     uint64_t due_first;        /* the first of them, UINT64_MAX for none,
                                 * or 0 to work it out; not state         */
 
+    /* The sound bus's level, to COCO3_SOUND_LEVEL_MAX, for PB1's feedback,
+     * and whether XRoar's sound has fed it back yet (coco3.c). */
+    uint32_t sound_level;
+    bool     sound_fed;
+
     uint32_t ram_mask;         /* RAM's size less one                     */
     bool     rom_present;
 

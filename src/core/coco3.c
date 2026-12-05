@@ -201,6 +201,7 @@ static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
         if (e > t) return;
         if (m->fs_rising) {
             c1_edge(m, 1, true, e);
+            m->sound_fed = true;   /* XRoar's sound updates at FS's rise */
             m->fs_line += m->field_lines - COCO3_FS_LOW_LINES;
             m->fs_rising = false;
         } else {
@@ -264,12 +265,72 @@ static uint8_t pia0b_pins(const coco3_t *m) {
     return 0x00u;
 }
 
+/* ---- the sound bus's level, for PB1 ---------------------------------- */
+
+/* Where each control line stands, as XRoar's PIA has it: an output set by
+ * hand drives its level; otherwise the A side reads high, having pull-ups,
+ * and the B side low (CoCo §10, §18). */
+static bool ca2_level(const mc6821_port_t *a) {
+    return (a->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(a) : true;
+}
+
+static bool cb2_level(const mc6821_port_t *b) {
+    return (b->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(b) : false;
+}
+
+/* The bus's level by source and by the single bit: pico-coco's model of
+ * XRoar's measured voltages, in hundredths of a volt (CoCo §10, §18: low),
+ * which XRoar's coco3 shares. Index 0 the single bit disabled, 1 enabled
+ * and low, 2 enabled and high; the sources are PIA0 CB2 and CA2 as a
+ * number: the DAC, the tape, the cartridge and a fourth. Only PB1's
+ * feedback uses it until the sound's milestone. */
+enum { SOURCE_DAC, SOURCE_TAPE, SOURCE_CART, SOURCE_NONE };
+static const uint16_t sound_gain[4][3] = {
+    { 450u, 284u, 340u }, { 50u, 40u, 50u }, { 470u, 284u, 340u }, { 470u, 284u, 340u },
+};
+static const uint16_t sound_offset[4][3] = {
+    { 20u, 18u, 130u }, { 205u, 160u, 235u }, { 0u, 18u, 130u }, { 0u, 18u, 130u },
+};
+static const uint16_t sbs_offset[2] = { 0u, 390u };
+
+/* The level the bus takes from the pins now, to COCO3_SOUND_LEVEL_MAX;
+ * with nothing driving it, it holds what it had. Each source's input in
+ * 126ths: the DAC's six bits doubled, the idle tape at its middle, no
+ * cartridge. */
+static uint32_t sound_level_now(const coco3_t *m) {
+    const mc6821_port_t *pb = &m->pia1.b;
+    bool sbs = (pb->ddr & 0x02u) != 0;
+    bool sbs_high = (pb->out & 0x02u) != 0;
+    unsigned s = sbs ? (sbs_high ? 2u : 1u) : 0u;
+    if (cb2_level(pb)) {
+        unsigned src = (cb2_level(&m->pia0.b) ? 2u : 0u) | (ca2_level(&m->pia0.a) ? 1u : 0u);
+        unsigned in = 0;
+        if (src == SOURCE_DAC) in = ((unsigned)mc6821_out(&m->pia1.a) >> 2) * 2u;
+        else if (src == SOURCE_TAPE) in = 63u;
+        return (uint32_t)sound_gain[src][s] * in + (uint32_t)sound_offset[src][s] * 126u;
+    }
+    if (sbs) return (uint32_t)sbs_offset[sbs_high] * 126u;
+    return m->sound_level;
+}
+
+/* After a write that can move the bus. XRoar's sound updates, and feeds
+ * PB1 back, at each FS rise and when the single bit or the multiplexer
+ * is first enabled (CoCo §10). */
+static void update_sound(coco3_t *m) {
+    const mc6821_port_t *pb = &m->pia1.b;
+    if ((pb->ddr & 0x02u) || cb2_level(pb)) m->sound_fed = true;
+    m->sound_level = sound_level_now(m);
+}
+
 /* PIA1 port B: PB2 high where PIA0 drives PB6 high as an output (XRoar
  * reads it through PIA0's col_source, which an input does not drive);
- * PB0, the serial input, and PB1, the single bit's feedback, low (the
- * sound is a later milestone). */
+ * PB1, the single bit set as an input, reads the bus back inverted, high
+ * while it is under 0.3 of its full scale, once XRoar's sound has fed it
+ * back, and low before; PB0, the serial input, low. */
 static uint8_t pia1b_pins(const coco3_t *m) {
-    return (m->pia0.b.out & m->pia0.b.ddr & 0x40u) ? 0x04u : 0x00u;
+    uint8_t in = (m->sound_fed && m->sound_level < COCO3_SOUND_PB1_LOW) ? 0x02u : 0x00u;
+    if (m->pia0.b.out & m->pia0.b.ddr & 0x40u) in |= 0x04u;
+    return in;
 }
 
 /* ---- the I/O page ----------------------------------------------------- */
@@ -314,6 +375,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
     if (off < 0x40u && !(off & 0x10u)) {
         before_pia(m);
         mc6821_write((off & 0x20u) ? &m->pia1 : &m->pia0, reg, v);
+        update_sound(m);
         update_irq(m);
         if (reg & 1u) mc6809_stop(&m->cpu);   /* C1's enable moves the slice's end */
         return;
@@ -381,6 +443,7 @@ static void reset_lines(coco3_t *m, uint32_t fall_line) {
     m->hs_seen = t;
     m->hs_change = 0;
     update_irq(m);
+    update_sound(m);   /* the bus holds what it had: nothing drives it */
     if (m->cfg.cpu == COCO3_CPU_6309) hd6309_reset(m);
     else mc6809_reset(m);
 }
@@ -405,6 +468,8 @@ void coco3_power_on(coco3_t *m) {
     m->field_start = 0;
     m->fields = 0;
     m->field_lines = COCO3_FIELD_LINES;
+    m->sound_fed = false;
+    m->sound_level = 0;   /* XRoar's bus starts at 0 */
     reset_lines(m, 1u);
 }
 
