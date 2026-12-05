@@ -63,7 +63,9 @@ static void type(const char *s) {
         fields(4);
         coco3_key_set(&g.m, row, col, false);
         if (shift) coco3_key_set(&g.m, 6, 7, false);
-        fields(4);
+        /* After ENTER, time for BASIC to take the line in: a key pressed
+         * while it tokenises a long one is lost. */
+        fields(*s == '\n' ? 30u : 4u);
     }
 }
 
