@@ -779,7 +779,9 @@ refill, no I²C error; the die read 21–24 °C throughout. Power: the
 batteries throughout (the southbridge's charging bit clear in every
 reading), 100 % to 98 % as the southbridge reports it. A run the day
 before with a slightly smaller picture (core 0 75 % busy) gave the same,
-23–25 °C, on battery for 1,180 s and USB after.
+23–25 °C, on battery for 1,180 s and USB after. The power source makes
+no difference to the Pico board's operation, battery or USB (the owner,
+2026-12-05), and is not a variable to control in a measurement.
 
 ---
 

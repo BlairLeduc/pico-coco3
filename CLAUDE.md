@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M4, the GIME's picture, 2026-12-05**
+**Status: M5, Super Extended BASIC on the board, 2026-12-05**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -24,11 +24,15 @@ agrees with XRoar 1.13's coco3 instruction for instruction
 the same way. The picture is caught a line at a time into a frame and
 drawn by `src/core/video.c`, held to XRoar's GIME tick for tick by
 `test_video_oracle`; `tools/coco3-shot.c` writes a field as an image.
-Presenting it on the panel is M5's. Guest facts in `design.md` are from
+On the board (M5), core 1 finds the ROM in `/coco/roms/` on the card by
+SHA-1 and presents each field's changed rows through `src/core/panel.c`
+(640 ticks averaged to 320 and centred, or by the panel's RGB stripes, Alt+V), while
+core 0 runs the guest at 0.89 or 1.79 MHz from 128 KB of SRAM, under the
+60 % goal (headroom for later work, watched but not a hard limit). Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
-PSRAM passes the gate with core 1 idle, and fails at 1.79 MHz with core
+PSRAM meets the 60 % goal with core 1 idle, and is well over it at 1.79 MHz with core
 1 contending for the XIP cache, so the real presenter's contention is
 measured before 512 KB is planned. Stage 3, the GIME, is under way (§6).
 
@@ -126,6 +130,9 @@ tools/build.sh -DPICO_COCO3_UART_PORT=0 build/uart0       # the owner's Plus 2 W
 # hardware: the Debug Probe's SWD and UART, the Mac's display kept awake
 tools/board-run.sh                   # build, flash and log the skeleton, 60 s
 tools/board-run.sh bench 120         # the bench image, 120 s; out/board/*.log
+tools/board-m5.sh                    # core 0's load, the presenter on and off
+tools/board-view.sh                  # the panel's views, WIDTH 80 left on screen
+tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
 # or by hand:
 tools/uart-log.sh 60 out/m0/run.log &
 tools/flash.sh build/uart0/pico-coco3.elf

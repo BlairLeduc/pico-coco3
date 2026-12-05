@@ -64,6 +64,13 @@ typedef struct coco3_s {
     /* Pressed keys: per column, a bit per row. */
     uint8_t  keys[COCO3_KEY_COLS];
 
+    /* The joysticks (CoCo §11.4), the right then the left: each axis, X
+     * then Y, as the comparator weighs it against the DAC, 0 left or up
+     * and 65,535 right or down, and the buttons, bit 0 the right stick's.
+     * Like the keys, not state. */
+    uint16_t joy_axis[COCO3_JOYSTICKS][2];
+    uint8_t  joy_buttons;
+
     /* Time, in oscillator ticks: the tick count at the CPU cycle count
      * cyc0, and the ticks a cycle takes from there. */
     uint64_t tick0, cyc0;
@@ -192,8 +199,30 @@ int32_t  coco3_ram_index(const coco3_t *m, uint16_t a);
  * field's first line, so the caller may give another between fields. */
 void     coco3_set_frame(coco3_t *m, video_frame_t *f);
 
+/* Super Extended Color BASIC's 32 KB, the image the board looks for on
+ * the card (design.md §6 M5, CoCo D10): its SHA-1. */
+extern const uint8_t coco3_rom_sha1[20];
+
 /* A key, by the matrix's own row and column. */
 void     coco3_key_set(coco3_t *m, int row, int col, bool down);
+
+/* The whole matrix at once, a column's rows a byte, as the held-key set
+ * builds it a field at a time (keymatrix.h), and the keyboard's interrupt
+ * line brought up to date. */
+void     coco3_keys_set(coco3_t *m, const uint8_t keys[COCO3_KEY_COLS]);
+
+/* A joystick, 0 the right and 1 the left (CoCo §11.4): each axis at an
+ * end or its centre, x -1 left, 0 or 1 right, y -1 up, 0 or 1 down, and
+ * its button. */
+#define COCO3_JOY_RIGHT 0u
+#define COCO3_JOY_LEFT  1u
+void     coco3_joystick_set(coco3_t *m, unsigned stick, int x, int y, bool fire);
+
+/* An axis by the place JOYSTK reads, 0 to COCO3_JOY_PLACES - 1, each in
+ * the middle of its step of the DAC: 31 is COCO3_JOY_CENTRE. Axis 0 is
+ * X, 1 Y. */
+void     coco3_joystick_put(coco3_t *m, unsigned stick, unsigned axis, unsigned place);
+unsigned coco3_joystick_place(const coco3_t *m, unsigned stick, unsigned axis);
 
 /* The machine's copy: never `=`, since the page table points into the
  * struct and the RAM (CoCo §6, EL §2.2). dst keeps its own RAM, which

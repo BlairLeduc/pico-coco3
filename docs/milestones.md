@@ -4,6 +4,67 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M5: Super Extended BASIC on the board
+
+On branch `claude/m5-board-1796477618`, 2026-12-05 (`design.md` §6).
+**Built, checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/port/`: pico-coco's LCD, southbridge, keyboard, card (FatFs) and
+  log ring; `roms.c` finds the ROM in `/coco/roms/` by SHA-1;
+  `handoff.c` the pool of three frames; `core1.c` brings up the panel,
+  loads the ROM (a page saying what it found when it finds none) and
+  presents the rows that changed; `core0.c` runs the guest a field at a
+  time on the timer and logs its load every five seconds.
+- `src/core/panel.c`: tick pairs averaged to 320 (D11), the active area
+  centred, dirty rows by a hash of the line, and a sub-pixel view for
+  640-wide lines beside the average, stepped by Alt+V or GS over the
+  UART; averaged is the default, by the owner's choice. The view and the filter are in SRAM with
+  `video_render`.
+- `src/core/keymatrix.c`, the PicoCalc's map and the layouts, from
+  pico-coco with `test_keymap`: Ctrl as CTRL, F1 and F2 the CoCo 3's
+  own; the joysticks into `coco3.c`; `sha1.c` with `test_sha1`.
+- `test_panel`: averaging, centring, dirty rows, the border's hash,
+  50 Hz, the sub-pixel views and their closed form against the stripes.
+- `tools/board-m5.sh` (the load with the presenter on and off in one
+  sitting), `tools/board-view.sh` (the views), `uart-type.sh` and
+  `uart-screen.sh` from pico-coco.
+
+**Checked, 2026-12-05, on the owner's Plus 2 W** at 300 MHz through a
+session on the Mac, at de5b01e. Super Extended BASIC boots from the card
+to OK in 23 fields (0.42 s) and runs in real time throughout. Core 0's
+load, as a share of wall time:
+
+| Workload | Core 0 |
+|---|---:|
+| Idle at the prompt, 0.89 MHz | 22.7 % |
+| GOTO loop, 0.89 MHz | 28.3 % |
+| GOTO loop, 1.79 MHz | 42.5 % |
+| `WIDTH 80` scrolling a listing, 1.79 MHz | 56.7 % to 57.2 % |
+
+Under the 60 % goal (a goal for headroom, not a limit; §2), with little room. The control
+build (`PICO_COCO3_PRESENT=OFF`, core 1 taking frames without drawing
+them) puts the presenter's cost to core 0 at 0.4 points at most. Core 1
+scrolling 80 columns: 32 % of wall averaged; 48 % by sub-pixel, dropping
+0 to 3 frames in 300 (75 % and a quarter dropped before the filter was
+worked through and moved to SRAM). All seventeen host tests pass on the
+Mac with the ROM; the real ROM's traces agree with XRoar's for 600
+fields on the 6809 and 6309 (2,193,658 instructions). The owner looked
+at the panel: the 640-wide screen centred and legible averaged. With
+both orders on offer, the owner's close-ups showed the panel's stripes
+run red, green, blue, the RGB filter crisp and the BGR one fringed; the
+BGR view was then dropped.
+
+Planted bugs, one at a time, each caught: the pair table's average, the
+line hash ignoring the bytes, the CTRL key's column, a byte of the
+ROM's digest, the border hashed by its row counter, a filter weight,
+the BGR view's order, a weight of the closed form.
+
+**Not checked:** why a prompt at rest still sends about 12 rows a field
+(likely the cursor's blink); 512 KB in PSRAM (M6) with the presenter's
+contention; the Plus 2; key replay timings swept on Super Extended BASIC.
+The heartbeat's key count covers the PicoCalc's keyboard only, not the
+UART's.
+
 ## M4: the GIME's picture
 
 On branch `claude/m4-gime-video-1796439220`, 2026-12-05 (`design.md` §6).

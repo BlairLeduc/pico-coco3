@@ -2101,9 +2101,10 @@ speaker edges grow.
   cores running (HW §2.7). Read the counter block twice and keep a sample
   only when both reads agree: an Ace sample read while core 0 rewrote the
   block showed two windows a tenth fast and slow.
-- Record the power source: the southbridge's charging bit proves USB power;
-  its absence does not (HW §6). The Ace's release soak read the die at
-  20–21 °C throughout, on battery, at about 21 % of core 0.
+- The power source is not a variable: battery or USB makes no difference
+  to the Pico board's operation (the owner, 2026-12-05; HW §3), so a soak
+  need not record or vary it. The Ace's release soak read the die at
+  20–21 °C throughout, at about 21 % of core 0.
 
 ### 11.6 Run the archive on the host
 

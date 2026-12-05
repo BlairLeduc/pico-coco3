@@ -1,0 +1,163 @@
+/* core1.c — core 1's loop (design.md §6 M5), pico-coco's cut to M5.
+ *
+ * Bring-up in hardware-notes.md §10's order: the southbridge, the LCD,
+ * then Super Extended BASIC off the card (roms.h), with a page that says
+ * what is missing when it is not there. Then the loop: present the
+ * newest frame by the rows that changed (panel.h), pump the log, and
+ * poll the keyboard at 30 Hz. Never sleep_us here (hardware-notes.md
+ * §9.7).
+ */
+
+#include "core1.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "hardware/sync.h"
+#include "pico/stdlib.h"
+
+#include "handoff.h"
+#include "kbd.h"
+#include "lcd.h"
+#include "log.h"
+#include "panel.h"
+#include "roms.h"
+#include "southbridge.h"
+
+/* Keyboard polls (hardware-notes.md §6.1; CoCo §11.1); the poll also
+ * feeds the MCU's 2.5 s bus watchdog. */
+#define KBD_POLL_US 33333u
+
+extern const uint8_t gime_font[1536];
+
+static panel_t  s_panel;
+static uint16_t s_row[2][COCO3_PANEL_W];
+static bool     s_dirty[COCO3_PANEL_H];
+
+/* ---- the missing-ROM page ---------------------------------------------- */
+
+/* A line of text in the GIME's own font, 8x12, from column 0 of a 40. */
+static void text_line(unsigned row, const char *s, uint16_t fg, uint16_t bg) {
+    unsigned y0 = 16u + row * 12u;
+    lcd_blit_begin(0, y0, COCO3_PANEL_W, 12);
+    for (unsigned r = 0; r < 12u; r++) {
+        uint16_t *px = s_row[r & 1u];
+        const char *p = s;
+        for (unsigned c = 0; c < 40u; c++) {
+            uint8_t ch = (uint8_t)(*p ? *p++ : ' ');
+            uint8_t g = gime_font[(ch & 0x7Fu) * 12u + r];
+            for (unsigned b = 0; b < 8u; b++) px[c * 8u + b] = (g & (0x80u >> b)) ? fg : bg;
+        }
+        lcd_blit_row(px, COCO3_PANEL_W);
+    }
+    lcd_blit_end();
+}
+
+static void rom_page(const roms_report_t *r) {
+    const uint16_t white = 0xFFFFu, blue = 0x001Fu;
+    lcd_fill(0, 0, COCO3_PANEL_W, COCO3_PANEL_H, blue);
+    text_line(0, " PICO-COCO3", white, blue);
+    text_line(2, " Super Extended Color BASIC was not", white, blue);
+    text_line(3, " found:", white, blue);
+    char line[48];
+    snprintf(line, sizeof line, " %s.", roms_state_str(r->state));
+    text_line(5, line, white, blue);
+    text_line(7, " Copy the CoCo 3's 32 KB ROM image to", white, blue);
+    text_line(8, " /coco/roms/ on the card, under any", white, blue);
+    text_line(9, " name, and turn the PicoCalc off and", white, blue);
+    text_line(10, " on again.", white, blue);
+}
+
+/* ---- the present ------------------------------------------------------- */
+
+/* The frame's changed rows, in runs: a window is opened to the panel's
+ * foot at a run's first row and closed after its last, which the
+ * controller allows (the RAM write ends with CS). Rows are drawn into
+ * one buffer while the other is on the wire (hardware-notes.md §4.6). */
+static unsigned present(const video_frame_t *f) {
+    unsigned n = panel_plan(&s_panel, f, s_dirty);
+    if (!n) return 0;
+    unsigned b = 0;
+    bool open = false;
+    for (unsigned y = 0; y < COCO3_PANEL_H; y++) {
+        if (!s_dirty[y]) {
+            if (open) lcd_blit_end();
+            open = false;
+            continue;
+        }
+        panel_row(&s_panel, f, y, s_row[b]);
+        if (!open) {
+            lcd_blit_begin(0, y, COCO3_PANEL_W, COCO3_PANEL_H - y);
+            open = true;
+        }
+        lcd_blit_row(s_row[b], COCO3_PANEL_W);
+        b ^= 1u;
+    }
+    if (open) lcd_blit_end();
+    return n;
+}
+
+void core1_main(void) {
+    g_c1.start_us = time_us_32();
+
+    /* 1. The southbridge first: a dead bus is the first thing to know
+     *    about (hardware-notes.md §10). */
+    g_c1.i2c_hz = sb_init();
+    uint8_t r[2];
+    if (sb_read(SB_REG_VER, r) == SB_OK) g_c1.sb_version = r[1];
+
+    /* 2. The LCD. lcd_init busy-waits through the panel's reset rather
+     *    than sleeping, as nothing on core 1 sleeps (hardware-notes.md
+     *    §9.7). */
+    uint32_t t0 = time_us_32();
+    g_c1.spi_hz = lcd_init();
+    g_c1.lcd_us = time_us_32() - t0;
+    panel_init(&s_panel);
+
+    /* 3. The ROM. */
+    roms_load(g_boot.rom, &g_boot.report);
+    if (g_boot.report.state != ROMS_FOUND) rom_page(&g_boot.report);
+
+    g_boot.ready_us = time_us_32();
+    __dmb();
+    g_c1.ready = true;
+
+    uint32_t next_poll = time_us_32();
+    for (;;) {
+        int i = pool_take();
+        if (i >= 0) {
+            uint32_t ts = time_us_32();
+            if (g_view != s_panel.view) panel_set_view(&s_panel, g_view);
+#if PICO_COCO3_PRESENT
+            unsigned rows = present(&g_pool.buf[i]);
+#else
+            /* The control (design.md §6 M5): frames taken and given back
+             * unseen, so core 0's load can be told from the presenter's. */
+            unsigned rows = 0;
+            (void)present;
+#endif
+            pool_release(i);
+            uint32_t us = time_us_32() - ts;
+            g_c1.presents++;
+            g_c1.rows += rows;
+            g_c1.busy_us += us;
+            g_c1.last_us = us;
+            if (us > g_c1.max_us) g_c1.max_us = us;
+        }
+
+        log_pump();
+
+        /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md
+         * §6.1). */
+        uint32_t now = time_us_32();
+        if ((int32_t)(now - next_poll) >= 0) {
+            next_poll = now + KBD_POLL_US;
+            g_c1.key_events += kbd_poll();
+            uint32_t us = time_us_32() - now;
+            if (us > g_c1.poll_max_us) g_c1.poll_max_us = us;
+            g_c1.polls++;
+        }
+
+        if (i < 0) busy_wait_us_32(20);
+    }
+}

@@ -12,6 +12,8 @@ set(PICO_COCO3_HOST_TESTS
     test_machine
     test_irq
     test_video
+    test_keymap
+    test_panel
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})
@@ -32,6 +34,15 @@ target_compile_options(test_boot PRIVATE ${PICO_COCO3_WARNINGS})
 target_compile_definitions(test_boot PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME test_boot COMMAND test_boot)
 set_tests_properties(test_boot PROPERTIES SKIP_RETURN_CODE 77)
+
+# SHA-1 and the digest the board looks for (design.md §6 M5): runs
+# everywhere, and checks the owner's image too where guest3.c finds it.
+add_executable(test_sha1 test_sha1.c guest3.c)
+target_link_libraries(test_sha1 PRIVATE pico_coco3_core)
+target_include_directories(test_sha1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_sha1 PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_sha1 PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_sha1 COMMAND test_sha1)
 
 # The bench's library brings the slow path, which the CPU tests define
 # for themselves, so only test_bench links it.

@@ -17,3 +17,7 @@ Settled 2026-12-05 from the owner's image; XRoar 1.13's list of known
 ROMs agrees by CRC-32. A copy with a two-byte header (`$00 $80`) before
 the 32 KB is accepted too. XRoar wants the clean image: name it with
 `COCO3_ROM` for `tools/trace/trace-coco3.sh`.
+
+On the board the ROM is read from the card's `/coco/roms/`, the
+directory pico-coco uses, recognised the same way by the SHA-1 of the
+file's last 32 KB, so either form serves.

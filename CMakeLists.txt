@@ -21,6 +21,11 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/bus.c
     src/core/video.c
     src/core/gime_font.c
+    src/core/keymatrix.c
+    src/core/keymap_picocalc.c
+    src/core/keylayout.c
+    src/core/panel.c
+    src/core/sha1.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -201,11 +206,60 @@ else()
             VERBATIM)
     endfunction()
 
-    # The skeleton's image (design.md §6): the board brought up at 300 MHz
-    # with its PSRAM verified, reported over the UART. The emulator grows
-    # into it from M2 on.
-    add_executable(pico-coco3 src/port/main.c)
+    # FatFs is not in the tree (THIRD-PARTY.md). The SDK carries a copy for
+    # TinyUSB, and ff.h includes "ffconf.h" from its own directory, so the
+    # files are copied into the build tree beside our src/port/fatfs/ffconf.h
+    # rather than compiled in place (which would find TinyUSB's config).
+    set(PICO_COCO3_FATFS_SRC ${PICO_SDK_PATH}/lib/tinyusb/lib/fatfs/source)
+    set(PICO_COCO3_FATFS_DIR ${CMAKE_BINARY_DIR}/fatfs)
+    foreach(f ff.c ff.h ffunicode.c diskio.h)
+        if (NOT EXISTS ${PICO_COCO3_FATFS_SRC}/${f})
+            message(FATAL_ERROR "pico-coco3: FatFs ${f} not found in ${PICO_COCO3_FATFS_SRC}")
+        endif()
+        configure_file(${PICO_COCO3_FATFS_SRC}/${f} ${PICO_COCO3_FATFS_DIR}/${f} COPYONLY)
+    endforeach()
+    configure_file(src/port/fatfs/ffconf.h ${PICO_COCO3_FATFS_DIR}/ffconf.h COPYONLY)
+
+    add_library(pico_coco3_fatfs STATIC
+        ${PICO_COCO3_FATFS_DIR}/ff.c
+        ${PICO_COCO3_FATFS_DIR}/ffunicode.c
+    )
+    target_include_directories(pico_coco3_fatfs PUBLIC ${PICO_COCO3_FATFS_DIR})
+    # Third-party code: built as it comes, without our -Werror.
+
+    # The emulator (design.md §6 M5): Super Extended BASIC off the card,
+    # the picture on the panel, the keyboard, both cores.
+    add_executable(pico-coco3
+        src/port/main.c
+        src/port/core0.c
+        src/port/core1.c
+        src/port/handoff.c
+        src/port/roms.c
+        src/port/lcd.c
+        src/port/southbridge.c
+        src/port/kbd.c
+        src/port/log.c
+        src/port/sd.c
+        src/port/diskio.c
+        src/port/storage.c
+    )
     pico_coco3_firmware(pico-coco3)
+    # OFF is the presenter's control (design.md §6 M5): core 1 takes each
+    # frame and gives it back unseen, so core 0's load can be measured
+    # with and without the panel's traffic in the same sitting.
+    option(PICO_COCO3_PRESENT "Draw the frames on the panel" ON)
+    if (PICO_COCO3_PRESENT)
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=1)
+    else()
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=0)
+    endif()
+    target_link_libraries(pico-coco3
+        pico_coco3_fatfs
+        pico_multicore
+        hardware_dma
+        hardware_i2c
+        hardware_spi
+    )
 
     # The M2 bench: the 6809 alone, timed on the basic and mix workloads
     # (CoCo §7.5). One core, no LCD, keyboard or audio.
