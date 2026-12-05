@@ -34,12 +34,12 @@ in each five seconds, none dropped, rt 0.999 to 1.001 throughout:
 | `WIDTH 80` scrolling, 1.79 MHz | 56.3 % / 31 % | 55.5 % / 31 % | 56.2 % |
 | `HSCREEN 2`, random lines, 1.79 MHz | 55.2–55.9 % / 20 % | 49.0–49.5 % / 20 % | 55.7–56.1 % |
 | Idle at the prompt, 1.79 MHz | 31.7 % / 9.1 % | 31.6 % / 9.1 % | 32.0 % |
-| 28 banks walked through $FFA2, 1.79 MHz | 30.7 % / 7.6 % | 30.6 % / 7.6 % | 30.8 % |
+| 32 banks walked through $FFA2, 1.79 MHz | 30.7 % / 7.6 % | 30.6 % / 7.6 % | 30.8 % |
 
 PSRAM costs core 0 under a point except while BASIC draws on HSCREEN 2,
 6 points; the presenter-off build is the same there, so the cost is core
 0's own PSRAM reads and writes, not core 1. All under the 60 % goal.
-The bank walk proves the MMU over 28 banks in PSRAM, but BASIC's own
+The bank walk proves the MMU over 32 banks in PSRAM, but BASIC's own
 work dominates it: it is no stress test.
 
 The first run of the script typed the bank walk without spaces BASIC

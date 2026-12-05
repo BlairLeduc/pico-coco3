@@ -201,7 +201,7 @@ into SRAM, the presenter reading PSRAM past the cache (HW §9.3), and
 
 **Measured with the real presenter, 2026-12-05** (M6, §6): the guest's
 512 KB in PSRAM costs core 0 nothing measurable in BASIC's loops, at its
-prompt or over a walk of 28 banks through the MMU, and 0.9 points
+prompt or over a walk of 32 banks through the MMU, and 0.9 points
 scrolling 80 columns; drawing on HSCREEN 2 at 1.79 MHz it costs 6 points
 (55.6 % against 49.3 % in SRAM). The presenter adds nothing to that: with
 it off, the same 56 %. The cost is core 0's own reads of PSRAM, the

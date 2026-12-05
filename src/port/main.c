@@ -89,8 +89,12 @@ int main(void) {
 
 #if PICO_COCO3_RAM_K == 512
     if (!ps.ok || ps.bytes < COCO3_RAM_MAX) {
-        log_printf("  guest        : not started; the PSRAM did not verify, and 512 KB "
-                   "needs it\n");
+        if (!ps.ok)
+            log_printf("  guest        : not started; the PSRAM did not verify, and 512 KB "
+                       "needs it\n");
+        else
+            log_printf("  guest        : not started; the PSRAM has %lu bytes, and 512 KB "
+                       "needs %lu\n", (unsigned long)ps.bytes, (unsigned long)COCO3_RAM_MAX);
         for (;;) sleep_ms(1000);
     }
     uint8_t *ram = (uint8_t *)BOARD_PSRAM_BASE;

@@ -11,7 +11,7 @@
 # UART (uart-type.sh), 20 s each, four heartbeats: a GOTO loop at 0.89 MHz;
 # the same at 1.79 MHz; 80 columns scrolling; HSCREEN 2 drawn on by
 # random lines (the picture fetched from the high banks); and a walk over
-# 28 banks mapped in turn at $4000 by the MMU, touching a byte in 64 of
+# 32 banks mapped in turn at $4000 by the MMU, touching a byte in 64 of
 # each (in 128 KB they fold onto 8). Super Extended BASIC reads a keyword
 # run on to a variable's letter or an &H literal's digits as part of
 # them (?SN ERROR), so those keep their spaces; typing the long lines at

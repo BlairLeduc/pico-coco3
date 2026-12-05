@@ -2413,7 +2413,7 @@ guest cycles. Host cycles per guest instruction, SRAM → PSRAM:
   The same interpreter and board, 2026-12-05, a CoCo 3's 512 KB in PSRAM
   against 128 KB in SRAM in the same sitting, core 1 presenting frames
   from SRAM with its hot path in SRAM: within a point of core 0 in BASIC
-  loops, at the prompt and over a walk of 28 8 KB banks, and 6 points
+  loops, at the prompt and over a walk of 32 8 KB banks, and 6 points
   (55.6 % against 49.3 %) while BASIC drew lines on a 320×192 bitmap
   whose bytes are also fetched each frame for the picture. With the
   second core idle the PSRAM build gave the same 56 %, so the cost was

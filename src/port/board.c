@@ -139,8 +139,10 @@ static uint32_t xs32(uint32_t *s) {
     return *s = x;
 }
 
-/* The offset of word i of the check: every power-of-two word offset, then
- * PSRAM_CHECK_RANDOM pseudo-random ones over the whole part. */
+/* The offset of word i of the check: word 0, every power-of-two word
+ * offset, then PSRAM_CHECK_RANDOM pseudo-random ones over the whole part.
+ * Word 0 is where a guest's RAM starts, so it is checked by name. */
+#define PSRAM_WORD0 0x5A5AC3C3u
 #define PSRAM_CHECK_RANDOM 16384u
 
 static void psram_round_trip(void) {
@@ -152,6 +154,7 @@ static void psram_round_trip(void) {
  * read back; the count of words that differ. */
 static uint32_t psram_pass(volatile uint32_t *w, uint32_t words, uint32_t inv) {
     uint32_t bad = 0, seed;
+    w[0] = PSRAM_WORD0 ^ inv;
     for (uint32_t o = 1; o < words; o <<= 1) w[o] = (o * 0x9E3779B1u) ^ inv;
     seed = 0x2545F491u;
     for (uint32_t i = 0; i < PSRAM_CHECK_RANDOM; i++) {
@@ -159,14 +162,16 @@ static uint32_t psram_pass(volatile uint32_t *w, uint32_t words, uint32_t inv) {
         w[o] = o ^ 0xA5A5A5A5u ^ inv;
     }
     psram_round_trip();
-    /* A random offset may land on a power of two and overwrite it: check
-     * the random ones first, in the order written, and the powers of two
-     * only where no random write fell. */
+    /* A random offset may land on word 0 or a power of two and overwrite
+     * it: check the random ones first, in the order written, and the
+     * others only where no random write fell. */
     seed = 0x2545F491u;
     for (uint32_t i = 0; i < PSRAM_CHECK_RANDOM; i++) {
         uint32_t o = xs32(&seed) & (words - 1u);
         if (w[o] != (o ^ 0xA5A5A5A5u ^ inv)) bad++;
     }
+    uint32_t v0 = w[0];
+    if (v0 != (PSRAM_WORD0 ^ inv) && v0 != (0xA5A5A5A5u ^ inv)) bad++;
     for (uint32_t o = 1; o < words; o <<= 1) {
         uint32_t v = w[o];
         if (v != ((o * 0x9E3779B1u) ^ inv) && v != (o ^ 0xA5A5A5A5u ^ inv)) bad++;
