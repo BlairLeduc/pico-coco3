@@ -1,7 +1,7 @@
 /* coco3-trace.c — this core's half of the trace diff against XRoar
  * (CoCo §15.2, EL §11.4, design.md §6 M2).
  *
- *   coco3-trace [-ram 128|512] [-cpu 6309] [-fields N] [-rom FILE]
+ *   coco3-trace [-ram 128|512|1024|2048] [-cpu 6309] [-fields N] [-rom FILE]
  *               [-cart rsdos] > ours.trace
  *
  * -rom runs another 32 KB image instead, such as synth-rom.py's.
@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-cpu") && i + 1 < argc)
             cpu = !strcmp(argv[++i], "6309") ? COCO3_CPU_6309 : COCO3_CPU_6809;
         else {
-            fprintf(stderr, "usage: %s [-ram 128|512] [-cpu 6809|6309] [-fields N] [-rom FILE] [-cart rsdos]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-ram 128|512|1024|2048] [-cpu 6809|6309] [-fields N] [-rom FILE] [-cart rsdos]\n", argv[0]);
             return 2;
         }
     }

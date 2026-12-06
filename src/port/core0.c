@@ -139,23 +139,12 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
 #endif
 }
 
-/* RAM in the build: 512 KB only where it has the PSRAM for it
- * (design.md §6 M6). */
-unsigned core0_ram_k(unsigned want) {
-#if PICO_COCO3_RAM_K == 512
-    return want == 512u ? 512u : 128u;
-#else
-    (void)want;
-    return 128u;
-#endif
-}
-
 /* The machine switched off and on with a RAM and a CPU (design.md §6
  * M8): the ROMs and the cartridge as main.c loaded them, which are not
  * kept anywhere else once the guest runs (handoff_boot_done); RAM
  * cleared, and the drives' disks back in. */
 void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
-    coco3_reconfigure(m, core0_ram_k(ram_k), cpu);
+    coco3_reconfigure(m, ram_k, cpu);
     coco3_power_on(m);
     dskio_attach(m);
     g_ui.ram_k = m->cfg.ram_k;

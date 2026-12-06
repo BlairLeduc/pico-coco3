@@ -28,14 +28,18 @@
 
 /* ---- Memory (design.md §4, §6 M2) ------------------------------------ */
 
-/* RAM is 128 KB or 512 KB, as XRoar's `-ram` takes it; the GIME's six
- * bank bits reach 512 KB, and 128 KB answers to the low four, so every
- * bank mirrors there (XRoar's RAM_ORG(17, 9, 0)). The ROM is one 32 KB
- * image, Super Extended Color BASIC, which XRoar knows by its CRC-32
- * (design.md §7). */
-#define COCO3_RAM_MAX     0x80000u      /* 512 KB                           */
+/* RAM is 128 KB, 512 KB, 1 MB or 2 MB, as XRoar's `-ram` takes it. The
+ * GIME's six bank bits reach 512 KB, and 128 KB answers to the low four,
+ * so every bank mirrors there (XRoar's RAM_ORG(17, 9, 0)); past 512 KB
+ * the memory extension adds two bits, so 256 blocks of 8 KB reach 2 MB,
+ * and 1 MB answers to the lower of them (design.md §6 M11). The ROM is
+ * one 32 KB image, Super Extended Color BASIC, which XRoar knows by its
+ * CRC-32 (design.md §7). */
+#define COCO3_RAM_MAX     0x200000u     /* 2 MB                             */
+#define COCO3_RAM_GIME    0x80000u      /* 512 KB, the GIME's own reach     */
 #define COCO3_RAM_SMALL   0x20000u      /* 128 KB                           */
 #define COCO3_BANK_SIZE   0x2000u       /* the MMU's 8 KB                   */
+#define COCO3_BLOCKS      (COCO3_RAM_MAX / COCO3_BANK_SIZE)
 #define COCO3_ROM_SIZE    0x8000u
 
 /* ---- Time (design.md §6 M2) ------------------------------------------- */

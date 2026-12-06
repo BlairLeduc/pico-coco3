@@ -180,7 +180,7 @@ static int test_reconfigure(void) {
                 0x10, 0xB7, 0x03, 0x00,   /* STW $0300  */
                 0x20, 0xFE);              /* BRA *      */
     boot();
-    CHECK(m.ram_mask == COCO3_RAM_MAX - 1u, "512 KB to begin with");
+    CHECK(m.ram_mask == COCO3_RAM_GIME - 1u, "512 KB to begin with");
     coco3_run_field(&m);
     /* Control: the MC6809E stores no $1234. */
     int32_t at = coco3_ram_index(&m, 0x0300);
@@ -196,7 +196,7 @@ static int test_reconfigure(void) {
 
     coco3_reconfigure(&m, 512u, COCO3_CPU_6809);
     coco3_power_on(&m);
-    CHECK(m.ram_mask == COCO3_RAM_MAX - 1u, "not 512 KB again");
+    CHECK(m.ram_mask == COCO3_RAM_GIME - 1u, "not 512 KB again");
     CHECK(m.ram[at] == 0 && m.ram[at + 1] == 0, "power-on did not clear the RAM");
     coco3_run_field(&m);
     CHECK(!(m.ram[at] == 0x12 && m.ram[at + 1] == 0x34), "the 6809 again ran LDW");

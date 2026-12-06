@@ -70,15 +70,19 @@ static settings_status_t layout(settings_t *s, const char *v) {
     return SET_OK;
 }
 
-static const char *const k_rams[] = { "128", "512" };
-static const unsigned k_ram_k[] = { 128u, 512u };
+/* XRoar's sizes for the coco3 (design.md §6 M11). */
+static const char *const k_rams[] = { "128", "512", "1024", "2048" };
+static const unsigned k_ram_k[] = { 128u, 512u, 1024u, 2048u };
+#define RAMS (sizeof k_ram_k / sizeof k_ram_k[0])
 static const char *const k_cpus[] = { "6809", "6309" };
 static const char *const k_views[] = { "averaged", "subpixel" };
 _Static_assert(COCO3_CPU_6809 == 0 && COCO3_CPU_6309 == 1, "k_cpus' order");
 _Static_assert(PANEL_AVERAGE == 0 && PANEL_SUB_RGB == 1 && PANEL_VIEWS == 2, "k_views' order");
 
 const char *settings_ram_str(unsigned ram_k) {
-    return ram_k == 128u ? k_rams[0] : k_rams[1];
+    for (unsigned i = RAMS; i-- > 1u;)
+        if (ram_k >= k_ram_k[i]) return k_rams[i];
+    return k_rams[0];
 }
 
 const char *settings_cpu_str(coco3_cpu_t cpu) {
@@ -99,7 +103,7 @@ static settings_status_t one_of(const char *v, const char *const *names, unsigne
 
 static settings_status_t ram(settings_t *s, const char *v) {
     unsigned i;
-    settings_status_t st = one_of(v, k_rams, 2u, &i);
+    settings_status_t st = one_of(v, k_rams, RAMS, &i);
     if (st == SET_OK) s->ram_k = k_ram_k[i];
     return st;
 }

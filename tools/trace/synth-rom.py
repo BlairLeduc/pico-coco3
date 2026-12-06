@@ -125,6 +125,36 @@ lda(0x9000)                             # the internal ROM
 lda(0xFE00)                             # $FE00 through task one
 lda_i(0x48); sta(0xFF90)                # MC3: $FE00 from bank $3F
 lda(0xFE00)
+# M11: every block number at $4000 through $FFA2, all eight bits, each
+# block's first byte its own number; then each read back into B, so the
+# trace sees where the RAM mirrors and where the ROM answers ($3C-$3F
+# and their images above, as the GIME decodes six bits).
+emit(0x4F)                              # CLRA
+label("bwrite")
+sta(0xFFA2)
+sta(0x4000)
+emit(0x4C)                              # INCA
+bra(0x26, "bwrite")                     # BNE
+label("bread")
+sta(0xFFA2)
+ldb(0x4000)
+emit(0x4C)                              # INCA
+bra(0x26, "bread")                      # BNE: $FFA2 is $00 again
+lda_i(0xC5); sta(0xFFAA)                # task two: $4000 from block $C5
+lda_i(0x01); sta(0xFF91)
+ldb(0x4000)
+lda_i(0x00); sta(0xFF91)
+lda_i(0x81); sta(0xFFAA)                # back to $01, through the top bits
+lda_i(0x01); sta(0xFFAA)
+lda_i(0x5A); sta(0xFE01)                # MC3: bank $3F of the first 512 KB,
+lda_i(0xFF); sta(0xFFA7)                # whatever $FFA7's top bits
+ldb(0xFE01)
+lda_i(0x40); sta(0xFF90)                # MC3 off: $FE01 from block $FF
+ldb(0xFE01)
+lda_i(0x3F); sta(0xFFA7)
+lda_i(0x48); sta(0xFF90)
+lda_i(0x03); sta(0xFF9B)                # the picture's 512 KB, then back
+lda_i(0x00); sta(0xFF9B)
 ldb_i(0x00)
 emit(0xBD); word("apply")               # JSR apply: the first setting
 emit(0x1C, 0xAF)                        # ANDCC #$AF: IRQ and FIRQ

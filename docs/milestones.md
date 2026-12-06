@@ -4,6 +4,92 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M11: 2 MB
+
+On branch `claude/m11-2mb`, 2026-12-05 to 06 (`design.md` §6 M11).
+**Checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/core/coco3.c`: the RAM 128 KB, 512 KB, 1 MB or 2 MB, and past
+  512 KB the memory extension as XRoar 1.13's coco3 has it (its DAT
+  board): bits 6-7 of each bank register's write, its own copies of
+  INIT0's MMUEN and MC3 and of INIT1's task, and bits 0-1 of $FF9B for
+  the picture's 512 KB. Its two bits are zero with the MMU off and in the
+  constant page; RESET leaves it, power-on clears it; it is never read
+  back. The GIME still decides ROM or RAM from its own six bits.
+- Every 8 KB block is reached through `block[256]`, its place, built
+  from the RAM's size (a block past it is its mirror) at init, at a
+  reconfigure and in a copy. The page table and the picture read through
+  it; the line capture finds a line's block once, not a byte at a time.
+- The settings take `ram = 1024` and `2048`, and Setup steps through the
+  four sizes. The 128 KB SRAM build is gone (`PICO_COCO3_RAM_K`, its CI
+  step, the HD6309 in flash that it needed, and `board-m6.sh`'s
+  `sram128`): 128 KB is a setting of the one build, in PSRAM.
+
+**Checked on the host, 2026-12-05**, on the owner's Mac: all
+twenty-seven tests pass.
+
+- `test_gime` holds the extension, each rule beside a control: blocks
+  $C1 and $01 apart in 2 MB, $C1 on $41 in 1 MB and on $01 in 512 KB;
+  task two; the MMU off and the constant page in the first 512 KB; the
+  GIME's six bits read back; the extension through a RESET, and cleared
+  at power-on; $FF9B's 512 KB in `coco3_text_row` and in the frame,
+  for a line in one block, one crossing into the next and one wrapping
+  at the 512 KB's end; a copy's blocks in its own RAM. Planted, one at
+  a time, each caught: MMUEN ignored, MC3 ignored, the task ignored, no
+  new map on a write that moved only the extension, power-on keeping it,
+  a copy keeping the original's blocks, $FF9B ignored (in the frame's
+  fast path and its slow path), and the fast path taken across a block.
+  Not caught: the 1 MB mask dropped from a bank register's bits, which
+  the block table's mirror makes the same.
+- The trace diff at 128, 512, 1024 and 2048 KB, BASIC's boot and the
+  stand-in ROM, which now writes every block number at $4000 and reads
+  each back, takes task two and the constant page with the top bits
+  set, and writes $FF9B: every run agrees with XRoar for 600 fields, the
+  HD6309's at 2 MB too. The 512 KB and 2 MB traces differ from each
+  other in 720 lines; MC3 ignored by the extension, planted, diverged at
+  the constant page's read.
+- `test_os9`: NitrOS-9 3.3.0's Level 2 kernels, unchanged, find the RAM:
+  MFREE 1952k (6809) and 1960k (6309) in 2 MB, 928k in 1 MB, 1536k and
+  512k more than in 512 KB. In 2 MB, eight 56k SLEEPs take more than the
+  first 512 KB has free, and the fourteen utilities loaded after them
+  take 21 blocks above it, every CRC checking under IDENT. The top bit
+  dropped from the map, planted, left NitrOS-9 928k in 2 MB.
+
+**Checked on the board, 2026-12-05 to 06**, the owner's Plus 2 W
+through the Debug Probe, the UART0 build at `eb99df0` plus this
+branch's tree, logs in `out/m11/` and `out/m9/` (gitignored).
+`tools/board-m11.sh` sets 2 MB from Setup and runs M9's workloads, the
+SLEEPs at 56k; `board-m9.sh` is the 512 KB control.
+
+- In 2 MB both CPUs boot NitrOS-9 from the card. MFREE: 1952k (6809),
+  1960k (6309); 1424k and 1432k with the SLEEPs and utilities in, free
+  from block $4D up, so the work reached 616 KB. IDENT checks Asm's and
+  Backup's CRCs there each time (`os9-2mb-20261205-234735.log`).
+- The first build fetched the picture a byte at a time through the
+  table: at the shell core 0 was 26.0 % busy in 512 KB and in 2 MB
+  alike, against M10's 22 %. So the cost was the build, not the size;
+  finding the block once a line removed it. Then, in one sitting:
+
+  | Shell+, core 0 busy | MC6809E | HD6309 |
+  |---|---|---|
+  | M10's build, 512 KB (`control-m10-os9-20261205-233234.log`) | 22.0 % | 22.1 % |
+  | This build, 512 KB (`os9-20261205-231722.log`) | 20.7 % | 21.0 % |
+  | This build, 2 MB | 20.7-22.8 % | 21.0-22.6 % |
+
+  DISASM to the window peaked at 39.8-41.0 % (6809) and 50.3-52.6 %
+  (6309) in the three; DCHECK at 36.8-40.7 %, with rt at 0.961-0.986.
+  The 2 MB memory workload peaks at 40.5-40.7 %, against 31-33 % in
+  512 KB, and the HD6309's rt fell to 0.908 there, but its SLEEPs take
+  56k each, so it is not the same work.
+- In 1 MB NitrOS-9 works, as the owner checked by hand on the same
+  board, 2026-12-06: MFREE 928k, as on the host. No log was kept.
+
+**Not checked:** a program other than NitrOS-9 that uses more than 512
+KB, or the picture shown from above 512 KB, on the board (both on the
+host only); core 0's load in 1 MB, not logged; the extension's behaviour on any real board,
+whose designs differ (`design.md` §7); the sound's underruns against
+M10's, not counted.
+
 ## M10: the disks in PSRAM
 
 On branch `claude/m10-disk-cache`, 2026-12-05 (`design.md` §6 M10),

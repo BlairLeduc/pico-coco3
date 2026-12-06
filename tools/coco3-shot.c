@@ -1,7 +1,7 @@
 /* coco3-shot.c — a field of the GIME's picture as an image (design.md
  * §6 M4, D11).
  *
- *   coco3-shot [-fields N] [-type TEXT] [-card N] [-ram 128|512] out.ppm
+ *   coco3-shot [-fields N] [-type TEXT] [-card N] [-ram 128|512|1024|2048] out.ppm
  *
  * Boots a CoCo 3 on the owner's ROM (found as test/host/guest3.c finds
  * it), types TEXT ("\n" for ENTER) once BASIC says OK, runs N more fields,
@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
         else if (argv[i][0] != '-' && !out) out = argv[i];
         else {
-            fprintf(stderr, "usage: %s [-fields N] [-type TEXT] [-card N] [-ram 128|512] out.ppm\n",
+            fprintf(stderr, "usage: %s [-fields N] [-type TEXT] [-card N] [-ram 128|512|1024|2048] out.ppm\n",
                     argv[0]);
             return 2;
         }

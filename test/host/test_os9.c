@@ -297,6 +297,9 @@ static int test_boot(void) {
         { NOS9_6309, COCO3_CPU_6309, 512, "NitrOS-9/6309 Level 2 V3.3.0", 424, true },
         { NOS9_6809, COCO3_CPU_6809, 128, "NitrOS-9/6809 Level 2 V3.3.0", 32, false },
         { NOS9_6309, COCO3_CPU_6309, 128, "NitrOS-9/6309 Level 2 V3.3.0", 40, true },
+        { NOS9_6809, COCO3_CPU_6809, 2048, "NitrOS-9/6809 Level 2 V3.3.0", 1952, true },
+        { NOS9_6309, COCO3_CPU_6309, 2048, "NitrOS-9/6309 Level 2 V3.3.0", 1960, true },
+        { NOS9_6809, COCO3_CPU_6809, 1024, "NitrOS-9/6809 Level 2 V3.3.0", 928, true },
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         if (!s_path[cases[i].disk][0]) continue;
@@ -372,14 +375,17 @@ static int test_disk(void) {
 
 /* Eight processes in the background and fourteen utilities loaded, then
  * IDENT -S -M over each module in memory. */
-static int test_memory(disk_id_t id, coco3_cpu_t cpu) {
+static int test_memory(disk_id_t id, coco3_cpu_t cpu, unsigned ram_k) {
     const char *what = cpu_name(cpu);
-    CHECK(load(id) && boot(512, cpu, 90), "%s memory: boot", what);
+    CHECK(load(id) && boot(ram_k, cpu, 90), "%s memory, %u KB: boot", what, ram_k);
     CHECK(shell("tmode pau=0\r", 30), "%s memory: TMODE -PAUSE", what);
     int before = mfree_k();
+    /* Past 512 KB, each sleeper takes 56k, 448k in all, more than the
+     * first 512 KB has free: the modules loaded after must go above it. */
+    const char *sleep = ram_k > 512u ? "sleep 30000 #56k&\r" : "sleep 30000&\r";
     for (int i = 0; i < 8; i++)
-        CHECK(shell("sleep 30000&\r", 30) && !screen_has("ERROR"),
-              "%s memory: SLEEP in the background", what);
+        CHECK(shell(sleep, 30) && !screen_has("ERROR"), "%s memory: SLEEP in the background",
+              what);
     static const char *mods[] = { "asm", "dcheck", "ded", "disasm", "debug", "backup", "cobbler",
                                   "binex", "devs", "dirsort", "dmem", "cmp", "format", "ident" };
     char line[128];
@@ -390,15 +396,17 @@ static int test_memory(disk_id_t id, coco3_cpu_t cpu) {
     int busy = mfree_k();
     CHECK(before > 0 && busy > 0 && before - busy >= 96,
           "%s memory: MFREE %dk before, %dk with the processes and modules", what, before, busy);
-    /* The blocks above 128 KB that hold anything: not all one byte. */
-    unsigned used_high = 0;
-    for (unsigned b = 16; b < 64; b++) {
+    /* The blocks above 128 KB, or past 512 KB with the extension, that
+     * hold anything: not all one byte. */
+    unsigned used_high = 0, lo = ram_k > 512u ? 64u : 16u;
+    for (unsigned b = lo; b < ram_k / 8u; b++) {
         const uint8_t *p = g.ram + (size_t)b * COCO3_BANK_SIZE;
         bool flat = true;
         for (unsigned i = 1; i < COCO3_BANK_SIZE && flat; i++) flat = p[i] == p[0];
         used_high += !flat;
     }
-    CHECK(used_high >= 16, "%s memory: %u blocks above 128 KB hold anything", what, used_high);
+    CHECK(used_high >= 16, "%s memory, %u KB: %u blocks above %u KB hold anything", what, ram_k,
+          used_high, lo * 8u);
     unsigned bad = 0;
     for (unsigned i = 0; i < sizeof mods / sizeof mods[0]; i++) {
         snprintf(line, sizeof line, "ident -s -m %s\r", mods[i]);
@@ -439,8 +447,10 @@ int main(void) {
     if (test_clock(NOS9_6809, COCO3_CPU_6809)) return 1;
     if (test_clock(NOS9_6309, COCO3_CPU_6309)) return 1;
     if (test_disk()) return 1;
-    if (test_memory(NOS9_6809, COCO3_CPU_6809)) return 1;
-    if (test_memory(NOS9_6309, COCO3_CPU_6309)) return 1;
+    if (test_memory(NOS9_6809, COCO3_CPU_6809, 512)) return 1;
+    if (test_memory(NOS9_6309, COCO3_CPU_6309, 512)) return 1;
+    if (test_memory(NOS9_6809, COCO3_CPU_6809, 2048)) return 1;
+    if (test_memory(NOS9_6309, COCO3_CPU_6309, 2048)) return 1;
     host_disk_free(&s_d0);
     host_disk_free(&s_d1);
     TEST_DONE();

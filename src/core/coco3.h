@@ -1,8 +1,8 @@
 /* coco3.h — the machine (design.md §2, §6 M2).
  *
  * The CPU (an MC6809E or an HD6309), the page table it reaches memory
- * through (CoCo §8.1, EL §4.1), the GIME's registers and MMU, 128 or
- * 512 KB of RAM, the 32 KB ROM, the two PIAs and the keyboard matrix,
+ * through (CoCo §8.1, EL §4.1), the GIME's registers and MMU, 128 KB to
+ * 2 MB of RAM with the memory extension past 512 KB (M11), the 32 KB ROM, the two PIAs and the keyboard matrix,
  * and the run loop that times them in oscillator ticks, with the GIME's
  * HS and FS on the PIA0 lines that BASIC counts, and the GIME's own
  * interrupts and timer (M3). Its picture is M4, and the cartridge port
@@ -46,7 +46,7 @@ typedef struct {
 typedef enum { COCO3_CPU_6809 = 0, COCO3_CPU_6309 = 1 } coco3_cpu_t;
 
 typedef struct {
-    unsigned    ram_k;     /* 128 or 512                                  */
+    unsigned    ram_k;     /* 128, 512, 1024 or 2048 (coco3_ram_k)        */
     coco3_cpu_t cpu;
     cart_kind_t cart;      /* what is in the cartridge port (cart.h)      */
 } coco3_config_t;
@@ -158,6 +158,25 @@ typedef struct coco3_s {
     uint32_t ram_mask;         /* RAM's size less one                     */
     bool     rom_present;
 
+    /* The memory extension past 512 KB (design.md §6 M11), as XRoar 1.13's
+     * coco3 has it: a part beside the GIME that latches what the CPU
+     * writes to the GIME's registers and adds the two bits above the
+     * GIME's six to a RAM access, so a block number has eight and reaches
+     * 2 MB. It takes bits 6-7 of each bank register's write, INIT0's MMUEN
+     * and MC3, INIT1's task, and bits 0-1 of $FF9B, which the GIME
+     * ignores, as the 512 KB the picture is read from. Its two bits are
+     * zero with the MMU off and in the constant page, as its own latches
+     * have them. RESET does not reach it; power-on clears it. `mask` is
+     * the bits the RAM has: none to 512 KB, $40 at 1 MB, $C0 at 2 MB.
+     * Never read back: XRoar's `readable-dat` is off by default. */
+    struct {
+        uint8_t mask;
+        bool    mmuen, mc3;
+        uint8_t task;          /* 0 or 8, the first register of the task   */
+        uint8_t bank[16];      /* bits 6-7                                  */
+        uint32_t vbase;        /* the picture's 512 KB, at bit 19           */
+    } ext;
+
     /* The trace driver's hook (tools/trace/coco3-trace.c): when set, each
      * run slice is one step, an instruction, an interrupt's entry or a
      * cycle of a wait, and the hook is called after it. NULL in the
@@ -165,9 +184,13 @@ typedef struct coco3_s {
     void   (*step_hook)(struct coco3_s *m);
     void    *hook_ctx;
 
-    /* RAM is the caller's, ram_k KB of it (coco3_init): on the board
-     * 512 KB is in PSRAM, outside the struct (design.md §4). */
+    /* RAM is the caller's, ram_k KB of it (coco3_init): on the board it
+     * is in PSRAM, outside the struct (design.md §4). Every 8 KB block an
+     * eight-bit number names is reached through `block`, its place, so
+     * that a block may live elsewhere if a measurement asks for it
+     * (design.md §6 M11); a block past the RAM's size is its mirror. */
     uint8_t *ram;
+    uint8_t *block[COCO3_BLOCKS];
     uint8_t  rom[COCO3_ROM_SIZE];
 
     /* The cartridge port (cart.h), and its ROM's pool. */
@@ -191,6 +214,10 @@ bool     coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len);
  * Disk BASIC's 8 KB. False if it is empty or larger than 16 KB. */
 bool     coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len);
 
+/* The RAM's size in KB that `k` names: 128, 512, 1024 or 2048, the
+ * largest of them not over `k`, or 128 below. */
+unsigned coco3_ram_k(unsigned k);
+
 /* Another RAM and CPU for the next power-on (design.md §6 M8), the ROMs
  * and cartridge as they were loaded: call coco3_power_on next. The RAM
  * is the caller's still, and must hold ram_k KB. */
@@ -213,8 +240,9 @@ uint32_t coco3_run_field(coco3_t *m);
 /* The time now, in ticks. */
 uint64_t coco3_ticks(const coco3_t *m);
 
-/* Where a CPU address below $FF00 is in RAM through the MMU as it is
- * now, or -1 where it is ROM or the cartridge. */
+/* Where a CPU address below $FF00 is in RAM through the MMU and the
+ * extension as they are now, as an offset into `ram`, or -1 where it is
+ * ROM or the cartridge. */
 int32_t  coco3_ram_index(const coco3_t *m, uint16_t a);
 
 /* Keep the picture in `f` from now, or NULL to stop. The frame holds a
