@@ -312,6 +312,56 @@ static void vid_top(coco3_t *m) {
     m->vid_b = y;
 }
 
+/* ---- the screen as text (coco3_text_row) ------------------------------- */
+
+static bool text_mode(const gime_t *g) {
+    return gime_coco(g) ? !(g->pb & 0x80u) : !(g->reg[8] & 0x80u);
+}
+
+unsigned coco3_text_rows(const coco3_t *m) {
+    const gime_t *g = &m->gime;
+    if (!text_mode(g)) return 0;
+    if (gime_coco(g)) return 16u;
+    /* From 0, the counter ends a row at the first count with its masked
+     * bits all set: `mask` lines, or one; a mask of 16 never ends one. */
+    unsigned lines = gime_active_lines(g), mask = vid_rowmask(m);
+    if (lines == GIME_LINES_FOREVER || mask > 15u) return 0;
+    return lines / (mask ? mask : 1u);
+}
+
+bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
+    const gime_t *g = &m->gime;
+    if (size) out[0] = 0;
+    if (size < 2u || r >= coco3_text_rows(m)) return false;
+    uint32_t y = ((uint32_t)g->reg[13] << 11) | ((uint32_t)g->reg[14] << 3);
+    unsigned n = 0;
+    if (gime_coco(g)) {
+        y = (y & 0x701FFu) | ((uint32_t)((g->sam >> 3) & 0x7Fu) << 9);
+        for (unsigned c = 0; c < 32u && n + 1u < size; c++) {
+            uint8_t v = m->ram[(y + r * 32u + c) & m->ram_mask], ch = v & 0x3Fu;
+            ch = ch < 0x20u ? (uint8_t)(ch + 0x40u) : ch;
+            out[n++] = (v & 0x80u) ? '#' : (char)ch;
+        }
+    } else {
+        uint8_t sam_v = (uint8_t)(g->sam & 7u);
+        unsigned step = (g->reg[9] & 1u) ? 2u : 1u;
+        unsigned cols = video_line_bytes(g->reg[0], g->reg[8], g->reg[9], g->pb, sam_v) / step;
+        unsigned stride = video_stride(g->reg[0], g->reg[8], g->reg[9], g->pb, sam_v, g->reg[15]);
+        bool hven = (g->reg[15] & 0x80u) != 0;
+        unsigned x = hven ? (unsigned)(g->reg[15] & 0x7Fu) << 1 : 0u;
+        uint32_t row = y + r * stride;
+        for (unsigned c = 0; c < cols && n + 1u < size; c++) {
+            unsigned off = x + c * step;
+            uint32_t a = hven ? (row & ~0xFFu) | ((row + off) & 0xFFu) : row + off;
+            uint8_t ch = m->ram[a & m->ram_mask] & 0x7Fu;
+            out[n++] = ch >= 0x20u && ch < 0x7Fu ? (char)ch : '.';
+        }
+    }
+    while (n && out[n - 1u] == ' ') n--;
+    out[n] = 0;
+    return true;
+}
+
 /* The picture begins: the row counter from VSC, in the GIME's modes. */
 static void vid_begin(coco3_t *m) {
     const gime_t *g = &m->gime;

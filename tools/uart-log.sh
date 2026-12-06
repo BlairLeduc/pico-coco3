@@ -42,7 +42,10 @@ else
     stty -F "$dev" 115200 raw -echo cs8 -cstopb -parenb clocal
 fi
 
-cat <&3 >"$out" &
+# Emptied, then appended to, so that a script's own lines appended to the
+# log (board-m9.sh's marks) land between the board's, not under them.
+: >"$out"
+cat <&3 >>"$out" &
 reader=$!
 trap 'kill "$reader" 2>/dev/null || true; wait "$reader" 2>/dev/null || true; exec 3<&-' EXIT INT TERM
 

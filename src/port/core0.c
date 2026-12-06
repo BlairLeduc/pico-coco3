@@ -81,11 +81,24 @@ static bool screen_has_ok(const coco3_t *m) {
 }
 
 #if PICO_COCO3_UART
+/* The screen's text as the GIME shows it (coco3_text_row): BASIC's 32
+ * columns, or a NitrOS-9 window's 80 (design.md §6 M9). Six rows a field,
+ * as 24 rows of 80 would overrun the log's ring at once; a screen that
+ * changes meanwhile is dumped as it changes. */
+#define DUMP_ROWS_A_FIELD 6u
+static unsigned s_dump_row, s_dump_rows;
+
 static void dump_screen(const coco3_t *m) {
-    log_printf("  screen       : field %lu, $0400 as 32 columns\n", (unsigned long)m->fields);
-    for (int r = 0; r < 16; r++) {
-        char row[33];
-        screen_row(m, r, row);
+    s_dump_rows = coco3_text_rows(m);
+    s_dump_row = 0;
+    log_printf("  screen       : field %lu, %u rows of text%s\n", (unsigned long)m->fields,
+               s_dump_rows, s_dump_rows ? "" : " (a graphics mode)");
+}
+
+static void dump_more(const coco3_t *m) {
+    for (unsigned i = 0; i < DUMP_ROWS_A_FIELD && s_dump_row < s_dump_rows; i++, s_dump_row++) {
+        char row[84];
+        coco3_text_row(m, s_dump_row, row, sizeof row);
         log_printf("  |%s|\n", row);
     }
 }
@@ -100,6 +113,7 @@ static void next_view(const char *who) {
  * (CoCo §17 M6), taken only while keymatrix has room for their events. */
 static void uart_keys(keymatrix_t *k, const coco3_t *m) {
 #if PICO_COCO3_UART
+    dump_more(m);
     if (k->q_len + k->n_open + 2u * COCO3_KEY_TEXT_EVENTS > COCO3_KEY_EVENT_QUEUE) return;
     int ch = getchar_timeout_us(0);
     if (ch == PICO_ERROR_TIMEOUT) return;
@@ -403,6 +417,8 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                 log_printf("  park         : %s, %lu us\n", why == PARK_MENU ? "the menu" : "pause",
                            (unsigned long)parked);
             window_start(&hb, m, late);
+            /* The park is not this window's work: busy from here. */
+            t_busy = time_us_32();
 #if PICO_COCO3_AUDIO
             audio_stats(&au_last, true);
             hb_edges = m->sound_edges;

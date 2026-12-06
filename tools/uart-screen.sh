@@ -5,9 +5,9 @@
 #   tools/uart-log.sh 10 out/screen.log &
 #   tools/uart-screen.sh
 #
-# Sends FS (0x1C), which no key sends; core 0 logs the 16 rows of the
-# 32-column screen at $0400 (dump_screen in src/port/core0.c): what the
-# panel shows while BASIC is in WIDTH 32. Start uart-log.sh first: this
-# only writes.
+# Sends FS (0x1C), which no key sends; core 0 logs the screen's text as
+# the GIME shows it (dump_screen in src/port/core0.c, coco3_text_row):
+# BASIC's 32 columns, its WIDTH 40 and 80, or a NitrOS-9 window, and
+# nothing in a graphics mode. Start uart-log.sh first: this only writes.
 set -euo pipefail
 UART_TYPE_DELAY=0 exec "$(dirname "$0")/uart-type.sh" '\034'

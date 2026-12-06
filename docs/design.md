@@ -522,6 +522,33 @@ of SCRATCH_X, 4 KB, as the menu's card work went past the SDK's 2 KB
 in flash (`PICO_COCO3_HD6309_FLASH`), as the sound left it 10 KB short
 of SRAM.
 
+**M9, NitrOS-9 Level 2** (2026-12-05; record in `docs/milestones.md`).
+NitrOS-9 3.3.0's Level 2 boot disks for the CoCo 3, the 6809's and the
+6309's, boot by DOS from Disk BASIC on the host with nothing added to the
+machine: the kernel, its GIME windows and its clock run on M2 to M8's
+core as they stand. `test_os9` (after pico-coco's) boots each disk on its
+CPU in 512 and 128 KB, the 6309's on the MC6809E as the control, which
+never reaches its shell; reads MFREE (416k and 424k free in 512 KB, 32k
+and 40k in 128 KB); sets the date and reads it a minute of fields later
+(the clock counts VBORD, sixty a second); formats, fills and reads a
+disk in drive 1; and loads enough into memory to take blocks above
+128 KB, then checks each module's CRC there with IDENT. The screen is read
+from the frame, and `coco3_text_row` reads the same from the GIME's
+registers and RAM, held to the frame's reading at every boot: the board's
+UART dump uses it, so a run over the UART reads a NitrOS-9 window's 80
+columns as it read BASIC's 32 (`tools/uart-screen.sh`), six rows a field
+so as not to overrun the log's ring. In 128 KB the 6809's startup does
+not ask the time (§7). XRoar was not an oracle here: headless, with
+`-type DOS`, it halts on the boot track's first sector and never boots
+(not looked into), so the host's evidence is the guest's own behaviour.
+`tools/fetch-os9.sh` fetches the disks and `tools/board-m9.sh` runs them
+on the board, where both booted from the card in 512 KB of PSRAM, and
+core 0 was at most 51.0 % busy at 1.79 MHz (the HD6309's DISASM to the
+80-column window), 22-26 % at the shell: under the 60 % goal on both
+CPUs. While core 1 serves a track the guest stops (M7), so under DCHECK,
+which moves between two tracks, it ran at 0.76-0.92 of real time and the
+sound underran; a cache of more than one track is left for later.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -559,3 +586,4 @@ the host harness) before it becomes a constant:
 | pico-coco's key replay timings suit Super Extended BASIC | Taken from pico-coco unchanged (M5); typing over the UART works, not swept here | Low |
 | The GIME puts $FF40-$FF4F on SCS only with INIT0's MC2, $FF50-$FF5F always | XRoar 1.13's `tcc1014.c`, read 2026-12-05; Super Extended BASIC sets MC2, so the trace does not settle the other case | Medium |
 | Disk BASIC 1.1, the CoCo 1/2's, is the CoCo 3's disk ROM, patched by Super Extended BASIC to 2.1 | Settled 2026-12-05 by the real ROMs executed on the host, held to XRoar for 600 fields, and on the board | High |
+| In 128 KB, NitrOS-9 3.3.0's 6809 Level 2 startup reaches the shell without SETIME's prompt; the 6309's asks | The host (M9, 2026-12-05): typed again at the shell, the same startup asks the time, so at boot the 6809's larger kernel leaves too little beside sysgo and the startup's shell. Not seen on a real CoCo 3 or in XRoar, whose headless DOS boot stalled | Medium |

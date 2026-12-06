@@ -4,6 +4,108 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M9: NitrOS-9 Level 2
+
+On branch `claude/m9-nitros9`, 2026-12-05 (`design.md` §6 M9).
+**Checked on the host and on the owner's Plus 2 W at 300 MHz, and used
+there by the owner.** NitrOS-9 needed no change to the machine: what
+M9 adds is the means to check it.
+
+- `test/host/test_os9.c`: NitrOS-9 3.3.0's Level 2 boot disks for the
+  CoCo 3, the 6809's and the 6309's (found by SHA-1, as the ROMs are;
+  `tools/fetch-os9.sh` fetches them), booted by DOS from Disk BASIC, each
+  on its CPU in 512 and 128 KB, and the 6309's on the MC6809E as the
+  control that must not reach its shell. Then MFREE, the clock a minute of
+  fields after the date is set, FORMAT and COPY to a disk in drive 1, and
+  eight SLEEPs and fourteen utilities loaded, enough to take blocks above
+  128 KB, each module's CRC then checked there with IDENT.
+- `coco3_text_rows` and `coco3_text_row` (`coco3.c`): the screen's text
+  read from the GIME's registers and RAM, in the VDG's 32 columns or a
+  GIME window's 40 or 80, held to the frame's reading at every boot of
+  `test_os9`. The board's screen dump (FS over the UART) uses it, six rows
+  a field so as not to overrun the log's ring.
+- `src/port/core0.c`: the heartbeat's busy time now starts again after a
+  park. Until now the menu's or pause's time was counted as core 0's work
+  for the window it ended in, which read 112-182 % in M8's logs and in
+  this milestone's first run; nothing in M8's record quoted such a figure.
+- `tools/uart-log.sh` appends to the log it has emptied, so that a
+  script's own marks land between the board's lines rather than under
+  them (`board-m9.sh`'s first two runs lost theirs that way).
+- `tools/board-m9.sh`: each disk put in drive 0 from the Disks page, DOS,
+  the date, then the workloads below, on the MC6809E and then the HD6309.
+
+**Checked on the host, 2026-12-05**, on the owner's Mac with the ROMs and
+the disks: all twenty-six tests pass; `test_os9` takes about 12 s. Both
+CPUs boot in both sizes; MFREE reads 416k (6809) and 424k (6309) in 512
+KB, 32k and 40k in 128 KB; after 3,600 fields `date -t` is within two
+seconds of the time set; the disk FORMATted in drive 1 is 40 tracks, two
+sides, and reads back what was copied to it; loading drops MFREE by at
+least 96k and leaves at least sixteen blocks above 128 KB holding
+something, and IDENT finds every module's CRC good there. In 128 KB the
+6809's startup does not ask the time (`design.md` §7). Planted, one at a
+time, each caught:
+the MMU ignoring the task register (no boot); `coco3_text_row` reading a
+GIME window without its attribute bytes (`text_rows_agree`, all four
+boots); VBORD dropped one field in thirty (the clock, both CPUs); RAM
+blocks $10-$1F aliased onto $00-$0F in the fast map (MFREE, the clock and
+the SLEEPs, in 512 KB).
+
+**Checked on the board, 2026-12-05**, the owner's Plus 2 W through the
+Debug Probe, the UART0 build at `d43cfdf` plus this branch's tree, 512 KB
+in PSRAM, the guest at 1.79 MHz once NitrOS-9 is up. Logs in `out/m9/`
+(gitignored): `os9-20261205-185252.log` (the first run: keys typed while
+the controller held HALT were lost, as on a real CoCo, so the memory
+workload's commands came out garbled) and `os9-20261205-190335.log` (the
+record: each command typed with the drive idle, every one taken).
+
+- Both disks were chosen from the Disks page over the UART and booted by
+  DOS; each took the date at SETIME and reached Shell+. DISASM of the
+  kernel scrolled the 80-column window; eight SLEEPs and six utilities
+  loaded; MFREE then read 272k (MC6809E) and 280k (HD6309); DCHECK of
+  `/d0` ran until the 30 s were up, at "Building allocation map work
+  file". No track failed and no sector was lost; 341 tracks were read
+  from the card in 15-29 ms each (median 26 ms), and the longest the
+  controller saw since boot was 56 ms.
+- Core 0 busy, as a share of wall, each heartbeat's five seconds:
+
+  | Workload | MC6809E | HD6309 |
+  |---|---|---|
+  | Disk BASIC at OK, 0.89 MHz | 24.9-25.0 % | 24.9-25.0 % |
+  | NitrOS-9's boot | 33.2-47.6 % | 34.7-48.4 % |
+  | Shell+ idle | 22.2-25.7 % | 22.4-25.7 % |
+  | DISASM to the window | 38.2-40.9 % | 39.7-51.0 % |
+  | SLEEPs and loads | 23.3-33.8 % | 23.7-33.1 % |
+  | DCHECK `/d0` | 36.7-46.9 % | 35.0-49.8 % |
+
+  The highest, 51.0 %, is under the 60 % goal. The HD6309's DISASM runs
+  fewer instructions than the MC6809E's in each five seconds at more host
+  cycles each (437-564 against 335-347); not looked into.
+- **The guest falls behind the wall while tracks are served.** Each
+  heartbeat with card waits ran at rt 0.87-0.99 for a few tracks, and
+  DCHECK, alternating between tracks 0 and 3, at 0.76-0.92, with up to
+  968 ms of each five seconds spent waiting (21 tracks). NitrOS-9's
+  clock, which counts fields, loses that time. The sound queue underran
+  in most of those heartbeats, up to 6,437 samples of five seconds, and
+  in five without a wait, up to 1,709, each just after one with waits or
+  at rt 0.99 itself (beside M8's underrun at power-on); not looked into. M7's design stops the guest while core 1
+  serves a track; a cache of more than the current track would spare
+  DCHECK most of its waits. Left for later.
+
+**Used by the owner, 2026-12-05**, on the Plus 2 W with the panel and
+keyboard: both disks booted and worked as expected. A disk from the
+owner's CoCo SDC collection (a NitrOS-9 game) failed at boot: its OS9Boot
+uses the CoCo SDC's drivers, which fail on the FD-502's controller as on
+a real CoCo 3. The owner decided not to emulate the CoCo SDC for now, and
+to run NitrOS-9 software from floppy builds.
+
+**Not checked:** XRoar as an oracle for NitrOS-9 (headless, with
+`-type DOS`, it stalls on the boot track's first sector; not looked
+into); IDENT's CRCs on the board (the host's test only); the 128 KB
+control build and the HD6309's native-mode Level 2 features beyond the
+boot and these utilities; a real CoCo 3 beside it; NitrOS-9 from a disk
+in drive 1 or a hard disk; `uart-log.sh`'s append, changed after the
+record's run.
+
 ## M8: sound, the menu and settings
 
 On branch `claude/m8-sound-menu`, 2026-12-05 (`design.md` §6 M8).

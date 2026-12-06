@@ -183,3 +183,13 @@ target_include_directories(test_audio_port BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE
     ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/port)
 target_compile_options(test_audio_port PRIVATE ${PICO_COCO3_WARNINGS})
 add_test(NAME test_audio_port COMMAND test_audio_port)
+
+# NitrOS-9 Level 2 from disk (design.md §6 M9), where guest3.c finds both
+# ROMs and the disks are in roms/.
+add_executable(test_os9 test_os9.c guest3.c)
+target_link_libraries(test_os9 PRIVATE pico_coco3_core)
+target_include_directories(test_os9 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_os9 PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_os9 PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_os9 COMMAND test_os9)
+set_tests_properties(test_os9 PROPERTIES SKIP_RETURN_CODE 77)
