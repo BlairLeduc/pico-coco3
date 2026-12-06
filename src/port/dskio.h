@@ -19,7 +19,10 @@
  * core 1: once the drives have been quiet for DSKIO_QUIET_US, a few
  * pieces a turn (dskio_idle); and all of it when the menu opens
  * (dskio_flush) and when the disk comes out (dskio_insert). A power cut
- * loses what has not gone back.
+ * loses what has not gone back, and one while a piece goes back leaves
+ * the file part-written, as a floppy is when the power fails during a
+ * write. Pieces go back in place, as M7 wrote its tracks; an image made
+ * two-sided is rewritten whole, so a cut then can leave it unreadable.
  *
  * Images are JVC, .dsk or .jvc. A file with the read-only attribute is a
  * write-protected disk. A track written beyond the image's end grows
@@ -87,8 +90,9 @@ void dskio_flush(coco3_t *m);
  * another drive is refused, as a disk is in one drive at a time. The
  * card must be mounted, and core 0 waiting or not yet running. m is the
  * machine to tell, or NULL at boot, before it exists. A bare name is in
- * DSKIO_DIR. Returns NULL, or why the disk did not go in, and the drive
- * is then empty. */
+ * DSKIO_DIR. Returns NULL, or why the disk did not go in: the drive is
+ * then empty, unless the card failed to take the changes of the disk
+ * already there, which then stays in (dskio_inserted). */
 const char *dskio_insert(coco3_t *m, unsigned drive, const char *path);
 const char *dskio_inserted(unsigned drive);   /* "" when none           */
 bool        dskio_protected(unsigned drive);

@@ -106,7 +106,10 @@ bool dskio_init(bool psram_ok, uint32_t psram_bytes) {
 
 /* Bytes [at, at + len) of the drive's image onto the file open in s_file,
  * from the file's end if that is before them (dskimg.h), each piece
- * copied out under the lock. */
+ * copied out under the lock. Core 0 may make the image two-sided between
+ * two pieces, moving every track: the bytes then written are wrong for
+ * their place, but the move marked every part again (dskimg.c's widen),
+ * so the whole file goes back once more after it. */
 static bool put_piece(const dskimg_t *d, uint32_t at, uint32_t len) {
     uint32_t end = at + len, size = (uint32_t)f_size(&s_file);
     if (size < at) at = size;
@@ -137,6 +140,9 @@ static bool put_back(unsigned drive, unsigned most) {
     unsigned part, from = 0, n = 0;
     uint32_t at, len;
     bool ok = true;
+    /* The parts this open wrote: put back again if the close fails, as
+     * their last bytes may not have reached the card. */
+    uint8_t sent[sizeof d->dirty] = { 0 };
     for (;;) {
         /* Clean before it goes: a write meanwhile marks it again. */
         lock();
@@ -152,10 +158,19 @@ static bool put_back(unsigned drive, unsigned most) {
             unlock();
             break;
         }
+        sent[part >> 3] |= (uint8_t)(1u << (part & 7u));
         from = part + 1u;
         n++;
     }
-    ok = f_close(&s_file) == FR_OK && ok;
+    if (f_close(&s_file) != FR_OK) {
+        lock();
+        for (unsigned p = 0; p <= DSKIMG_HEAD; p++)
+            if ((sent[p >> 3] >> (p & 7u)) & 1u) dskimg_mark(d, p);
+        count_backlog();
+        unlock();
+        n = 0;
+        ok = false;
+    }
     s_back += n;
     if (!ok) s_back_failed++;
     log_core1("  disk         : drive %u: %u piece%s put back%s, %lu left, %lu us\n", drive, n,
@@ -179,8 +194,8 @@ void dskio_idle(void) {
 }
 
 /* Put back what the drive has written, the controller's track first, and
- * drop its request. */
-static void settle_drive(coco3_t *m, unsigned drive) {
+ * drop its request. False if the card failed, the changes still held. */
+static bool settle_drive(coco3_t *m, unsigned drive) {
     if (m) {
         coco3_disk_flush(m);
         const wd_req_t *r = coco3_disk_request(m);
@@ -189,9 +204,12 @@ static void settle_drive(coco3_t *m, unsigned drive) {
             (void)serve_request(m, time_us_32(), &us);
         }
     }
-    if (s_drive[drive].path[0] && !put_back(drive, DSKIMG_HEAD + 1u))
+    if (s_drive[drive].path[0] && !put_back(drive, DSKIMG_HEAD + 1u)) {
         log_core1("  disk         : drive %u: %lu pieces NOT put back on the card\n", drive,
                   (unsigned long)s_drive[drive].img.ndirty);
+        return false;
+    }
+    return true;
 }
 
 /* Neither a directory nor macOS's AppleDouble "._" shadow of a file. */
@@ -265,7 +283,9 @@ static const char *load(unsigned drive, const char *path, jvc_geom_t *g, bool *p
 
 const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
     if (drive >= COCO3_DISK_DRIVES) return "NO SUCH DRIVE";
-    settle_drive(m, drive);
+    /* The disk in the drive stays in while its changes cannot go back:
+     * taking it out would lose them. */
+    if (!settle_drive(m, drive)) return "CARD FAILED: THE DISK STAYS IN";
     s_drive[drive].path[0] = 0;
     s_drive[drive].protect = false;
     memset(&s_drive[drive].img, 0, sizeof s_drive[drive].img);

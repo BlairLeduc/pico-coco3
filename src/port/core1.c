@@ -194,7 +194,8 @@ void core1_main(void) {
 
         serve_park();
         /* The disks' changes back to the card once the drives are quiet
-         * (dskio.h). */
+         * (dskio.h). After serve_park, on the same core: never while the
+         * menu, which serve_park runs, has the card. */
         dskio_idle();
         log_pump();
 
