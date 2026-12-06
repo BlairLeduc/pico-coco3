@@ -182,8 +182,9 @@ void carts_config(const port_media_t *pm, coco3_config_t *cfg) {
             cfg->slot[s] = (k == CART_ROM || k == CART_RSDOS) && !pm->slot[s].len ? CART_NONE : k;
         }
     } else {
+        /* As a slot: the SmartWatch has no ROM to have loaded. */
         cart_kind_t k = carts_kind(pm->slot[0].name);
-        cfg->cart = (k == CART_ROM || k == CART_RSDOS) && pm->slot[0].len ? k : CART_NONE;
+        cfg->cart = (k == CART_ROM || k == CART_RSDOS) && !pm->slot[0].len ? CART_NONE : k;
     }
 }
 

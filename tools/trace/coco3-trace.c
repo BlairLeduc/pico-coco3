@@ -30,6 +30,13 @@ static guest3_t g;
 static uint16_t last_pc;
 static uint64_t last_insns;
 
+/* A Multi-Pak's switch or slot, 1 to 4; -1 for anything else, 0 included. */
+static int slot_arg(const char *s) {
+    char *end;
+    long v = strtol(s, &end, 10);
+    return *s && !*end && v >= 1 && v <= COCO3_MPI_SLOTS ? (int)v : -1;
+}
+
 static void hook(coco3_t *m) {
     mc6809_t *c = &m->cpu;
     if (c->instructions != last_insns) {
@@ -50,7 +57,7 @@ int main(int argc, char **argv) {
     coco3_cpu_t cpu = COCO3_CPU_6809;
     const char *rom_file = NULL, *pak_file = NULL;
     bool rsdos = false;
-    unsigned mpi = 0, mpi_rsdos = 0;
+    int mpi = 0, mpi_rsdos = 0;   /* 0: not given; -1: given out of range */
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-fields") && i + 1 < argc) fields = (unsigned)atoi(argv[++i]);
@@ -58,9 +65,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-cart") && i + 1 < argc && !strcmp(argv[i + 1], "rsdos"))
             rsdos = true, i++;
         else if (!strcmp(argv[i], "-cart-rom") && i + 1 < argc) pak_file = argv[++i];
-        else if (!strcmp(argv[i], "-mpi") && i + 1 < argc) mpi = (unsigned)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-mpi") && i + 1 < argc)
+            mpi = slot_arg(argv[++i]);
         else if (!strcmp(argv[i], "-mpi-rsdos") && i + 1 < argc)
-            mpi_rsdos = (unsigned)atoi(argv[++i]);
+            mpi_rsdos = slot_arg(argv[++i]);
         else if (!strcmp(argv[i], "-cpu") && i + 1 < argc)
             cpu = !strcmp(argv[++i], "6309") ? COCO3_CPU_6309 : COCO3_CPU_6809;
         else {
@@ -68,8 +76,8 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    if (mpi > COCO3_MPI_SLOTS || mpi_rsdos > COCO3_MPI_SLOTS || (mpi_rsdos && !mpi) || (mpi && rsdos) ||
-        (pak_file && (rsdos || mpi_rsdos == 1u))) {
+    if (mpi < 0 || mpi_rsdos < 0 || (mpi_rsdos && !mpi) || (mpi && rsdos) ||
+        (pak_file && (rsdos || mpi_rsdos == 1))) {
         fprintf(stderr, "coco3-trace: -mpi takes a switch of 1 to 4, -mpi-rsdos a slot, "
                 "and -cart goes without them\n");
         return 2;
@@ -104,19 +112,20 @@ int main(int argc, char **argv) {
     if (pak_file) {
         FILE *f = fopen(pak_file, "rb");
         pak_len = f ? fread(pak, 1, sizeof pak, f) : 0;
+        const bool more = f && fgetc(f) != EOF;
         if (f) fclose(f);
-        if (!pak_len) {
-            fprintf(stderr, "coco3-trace: %s is not a ROM image\n", pak_file);
+        if (!pak_len || more) {
+            fprintf(stderr, "coco3-trace: %s is not a ROM image of at most 32 KB\n", pak_file);
             return 1;
         }
     }
     if (mpi) {
         cart_kind_t kinds[COCO3_MPI_SLOTS] = { CART_NONE, CART_NONE, CART_NONE, CART_NONE };
-        if (mpi_rsdos) kinds[mpi_rsdos - 1u] = CART_RSDOS;
+        if (mpi_rsdos) kinds[mpi_rsdos - 1] = CART_RSDOS;
         const uint8_t *imgs[COCO3_MPI_SLOTS] = { pak_len ? pak : NULL, NULL, NULL, NULL };
         const size_t lens[COCO3_MPI_SLOTS] = { pak_len, 0, 0, 0 };
         if (pak_len) kinds[0] = CART_ROM;
-        guest3_build_mpi(&g, ram_k, rom, disk, kinds, mpi - 1u, imgs, lens);
+        guest3_build_mpi(&g, ram_k, rom, disk, kinds, (unsigned)mpi - 1u, imgs, lens);
         if (cpu != COCO3_CPU_6809) {
             coco3_reconfigure(&g.m, ram_k, cpu);
             coco3_power_on(&g.m);

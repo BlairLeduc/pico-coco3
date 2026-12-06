@@ -184,13 +184,18 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
     }
     /* Straight into the machine's pool, which the power-on registers; on
      * a failure the running port's ROMs are read in again, as they were a
-     * moment ago. */
+     * moment ago. One that has gone from the card since cannot be, and
+     * the guest would run on in what the state's left in the pool: the
+     * machine is powered on as its port now is instead. */
     const char *disk = g_boot.report.disk_found ? g_boot.report.disk_name : "";
     const char *err = carts_load(&want, disk);
     for (unsigned i = 0; i < SNAP_SLOTS && i < COCO3_MPI_SLOTS; i++) {
         cart_kind_t k = info->slot[i];
         if ((k != CART_ROM && k != CART_RSDOS) || want.slot[i].len) continue;
-        (void)carts_load(&g_boot.port, disk);
+        if (carts_load(&g_boot.port, disk)) {
+            log_core1("  snapshot     : the running port's ROMs not read again; powered on\n");
+            core0_power_on(m, m->cfg.ram_k, m->cfg.cpu);
+        }
         if (k == CART_RSDOS) snprintf(why, sizeof why, "NO DISK BASIC ROM");
         else snprintf(why, sizeof why, "NO %.24s", base(s_media.cart[i]));
         log_core1("  snapshot     : its slot %u, %s: %s\n", i + 1u, s_media.cart[i][0] ?

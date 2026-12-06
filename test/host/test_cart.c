@@ -222,7 +222,7 @@ int main(void) {
     own_cart();
     cart_32k();
     mpi_carts();
-    if (!s_disk_rom) {
+    if (!s_disk_rom && !test_failures) {
         printf("skip: no Disk BASIC 1.1, the Multi-Pak's disk part\n");
         return TEST_SKIP_CODE;
     }
