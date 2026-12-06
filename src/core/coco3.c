@@ -323,10 +323,12 @@ unsigned coco3_text_rows(const coco3_t *m) {
     if (!text_mode(g)) return 0;
     if (gime_coco(g)) return 16u;
     /* From 0, the counter ends a row at the first count with its masked
-     * bits all set: `mask` lines, or one; a mask of 16 never ends one. */
+     * bits all set: `mask` lines, or one; a mask of 16 never ends one. A
+     * row the field cuts short is still shown: WIDTH 40's 25th is 7 of 8. */
     unsigned lines = gime_active_lines(g), mask = vid_rowmask(m);
     if (lines == GIME_LINES_FOREVER || mask > 15u) return 0;
-    return lines / (mask ? mask : 1u);
+    unsigned per = mask ? mask : 1u;
+    return (lines + per - 1u) / per;
 }
 
 bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
