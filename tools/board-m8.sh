@@ -47,10 +47,10 @@ type '\033\020\r'; dump
 type '\033\033'; dump
 
 # Off and on as an HD6309 (Setup's CPU, then Hard reset), and back.
-type '\036\016\r\006'; dump
+type '\036\016\016\r\006'; dump
 type '\033\016\016\r'; sleep 10; dump
 type 'PRINT 2+2\r'; dump
-type '\036\016\r\006\033\016\016\r'; sleep 10; dump
+type '\036\016\016\r\006\033\016\016\r'; sleep 10; dump
 
 # F3: the Disks page straight from the guest, and Esc straight back.
 type $'\x83'; dump

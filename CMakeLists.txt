@@ -36,6 +36,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/drivesnd.c
     src/core/settings.c
     src/core/dirlist.c
+    src/core/snapshot.c
 )
 
 set(PICO_COCO3_WARNINGS -Wall -Wextra -Werror)
@@ -260,6 +261,7 @@ else()
         src/port/audio.c
         src/port/settingsio.c
         src/port/menu.c
+        src/port/snapio.c
     )
     pico_coco3_firmware(pico-coco3)
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each

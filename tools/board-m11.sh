@@ -86,10 +86,10 @@ workloads() {
     mark "$1: done"
 }
 
-# Setup (the menu's second row), from the CPU's row to the RAM's, and
+# Setup (the menu's third row, under Snapshots since M12), from the CPU's row to the RAM's, and
 # Right twice: 512 KB to 2 MB. Then Hard reset, two rows below Setup.
 sleep 14; dump
-type '\036\016\r'; type '\016\006\006'; dump
+type '\036\016\016\r'; type '\016\006\006'; dump
 type '\033\016\016\r'; sleep 12; dump
 mark "2 MB: BASIC"
 if pick_disk nos96809l2v030300coco3_40d; then
@@ -98,14 +98,14 @@ if pick_disk nos96809l2v030300coco3_40d; then
 fi
 
 # Setup's CPU to the HD6309, Hard reset; the RAM stays 2 MB.
-type '\036\016\r\006'; dump; type '\033\016\016\r'; sleep 12; dump
+type '\036\016\016\r\006'; dump; type '\033\016\016\r'; sleep 12; dump
 if pick_disk nos96309l2v030300coco3_40d; then
     boot_os9
     workloads "HD6309, 2 MB"
 fi
 
 # Back to the MC6809E in 512 KB, with BASIC.
-type '\036\016\r\006\016\002\002'; dump; type '\033\016\016\r'; sleep 12; dump
+type '\036\016\016\r\006\016\002\002'; dump; type '\033\016\016\r'; sleep 12; dump
 
 kill "$logger" 2>/dev/null || true
 wait "$logger" 2>/dev/null || true

@@ -4,6 +4,109 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M12: snapshots
+
+On branch `claude/m12-snapshots`, 2026-12-06 (`design.md` §6 M12).
+**Checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/core/snapshot.c`: the format, "COCO3SNP" version 1. A 20-byte
+  header (magic, version, lengths, CRC-32 of the payload); a 1024-byte
+  state section; the media, four drives' paths and the cartridge's; a
+  map of the 256 blocks; the blocks not all zero. The state is copied
+  into a plain struct and walked by `st_walk`, which writes and reads,
+  so a field cannot be written one way and read another; the bytes it
+  does not fill are reserved and written zero.
+- The check, before anything changes: the CRC and lengths; the section
+  walked again and compared, which refuses a flag that is not 0 or 1 and
+  a reserved byte that is not zero; every field the code divides,
+  indexes, loops or waits by held to what a running machine keeps
+  (`plausible`); the field's shape; the ROM and the cartridge by SHA-1;
+  then the RAM and the CPU, which a caller may power on as. The load
+  zeroes the blocks the file leaves out and reads the rest into the RAM.
+- `coco3_restored` works out what is not saved: the page table, the
+  interrupt lines, the cartridge's NMI and HALT (`rsdos_lines`), the
+  track the controller had in hand asked for again (`wd_restored`), the
+  drives' motor sound, the sound restarted at the restored tick; keys
+  released and joysticks centred.
+- `src/port/snapio.c`: four slots, `/coco/snaps3/SLOTn.SAV`, written
+  through `.NEW` and a rename, a `.NEW` taken when the `.SAV` is missing
+  or damaged; the keyboard polled during a long file (hardware-notes.md
+  §6.1); the disks put back after the load, every changing drive emptied
+  before any is filled. Refused while the controller has a command or a
+  written track in hand. `menu.c`: the Snapshots page, the main page's
+  second row and F4 (Setup is now F5's alone), with Save, Load and
+  Delete, and Enter again to save over a slot or delete one.
+- The board scripts' way to Setup moves a row down (`board-m8.sh`,
+  `board-m9.sh`, `board-m11.sh`).
+
+**Checked on the host, 2026-12-06**, on the owner's Mac: all
+twenty-nine tests pass.
+
+- `test_snapshot`, on a stand-in ROM that flips tasks, steps the DAC,
+  changes speed, waits in CWAI and runs TFM, on five machines (512 KB
+  6809; 2 MB 6809 with RS-DOS; 128 KB 6309; 2 MB 6309 with RS-DOS; 1 MB
+  6309): a state saved at a field's end, part-way through fields, inside
+  CWAI, inside TFM and at 1.79 MHz is the same machine straight after
+  the load and 150 fields on, field for field (`snap_same`), sample for
+  sample and frame for frame. The control, one cycle added, must differ
+  150 fields on, and does. Refused, each by its own status: damage to
+  the header, the CRC, the map, a reserved byte, a flag of 2, a path
+  without its end, a cut file, 28 fields poisoned one at a time, a busy
+  controller, another field shape, another ROM, RAM, CPU and cartridge;
+  a state cut during the load is TORN. A held NMI and a held HALT come
+  back.
+- `test_snapshot_rom`, on the owner's ROMs: BASIC in 512 KB playing
+  SOUND; BASIC in 2 MB on the HD6309 in WIDTH 80 poking block $C5,
+  refused by a 512 KB machine as another RAM and loaded once it is
+  powered on as the state; Disk BASIC reading a directory over and over,
+  saved between commands with a track in hand. Each must still be
+  running, with no BASIC error on the screen, 150 fields on. The first
+  version's program stopped at ?FC (`SOUND I AND 63+100` is a tone of 0
+  at I=4) and still passed; the error check, added after the board run
+  showed it, fails on that program.
+- Planted, one at a time, each caught: in `coco3_restored`, no new map,
+  no `update_irq`, no `pcm_restart`; the load forgetting the timer's due
+  tick, the picture's row, the extension's banks, the sound's level and
+  the cartridge's lines; the walk dropping the HD6309's W and a kept
+  point's flag; the save forgetting the IL1's due tick; every block
+  taken as zero, blocks left out not zeroed, the map's count unchecked;
+  `wd_restored` left out (caught by `test_snapshot_rom`); the tick-rate
+  check, the CPU's comparison and `section_exact`. An explicit call to
+  work out the CPU's attention, planted out, changed nothing: the
+  cartridge's lines already do it, and it was removed.
+
+**Checked on the board, 2026-12-06**, the owner's Plus 2 W through the
+Debug Probe, the UART0 build at `96706a8` plus this branch's tree,
+`tools/board-m12.sh`, log `out/m12/snaps-20261206-121323.log`
+(gitignored).
+
+| | File | Time |
+|---|---|---|
+| Save, 512 KB, MC6809E, BASIC | 67,268 bytes | 0.25 s |
+| Save, 2 MB, HD6309, WIDTH 80 | 83,652 bytes | 0.35 s |
+| Load, 512 KB into 512 KB | | 0.18 s |
+| Load, 2 MB into 512 KB MC6809E, powered on as it | | 0.51 s |
+| Load, 512 KB into 2 MB HD6309, powered on as it | | 0.23 s |
+
+- The first save of a run, into a new folder, took 1.08 s.
+- Slot 1 loaded twice in the run, once over its own machine and once
+  over the 2 MB state, showed the same count at the same field, 25 s
+  on each time (344 at field 3938 and 3936, 414-415 at 4356-4359).
+- The 2 MB state loaded into a machine that had been 512 KB went on
+  counting, block $C5 read back as written.
+- The empty slot 4 was refused. The audio queue's gaps came only at the
+  three power-ons, as in M11's logs; none after a load.
+- The first run's programs stopped at errors, BASIC's ?FC and a line's
+  first character lost while BASIC took in the one before (the script
+  now waits after each line); its saves and loads worked, with the same
+  times. It found pico-coco's states in the same folder on the same card:
+  its slot 1 was written over, and the slots moved to `/coco/snaps3/`.
+
+**Not checked:** a save and load on the board with the disk in use (the
+host only); a save or load cut by a power cut, the `.NEW` recovery
+(the host's stream only); what Setup shows after a load into another
+machine, and what Save settings then writes.
+
 ## M11: 2 MB
 
 On branch `claude/m11-2mb`, 2026-12-05 to 06 (`design.md` §6 M11).

@@ -683,7 +683,7 @@ int main(void) {
             }
         }
         static const uint8_t pages[5] = {
-            0, 0, KM_PAGE_DISC, KM_PAGE_SETUP, KM_PAGE_MACHINE,
+            0, 0, KM_PAGE_DISC, KM_PAGE_SNAPSHOT, KM_PAGE_MACHINE,
         };
         for (unsigned alt = 0; alt < 2; alt++) {
             for (unsigned f = 2; f < 5; f++) {

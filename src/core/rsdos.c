@@ -161,6 +161,10 @@ static bool motor_on(const coco3_t *m) {
     return cart_rsdos_c(m) && (m->port.dk.latch & DK_MOTOR);
 }
 
+void coco3_disk_restored(coco3_t *m) {
+    drivesnd_motor(&m->pcm.drive, motor_on(m));
+}
+
 void coco3_disk_sounds(coco3_t *m, bool on) {
     drivesnd_t *s = &m->pcm.drive;
     if (on == s->on) return;

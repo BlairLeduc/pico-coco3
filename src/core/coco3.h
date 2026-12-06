@@ -295,6 +295,11 @@ unsigned coco3_joystick_place(const coco3_t *m, unsigned stick, unsigned axis);
  * takes src's bytes and must be as large. */
 void     coco3_copy(coco3_t *dst, const coco3_t *src);
 
+/* After a save state's fields are written into the machine (snapshot.h):
+ * the page table, the CPU's lines and attention, the keys released and
+ * the sound's grid restarted at the restored tick. */
+void     coco3_restored(coco3_t *m);
+
 /* The sound (CoCo §10): the sample rate as the exact fraction
  * rate_num / rate_den Hz, from the port's PWM (audio_rate), what is
  * waiting kept; and up to `max` signed 16-bit samples drained, oldest

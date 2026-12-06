@@ -19,6 +19,7 @@ set(PICO_COCO3_HOST_TESTS
     test_settings
     test_dirlist
     test_dskimg
+    test_snapshot
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})
@@ -49,6 +50,16 @@ target_compile_options(test_disk PRIVATE ${PICO_COCO3_WARNINGS})
 target_compile_definitions(test_disk PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME test_disk COMMAND test_disk)
 set_tests_properties(test_disk PROPERTIES SKIP_RETURN_CODE 77)
+
+# Save states over the real ROMs (design.md §6 M12): BASIC, and Disk
+# BASIC with a disk, where guest3.c finds them.
+add_executable(test_snapshot_rom test_snapshot_rom.c guest3.c)
+target_link_libraries(test_snapshot_rom PRIVATE pico_coco3_core)
+target_include_directories(test_snapshot_rom PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_snapshot_rom PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_snapshot_rom PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_snapshot_rom COMMAND test_snapshot_rom)
+set_tests_properties(test_snapshot_rom PROPERTIES SKIP_RETURN_CODE 77)
 
 # SHA-1 and the digest the board looks for (design.md §6 M5): runs
 # everywhere, and checks the owner's image too where guest3.c finds it.
