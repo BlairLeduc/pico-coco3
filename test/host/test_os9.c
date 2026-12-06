@@ -52,7 +52,7 @@ static const struct {
       "be62f9049024c91f0a61f3ed187895c8541bb922" },
 };
 
-static char s_path[DISK_COUNT][1024];
+static char s_path[DISK_COUNT][2048];
 
 static void find_disks(const char *dir) {
     DIR *d = opendir(dir);
