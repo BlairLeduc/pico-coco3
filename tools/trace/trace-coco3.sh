@@ -2,7 +2,7 @@
 # Trace the same boot under XRoar and this core, and diff them
 # (CoCo §15.2, EL §11.4, design.md §6 M2).
 #
-#   tools/trace/trace-coco3.sh [-ram 128|512] [-cpu 6309] [-fields N] [-synth]
+#   tools/trace/trace-coco3.sh [-ram 128|512|1024|2048] [-cpu 6309] [-fields N] [-synth]
 #                              [-cart rsdos]
 #
 # -cart rsdos fits the RS-DOS controller in both, Disk BASIC 1.1 from

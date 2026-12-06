@@ -56,8 +56,8 @@ mark() { echo "board-m9.sh: $1"; printf '  board-m9     : %s\n' "$1" >> "$log"; 
 pick_disk() {
     type $'\x83'; dump
     local page moves
-    page="$(awk '/#PICO-COCO3:#DISKS/ { n = 0; delete r } /^  \|/ { r[n++] = $0 } END { for (i = 0; i < n; i++) print r[i] }' "$log")"
-    moves="$(printf '%s\n' "$page" | awk -v want="$1" '
+    page="$(LC_ALL=C awk '/#PICO-COCO3:#DISKS/ { n = 0; delete r } /^  \|/ { r[n++] = $0 } END { for (i = 0; i < n; i++) print r[i] }' "$log")"
+    moves="$(printf '%s\n' "$page" | LC_ALL=C awk -v want="$1" '
         /#\/coco\/disks/ { on = 1; i = 0; next }
         /\[Eject\]/ { on = 0 }
         on { sub(/^  \|/, ""); if (substr($0, 1, 1) == "#") cur = i;

@@ -20,12 +20,71 @@ void coco3_config_default(coco3_config_t *cfg) {
     cfg->cart = CART_NONE;
 }
 
+/* ---- the RAM and the memory extension (design.md §6 M11) -------------- */
+
+unsigned coco3_ram_k(unsigned k) {
+    return k >= 2048u ? 2048u : k >= 1024u ? 1024u : k >= 512u ? 512u : 128u;
+}
+
+/* The RAM's size from `ram_k`, and each block's place in it: a block past
+ * the size is its mirror, as the address lines above it are not wired
+ * (XRoar's RAM_ORG and its banks of 512 KB). */
+static void size_ram(coco3_t *m, unsigned ram_k) {
+    m->cfg.ram_k = coco3_ram_k(ram_k);
+    m->ram_mask = (uint32_t)m->cfg.ram_k * 1024u - 1u;
+    m->ext.mask = m->cfg.ram_k >= 2048u ? 0xC0u : m->cfg.ram_k >= 1024u ? 0x40u : 0u;
+    for (unsigned b = 0; b < COCO3_BLOCKS; b++)
+        m->block[b] = &m->ram[((uint32_t)b << 13) & m->ram_mask];
+}
+
+/* The extension's two bits for a RAM access at `a`, below $FF00: none
+ * with its MMUEN clear or in the constant page with its MC3 set, which
+ * the GIME gives as $38-$3F and $3F (XRoar's read_byte and write_byte). */
+static inline unsigned ext_bits(const coco3_t *m, uint16_t a) {
+    if (!m->ext.mmuen || (m->ext.mc3 && a >= 0xFE00u)) return 0;
+    return m->ext.bank[m->ext.task | (a >> 13)];
+}
+
+/* A write to $FF90-$FFDF, as the extension latches it, where the RAM is
+ * over 512 KB. True if it moved the CPU's map. */
+static bool ext_write(coco3_t *m, unsigned off, uint8_t v) {
+    if (!m->ext.mask) return false;
+    bool was_mmuen = m->ext.mmuen, was_mc3 = m->ext.mc3;
+    uint8_t was;
+    switch (off) {
+    case 0x90u:
+        m->ext.mmuen = (v & GIME_INIT0_MMUEN) != 0;
+        m->ext.mc3 = (v & GIME_INIT0_MC3) != 0;
+        return m->ext.mmuen != was_mmuen || m->ext.mc3 != was_mc3;
+    case 0x91u:
+        was = m->ext.task;
+        m->ext.task = (v & GIME_INIT1_TR) ? 8u : 0u;
+        return m->ext.task != was;
+    case 0x9Bu:
+        m->ext.vbase = (uint32_t)(((unsigned)v << 6) & m->ext.mask) << 13;
+        return false;
+    default:
+        if (off < 0xA0u || off >= 0xB0u) return false;
+        was = m->ext.bank[off & 15u];
+        m->ext.bank[off & 15u] = (uint8_t)(v & m->ext.mask);
+        return m->ext.bank[off & 15u] != was;
+    }
+}
+
+/* A byte of the picture at the GIME's 19-bit address `a`, in the 512 KB
+ * the extension gives it (XRoar's fetch_vram). */
+static inline uint8_t vram(const coco3_t *m, uint32_t a) {
+    uint32_t i = (m->ext.vbase | (a & (COCO3_RAM_GIME - 1u))) & m->ram_mask;
+    return m->block[i >> 13][i & (COCO3_BANK_SIZE - 1u)];
+}
+
 /* ---- the map ---------------------------------------------------------- */
 
 int32_t COCO3_HOT1(coco3_ram_index)(const coco3_t *m, uint16_t a) {
     unsigned bank;
     if (gime_select(&m->gime, a, &bank) != GIME_SEL_RAM) return -1;
-    return (int32_t)((((uint32_t)bank << 13) | (a & (COCO3_BANK_SIZE - 1u))) & m->ram_mask);
+    const uint8_t *p = m->block[bank | ext_bits(m, a)] + (a & (COCO3_BANK_SIZE - 1u));
+    return (int32_t)(p - m->ram);
 }
 
 /* Every page below $FF00 from the GIME's decode: RAM reads and writes
@@ -40,9 +99,9 @@ static void map(coco3_t *m) {
         unsigned bank;
         switch (gime_select(&m->gime, a, &bank)) {
         case GIME_SEL_RAM: {
-            uint32_t i = (((uint32_t)bank << 13) | (a & (COCO3_BANK_SIZE - 1u))) & m->ram_mask;
-            pg->read = &m->ram[i];
-            pg->write = &m->ram[i];
+            uint8_t *r = m->block[bank | ext_bits(m, a)] + (a & (COCO3_BANK_SIZE - 1u));
+            pg->read = r;
+            pg->write = r;
             break;
         }
         case GIME_SEL_ROM:
@@ -340,7 +399,7 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
     if (gime_coco(g)) {
         y = (y & 0x701FFu) | ((uint32_t)((g->sam >> 3) & 0x7Fu) << 9);
         for (unsigned c = 0; c < 32u && n + 1u < size; c++) {
-            uint8_t v = m->ram[(y + r * 32u + c) & m->ram_mask], ch = v & 0x3Fu;
+            uint8_t v = vram(m, y + r * 32u + c), ch = v & 0x3Fu;
             ch = ch < 0x20u ? (uint8_t)(ch + 0x40u) : ch;
             out[n++] = (v & 0x80u) ? '#' : (char)ch;
         }
@@ -355,7 +414,7 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
         for (unsigned c = 0; c < cols && n + 1u < size; c++) {
             unsigned off = x + c * step;
             uint32_t a = hven ? (row & ~0xFFu) | ((row + off) & 0xFFu) : row + off;
-            uint8_t ch = m->ram[a & m->ram_mask] & 0x7Fu;
+            uint8_t ch = vram(m, a) & 0x7Fu;
             out[n++] = ch >= 0x20u && ch < 0x7Fu ? (char)ch : '.';
         }
     }
@@ -405,10 +464,23 @@ static void vid_hb(coco3_t *m) {
         l->nbytes = 0;
         if (m->v_active) {
             unsigned n = video_line_bytes(l->init0, l->vmode, l->vres, l->pb, l->sam_v);
-            for (unsigned k = 0; k < n; k += 2u) {
-                uint32_t a = (m->vid_b + ((m->vid_xoff + k) & 0xFFu)) & ~1u;
-                l->data[k] = m->ram[a & m->ram_mask];
-                l->data[k + 1u] = m->ram[(a + 1u) & m->ram_mask];
+            /* The line's bytes are in the 256 from vid_b: where those are
+             * in one block, its place is found once, not a byte at a time
+             * (design.md §6 M11). */
+            uint32_t b = m->vid_b, i = (m->ext.vbase | (b & (COCO3_RAM_GIME - 1u))) & m->ram_mask;
+            if (!(b & 1u) && (i & (COCO3_BANK_SIZE - 1u)) + 0x100u <= COCO3_BANK_SIZE) {
+                const uint8_t *p = m->block[i >> 13] + (i & (COCO3_BANK_SIZE - 1u));
+                for (unsigned k = 0; k < n; k += 2u) {
+                    unsigned o = (m->vid_xoff + k) & 0xFEu;
+                    l->data[k] = p[o];
+                    l->data[k + 1u] = p[o + 1u];
+                }
+            } else {
+                for (unsigned k = 0; k < n; k += 2u) {
+                    uint32_t a = (b + ((m->vid_xoff + k) & 0xFFu)) & ~1u;
+                    l->data[k] = vram(m, a);
+                    l->data[k + 1u] = vram(m, a + 1u);
+                }
             }
             l->nbytes = (uint8_t)n;
         }
@@ -809,15 +881,16 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         uint64_t w = before_gime(m);
         bool fast = gime_fast(&m->gime);
         if (off == 0x90u || off == 0x98u || off == 0x99u) keep_points(m, w);
+        bool ext = ext_write(m, off, v);
         unsigned r = gime_write(&m->gime, a, v);
-        if (r & GIME_W_MAP) map(m);
+        if ((r & GIME_W_MAP) || ext) map(m);
         if (r & GIME_W_TIMER) timer_start(m, w, gime_timer_reload(&m->gime));
         if (r & GIME_W_BORDER) m->v_no_border = false;
         if (r & GIME_W_IRQ) update_irq(m);
         if (gime_fast(&m->gime) != fast) retime(m);
         /* The timing points, the field's shape, the timer and the
          * enables all move the slice's end. */
-        if (r || off < 0xA0u) mc6809_stop(&m->cpu);
+        if (r || ext || off < 0xA0u) mc6809_stop(&m->cpu);
         return;
     }
     if (cart_scs(m->gime.reg[0], a)) cart_io_write(m, a, v, access_tick(m));
@@ -854,7 +927,7 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     memset(m, 0, sizeof *m);
     m->cfg = *cfg;
     m->ram = ram;
-    m->ram_mask = (cfg->ram_k >= 512u ? COCO3_RAM_MAX : COCO3_RAM_SMALL) - 1u;
+    size_ram(m, cfg->ram_k);
     m->tpc = 16u;
     m->field_lines = COCO3_FIELD_LINES;
     joysticks_centre(m);
@@ -865,9 +938,8 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
 }
 
 void coco3_reconfigure(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
-    m->cfg.ram_k = ram_k;
     m->cfg.cpu = cpu;
-    m->ram_mask = (ram_k >= 512u ? COCO3_RAM_MAX : COCO3_RAM_SMALL) - 1u;
+    size_ram(m, ram_k);
     map(m);
 }
 
@@ -934,6 +1006,9 @@ void coco3_power_on(coco3_t *m) {
     memset(m->keys, 0, sizeof m->keys);
     joysticks_centre(m);
     memset(m->gime.mmu, 0, sizeof m->gime.mmu);
+    uint8_t mask = m->ext.mask;
+    memset(&m->ext, 0, sizeof m->ext);
+    m->ext.mask = mask;
     mc6809_init(&m->cpu);
     if (m->cfg.cpu == COCO3_CPU_6309) {
         /* XRoar's HD6309 powers on with every register but CC and DP
@@ -1088,5 +1163,6 @@ void coco3_copy(coco3_t *dst, const coco3_t *src) {
     dst->ram = ram;
     dst->frame = frame;   /* the frame, like the RAM, is the caller's */
     memcpy(dst->ram, src->ram, (size_t)src->ram_mask + 1u);
+    size_ram(dst, src->cfg.ram_k);
     map(dst);
 }

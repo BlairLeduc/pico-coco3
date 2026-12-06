@@ -42,7 +42,7 @@
 #define SETTINGS_DISK_DIR COCO3_DISK_DIR
 
 typedef struct {
-    unsigned    ram_k;       /* 128 or 512                                */
+    unsigned    ram_k;       /* 128, 512, 1024 or 2048                    */
     coco3_cpu_t cpu;
     unsigned    volume;      /* 0-8, as the menu shows it                 */
     unsigned    backlight;   /* 1-15, as the menu shows it; 0 leaves the
@@ -107,7 +107,7 @@ settings_status_t settings_rewrite(const char *text, size_t len, const settings_
  * in `dir`, otherwise the path as it is. "" stays "". */
 void settings_card_name(const char *dir, const char *path, char out[COCO3_PATH_MAX]);
 
-/* The values as the file writes them: "128", "512"; "6809", "6309";
+/* The values as the file writes them: "128" to "2048"; "6809", "6309";
  * "averaged", "subpixel". */
 const char *settings_ram_str(unsigned ram_k);
 const char *settings_cpu_str(coco3_cpu_t cpu);

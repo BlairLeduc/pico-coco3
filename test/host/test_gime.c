@@ -1,7 +1,8 @@
 /* test_gime.c — the GIME's address decode and registers (gime.h,
  * design.md §6 M2), as XRoar 1.13's tcc1014_mem_cycle decodes, and the
  * machine's map over them: 128 KB mirroring, the ROM at A & $7FFF, the
- * constant page. Each rule beside a control that must fail.
+ * constant page; and the memory extension past 512 KB (design.md §6 M11),
+ * as XRoar 1.13's coco3 has it. Each rule beside a control that must fail.
  */
 
 #include <string.h>
@@ -142,9 +143,147 @@ static int test_map(void) {
     return 0;
 }
 
+/* The block $0000 is in, through the MMU and the extension. */
+static unsigned block0(void) { return (unsigned)coco3_ram_index(&m, 0x0000) >> 13; }
+
+static int test_ext(void) {
+    /* 2 MB: bits 6-7 of a bank register's write pick the 512 KB. */
+    build(2048);
+    CHECK(m.ram_mask == COCO3_RAM_MAX - 1u, "2 MB: mask %X", (unsigned)m.ram_mask);
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+    bus_write(&m, 0xFFA0, 0xC1);
+    CHECK(block0() == 0xC1, "2 MB: $FFA0 = $C1 put block %02X at $0000", block0());
+    bus_write(&m, 0x0010, 0x5A);
+    CHECK(ram[0xC1u << 13 | 0x10] == 0x5A, "the write did not land in block $C1");
+    bus_write(&m, 0xFFA0, 0x01);
+    CHECK(block0() == 0x01 && bus_read(&m, 0x0010) != 0x5A, "block $01 is block $C1");
+    /* The GIME reads back its own six bits, the bus's top two. */
+    bus_write(&m, 0xFFA0, 0x81);
+    CHECK(bus_read(&m, 0xFFA0) == ((m.rom[COCO3_ROM_SIZE - 1u] & 0xC0u) | 0x01u),
+          "$FFA0 read %02X: the extension answered", bus_read(&m, 0xFFA0));
+    /* Task two's registers through INIT1. */
+    bus_write(&m, 0xFFA8, 0x42);
+    bus_write(&m, 0xFF91, GIME_INIT1_TR);
+    CHECK(block0() == 0x42, "task two: block %02X", block0());
+    bus_write(&m, 0xFF91, 0);
+    CHECK(block0() == 0x81, "task one again: block %02X", block0());
+    /* MMU off: the top 64 KB of the first 512, whatever the registers. */
+    bus_write(&m, 0xFF90, 0);
+    CHECK(block0() == 0x38, "MMU off: block %02X", block0());
+    /* The constant page: bank $3F of the first 512. */
+    bus_write(&m, 0xFFA7, 0xC7);
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN | GIME_INIT0_MC3);
+    CHECK(coco3_ram_index(&m, 0xFE10) == (0x3F << 13 | 0x1E10), "MC3: $FE10 at %X",
+          (unsigned)coco3_ram_index(&m, 0xFE10));
+    CHECK(coco3_ram_index(&m, 0xFD10) == (0xC7 << 13 | 0x1D10), "MC3 reached $FD10: %X",
+          (unsigned)coco3_ram_index(&m, 0xFD10));
+
+    /* RESET does not reach the extension, as XRoar's DAT has it: with
+     * its MMUEN still set, the GIME's $38 gains bank 0's top bits. */
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+    coco3_reset(&m);
+    CHECK(!gime_mmu_on(&m.gime) && block0() == 0xB8, "after RESET: block %02X", block0());
+    /* Power-on clears it. */
+    coco3_power_on(&m);
+    CHECK(block0() == 0x38, "after power-on: block %02X", block0());
+
+    /* 1 MB answers to bit 6 alone. */
+    build(1024);
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+    bus_write(&m, 0xFFA0, 0xC1);
+    CHECK(block0() == 0x41, "1 MB: $C1 is block %02X", block0());
+    CHECK((unsigned)coco3_ram_index(&m, 0x0000) == 0x41u << 13, "1 MB: not at 520 KB");
+    /* Control: 512 KB has no extension. */
+    build(512);
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+    bus_write(&m, 0xFFA0, 0xC1);
+    CHECK(block0() == 0x01, "512 KB: $C1 is block %02X", block0());
+    bus_write(&m, 0xFF9B, 0x03);
+    CHECK(m.ext.vbase == 0, "512 KB: $FF9B moved the picture");
+    /* 128 KB: the low four bits still. */
+    build(128);
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+    bus_write(&m, 0xFFA0, 0xF1);
+    CHECK((unsigned)coco3_ram_index(&m, 0x0000) == 0x01u << 13, "128 KB: $F1 at %X",
+          (unsigned)coco3_ram_index(&m, 0x0000));
+
+    /* The picture from the 512 KB $FF9B names: a GIME text mode at $0000,
+     * a character a byte. */
+    build(2048);
+    ram[0x000000] = 'A';
+    ram[0x080000] = 'B';
+    ram[0x180000] = 'D';
+    bus_write(&m, 0xFF98, 0x00);
+    bus_write(&m, 0xFF99, 0x00);
+    bus_write(&m, 0xFF9D, 0x00);
+    bus_write(&m, 0xFF9E, 0x00);
+    char row[100];
+    CHECK(coco3_text_row(&m, 0, row, sizeof row) && row[0] == 'A', "$FF9B = 0: '%s'", row);
+    bus_write(&m, 0xFF9B, 0x03);
+    CHECK(coco3_text_row(&m, 0, row, sizeof row) && row[0] == 'D', "$FF9B = 3: '%s'", row);
+    bus_write(&m, 0xFF9B, 0x01);
+    CHECK(coco3_text_row(&m, 0, row, sizeof row) && row[0] == 'B', "$FF9B = 1: '%s'", row);
+    /* Control: in 1 MB $FF9B's bit 1 is not wired. */
+    build(1024);
+    ram[0x000000] = 'A';
+    ram[0x080000] = 'B';
+    bus_write(&m, 0xFF98, 0x00);
+    bus_write(&m, 0xFF99, 0x00);
+    bus_write(&m, 0xFF9B, 0x03);
+    CHECK(coco3_text_row(&m, 0, row, sizeof row) && row[0] == 'B', "1 MB, $FF9B = 3: '%s'", row);
+
+    /* The frame caught from the same 512 KB: a line starting in one
+     * block, one whose 256 bytes cross into the next, and one that wraps
+     * from the 512 KB's end to its start, as the GIME's 19 bits do. */
+    static const uint32_t starts[] = { 0x0000u, 0x1FF8u, 0x7FFF8u };
+    for (unsigned s = 0; s < 3u; s++) {
+        build(2048);
+        uint32_t y = starts[s];
+        for (unsigned k = 0; k < 32u; k++) {
+            ram[(y + k) & 0x7FFFFu] = 'a';
+            ram[0x180000u + ((y + k) & 0x7FFFFu)] = (uint8_t)('A' + k % 26u);
+        }
+        bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+        bus_write(&m, 0xFF98, 0x00);
+        bus_write(&m, 0xFF99, 0x00);
+        bus_write(&m, 0xFF9D, (uint8_t)(y >> 11));
+        bus_write(&m, 0xFF9E, (uint8_t)(y >> 3));
+        bus_write(&m, 0xFF9B, 0x03);
+        static video_frame_t f;
+        coco3_set_frame(&m, &f);
+        coco3_run_field(&m);
+        coco3_run_field(&m);
+        const video_line_t *l = NULL;
+        for (unsigned r = 0; r < f.lines && !l; r++)
+            if (f.line[r].kind == VIDEO_ACTIVE && f.line[r].nbytes) l = &f.line[r];
+        CHECK(l != NULL, "Y $%05X: no active line", (unsigned)y);
+        bool same = true;
+        for (unsigned k = 0; k < 32u && k < l->nbytes; k++)
+            same = same && l->data[k] == (uint8_t)('A' + k % 26u);
+        CHECK(same, "Y $%05X: the frame's line not from $FF9B's 512 KB: %.8s", (unsigned)y,
+              (const char *)l->data);
+        coco3_set_frame(&m, NULL);
+    }
+
+    /* A copy places its blocks in its own RAM. */
+    build(2048);
+    bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+    bus_write(&m, 0xFFA0, 0xC1);
+    bus_write(&m, 0x0010, 0x77);
+    static coco3_t c;
+    static uint8_t ram2[COCO3_RAM_MAX];
+    c.ram = ram2;
+    coco3_copy(&c, &m);
+    bus_write(&c, 0x0010, 0x11);
+    CHECK(bus_read(&m, 0x0010) == 0x77 && ram2[0xC1u << 13 | 0x10] == 0x11,
+          "the copy's block $C1 is the original's");
+    return 0;
+}
+
 int main(void) {
     if (test_decode()) return 1;
     if (test_writes()) return 1;
     if (test_map()) return 1;
+    if (test_ext()) return 1;
     TEST_DONE();
 }

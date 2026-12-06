@@ -589,6 +589,21 @@ because NitrOS-9's own fields run past the budget at 1.79 MHz, as they
 did in M9, not because of the disk. Before M10, core 1 never touched the
 PSRAM (M6); now it touches only the disks' slots, past the cache.
 
+**M11, 2 MB** (2026-12-05 to 06; record in `docs/milestones.md`). The
+RAM is 128 KB, 512 KB, 1 MB or 2 MB, from the settings and Setup, always
+the PSRAM's first 2 MB. Past 512 KB the machine has XRoar 1.13's memory
+extension (§7): two bits above the GIME's six from each bank register's
+write, its own copies of MMUEN, MC3 and the task, and $FF9B for the
+picture's 512 KB. Each 8 KB block of the 256 is reached through a table
+of its places, which the page table and the picture read, so that a
+block may later live in SRAM; the line capture finds a line's block once,
+which a first version, a byte at a time, showed to cost core 0 four
+points at NitrOS-9's shell. Held to XRoar by the trace at every size,
+the stand-in ROM walking every block. NitrOS-9 3.3.0's Level 2 kernels
+find 1 and 2 MB unchanged, on the host and on the board, and in 2 MB
+core 0 is as busy as in 512 KB, 21-23 % at the shell, under M10's 22 %.
+The 128 KB SRAM build is gone, and with it the HD6309 in flash.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -627,3 +642,5 @@ the host harness) before it becomes a constant:
 | The GIME puts $FF40-$FF4F on SCS only with INIT0's MC2, $FF50-$FF5F always | XRoar 1.13's `tcc1014.c`, read 2026-12-05; Super Extended BASIC sets MC2, so the trace does not settle the other case | Medium |
 | Disk BASIC 1.1, the CoCo 1/2's, is the CoCo 3's disk ROM, patched by Super Extended BASIC to 2.1 | Settled 2026-12-05 by the real ROMs executed on the host, held to XRoar for 600 fields, and on the board | High |
 | In 128 KB, NitrOS-9 3.3.0's 6809 Level 2 startup reaches the shell without SETIME's prompt; the 6309's asks | The host (M9, 2026-12-05): typed again at the shell, the same startup asks the time, so at boot the 6809's larger kernel leaves too little beside sysgo and the startup's shell. Not seen on a real CoCo 3 or in XRoar, whose headless DOS boot stalled | Medium |
+| Past 512 KB, a memory extension beside the GIME adds two bits to each bank register (bits 6-7 of a write to $FFA0-$FFAF), latching INIT0's MMUEN and MC3 and INIT1's task itself, gives the picture its 512 KB by bits 0-1 of $FF9B, and is not read back; 1 MB answers to bit 6 alone | XRoar 1.13's coco3.c, its optional DAT board (`readable-dat` off by default), read 2026-12-05 and followed (M11): held to it by the stand-in ROM's walk over every block at 128 KB to 2 MB, 2026-12-05, and NitrOS-9 3.3.0's Level 2 kernels, unchanged, find 1 MB and 2 MB on the host. Not checked against any real board's documentation, whose designs differ | Medium |
+| RESET does not reach the extension: its MMUEN, task and bits stay as they were, so after a RESET with them set the GIME's $38-$3F gain bank 0's top bits until INIT0 is written | XRoar 1.13's model, whose DAT state no reset clears; followed (M11) so the trace agrees; power-on clears it here. Likely a property of the board, not settled | Low |

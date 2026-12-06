@@ -71,6 +71,11 @@ int main(void) {
     CHECK(parse(&s, "ram = 512\ncpu = 6809\nview = averaged\n", &line) == SET_OK &&
           s.ram_k == 512u && s.cpu == COCO3_CPU_6809 && s.view == PANEL_AVERAGE,
           "the defaults by name");
+    CHECK(parse(&s, "ram = 1024\n", &line) == SET_OK && s.ram_k == 1024u, "ram = 1024");
+    CHECK(parse(&s, "ram = 2048\n", &line) == SET_OK && s.ram_k == 2048u, "ram = 2048");
+    CHECK(strcmp(settings_ram_str(128u), "128") == 0 && strcmp(settings_ram_str(512u), "512") == 0 &&
+          strcmp(settings_ram_str(1024u), "1024") == 0 &&
+          strcmp(settings_ram_str(2048u), "2048") == 0, "each size written as it is read");
     CHECK(parse(&s, "layout = Standard\n", &line) == SET_OK && !s.layout[0], "layout = standard");
     CHECK(parse(&s, "ram = 128\nram2 = x\n", &line) == SET_UNKNOWN && s.ram_k == 128u,
           "128 KB, with a stranger after it");
@@ -100,7 +105,8 @@ int main(void) {
             { "memory = 128\n",        SET_UNKNOWN },
             { "ram = 64\n",            SET_BAD_VALUE },   /* pico-coco's, not a CoCo 3's */
             { "ram = 128k\n",          SET_BAD_VALUE },
-            { "ram = 2048\n",          SET_BAD_VALUE },
+            { "ram = 4096\n",          SET_BAD_VALUE },   /* past an 8-bit block */
+            { "ram = 2M\n",            SET_BAD_VALUE },
             { "cpu = 6809e\n",         SET_BAD_VALUE },
             { "cpu = hd6309\n",        SET_BAD_VALUE },
             { "volume = 9\n",          SET_BAD_VALUE },

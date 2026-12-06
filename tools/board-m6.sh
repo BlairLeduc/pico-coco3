@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # board-m6.sh — M6's measurement on the owner's Plus 2 W (design.md §6 M6):
-# core 0's load with the guest's 512 KB in PSRAM, against 128 KB in SRAM
-# as the control and PSRAM with the presenter off, in one sitting, each
-# log to a file.
+# core 0's load with the guest's 512 KB in PSRAM, and with the presenter
+# off, in one sitting, each log to a file. M6's control, 128 KB in SRAM,
+# went with M11 (design.md §6 M11); its figures are in milestones.md.
 #
-#   tools/board-m6.sh                  # all three, out/m6/<build>-<time>.log
+#   tools/board-m6.sh                  # both, out/m6/<build>-<time>.log
 #   tools/board-m6.sh build/uart0      # one
 #
 # Each build is flashed, BASIC is left at its prompt, then driven over the
@@ -22,7 +22,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 builds=("$@")
-[ ${#builds[@]} -gt 0 ] || builds=(build/uart0 build/sram128 build/nopresent)
+[ ${#builds[@]} -gt 0 ] || builds=(build/uart0 build/nopresent)
 
 if command -v caffeinate >/dev/null 2>&1; then
     caffeinate -d -w $$ &
@@ -30,9 +30,8 @@ fi
 
 for b in "${builds[@]}"; do
     case "$b" in
-        *nopresent) opts=(-DPICO_COCO3_UART_PORT=0 -DPICO_COCO3_RAM_K=512 -DPICO_COCO3_PRESENT=OFF) ;;
-        *sram128)   opts=(-DPICO_COCO3_UART_PORT=0 -DPICO_COCO3_RAM_K=128 -DPICO_COCO3_PRESENT=ON) ;;
-        *)          opts=(-DPICO_COCO3_UART_PORT=0 -DPICO_COCO3_RAM_K=512 -DPICO_COCO3_PRESENT=ON) ;;
+        *nopresent) opts=(-DPICO_COCO3_UART_PORT=0 -DPICO_COCO3_PRESENT=OFF) ;;
+        *)          opts=(-DPICO_COCO3_UART_PORT=0 -DPICO_COCO3_PRESENT=ON) ;;
     esac
     "$root/tools/build.sh" "${opts[@]}" "$root/$b" >/dev/null
     log="$root/out/m6/$(basename "$b")-$(date +%Y%m%d-%H%M%S).log"

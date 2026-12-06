@@ -35,17 +35,9 @@
 #include "settingsio.h"
 
 /* The guest lives in .bss, not the heap: src/core/ has no allocator, and
- * static is what makes the memory budget a link-time fact. 512 KB is
- * the PSRAM's first 512 KB, verified at boot; 128 KB in SRAM is the
- * control build (PICO_COCO3_RAM_K, design.md §4, §6 M6). */
-#if PICO_COCO3_RAM_K == 512
-#define GUEST_RAM_WHERE "PSRAM"
-#elif PICO_COCO3_RAM_K == 128
-#define GUEST_RAM_WHERE "SRAM"
-static uint8_t     g_ram[COCO3_RAM_SMALL];
-#else
-#error "PICO_COCO3_RAM_K is 128 or 512"
-#endif
+ * static is what makes the memory budget a link-time fact. Its RAM is
+ * the PSRAM's first 2 MB, verified at boot, whatever size the settings
+ * choose (design.md §4, §6 M11). */
 static coco3_t     g_coco;
 static keymatrix_t g_keys;
 static board_info_t g_board;
@@ -60,16 +52,16 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M10)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M11)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
     /* The disks' images after the guest's RAM (dskio.h, design.md §6
-     * M10), in the 128 KB control build too. */
+     * M10). */
     bool disks_ok = dskio_init(ps.ok, ps.bytes);
     printf("  psram        : %s, %lu bytes, %lu bad words, %lu us%s%s\n",
            ps.ok ? "ok" : "FAILED", (unsigned long)ps.bytes, (unsigned long)ps.bad,
-           (unsigned long)ps.us, PICO_COCO3_RAM_K == 512 ? ", the guest's RAM" : "",
+           (unsigned long)ps.us, ", the guest's RAM",
            disks_ok ? ", the disks" : ", no disks");
 
     board_stacks_paint();
@@ -102,25 +94,22 @@ int main(void) {
         for (;;) sleep_ms(1000);
     }
 
-#if PICO_COCO3_RAM_K == 512
     if (!ps.ok || ps.bytes < COCO3_RAM_MAX) {
         if (!ps.ok)
-            log_printf("  guest        : not started; the PSRAM did not verify, and 512 KB "
-                       "needs it\n");
+            log_printf("  guest        : not started; the PSRAM did not verify, and the "
+                       "guest's RAM needs it\n");
         else
-            log_printf("  guest        : not started; the PSRAM has %lu bytes, and 512 KB "
-                       "needs %lu\n", (unsigned long)ps.bytes, (unsigned long)COCO3_RAM_MAX);
+            log_printf("  guest        : not started; the PSRAM has %lu bytes, and the "
+                       "guest's RAM needs %lu\n", (unsigned long)ps.bytes,
+                       (unsigned long)COCO3_RAM_MAX);
         for (;;) sleep_ms(1000);
     }
     uint8_t *ram = (uint8_t *)BOARD_PSRAM_BASE;
-#else
-    uint8_t *ram = g_ram;
-#endif
     /* The settings' RAM and CPU (settings.h), which core 1 read off the
      * card before g_c1.ready. */
     coco3_config_t cfg;
     coco3_config_default(&cfg);
-    cfg.ram_k = core0_ram_k(g_ui.set.ram_k);
+    cfg.ram_k = coco3_ram_k(g_ui.set.ram_k);
     cfg.cpu = g_ui.set.cpu;
     /* The RS-DOS controller wherever Disk BASIC is on the card, as XRoar
      * fits a DOS cartridge by default (design.md §6 M7). */
@@ -140,7 +129,7 @@ int main(void) {
                    r->disk_name, g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", SETTINGSIO_PATH);
     else
         log_printf("  cartridge    : none; Disk BASIC 1.1 is not in %s\n", ROMS_DIR);
-    log_printf("  guest        : CoCo 3, %u KB in " GUEST_RAM_WHERE ", %s, %lu ticks a field, hot code in SRAM "
+    log_printf("  guest        : CoCo 3, %u KB in PSRAM, %s, %lu ticks a field, hot code in SRAM "
                "to tier %u\n", g_ui.ram_k, g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
                (unsigned long)COCO3_FIELD_TICKS, (unsigned)PICO_COCO3_RAM_TIER);
 

@@ -252,9 +252,9 @@ static void draw_setup(void) {
     char v[16];
     draw_frame("PICO-COCO3: SETUP", "Arrows  Esc back");
     setting(D_CPU, "CPU", st->cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E");
-    /* The 128 KB build gives 128 whatever the file says (core0.h). */
-    unsigned ram_k = PICO_COCO3_RAM_K == 512 && st->ram_k == 512u ? 512u : 128u;
-    snprintf(v, sizeof v, "%u KB", ram_k);
+    unsigned ram_k = coco3_ram_k(st->ram_k);
+    if (ram_k >= 1024u) snprintf(v, sizeof v, "%u MB", ram_k / 1024u);
+    else snprintf(v, sizeof v, "%u KB", ram_k);
     setting(D_RAM, "RAM", v);
     setting(D_VIEW, "640-wide view", st->view == PANEL_SUB_RGB ? "Sub-pixel" : "Averaged");
     setting(D_ARROWS, "Arrows", arrows_label(arrows_index(st->layout)));
@@ -265,9 +265,6 @@ static void draw_setup(void) {
     setting(D_SOUNDS, "Disk sounds", on_off(st->disk_sounds));
     if (st->cpu != g_ui.cpu || ram_k != g_ui.ram_k)
         put(ROW_TOP + 10, 1, "The CPU and RAM change at a hard reset.", false);
-#if PICO_COCO3_RAM_K == 128
-    put(ROW_TOP + 11, 1, "This build has 128 KB.", false);
-#endif
 }
 
 /* The entry on the list's row i: ".." first below the root. */
@@ -347,7 +344,7 @@ static void draw_about(void) {
     snprintf(l, sizeof l, "Running  %u KB, %s", g_ui.ram_k,
              g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E");
     put(r++, 1, l, false);
-    put(r++, 1, PICO_COCO3_RAM_K == 512 ? "RAM in   PSRAM" : "RAM in   SRAM (128 KB build)", false);
+    put(r++, 1, "RAM in   PSRAM", false);
     snprintf(l, sizeof l, "ROM      %.30s", g_boot.report.name);
     put(r++, 1, l, false);
     snprintf(l, sizeof l, "Disk     %.30s",
@@ -544,10 +541,14 @@ static void key_setup(uint8_t c) {
     case D_CPU:
         st->cpu = st->cpu == COCO3_CPU_6309 ? COCO3_CPU_6809 : COCO3_CPU_6309;
         break;
-    case D_RAM:
-        /* The 128 KB build has no PSRAM for the guest (design.md §6 M6). */
-        if (PICO_COCO3_RAM_K == 512) st->ram_k = st->ram_k == 512u ? 128u : 512u;
+    case D_RAM: {
+        /* 128 KB to 2 MB, a step each way (design.md §6 M11). */
+        static const unsigned sizes[] = { 128u, 512u, 1024u, 2048u };
+        unsigned i = 0, n = sizeof sizes / sizeof sizes[0];
+        while (i + 1u < n && sizes[i] < coco3_ram_k(st->ram_k)) i++;
+        st->ram_k = sizes[(i + (dir < 0 ? n - 1u : 1u)) % n];
         break;
+    }
     case D_VIEW:
         st->view = st->view == PANEL_SUB_RGB ? PANEL_AVERAGE : PANEL_SUB_RGB;
         break;

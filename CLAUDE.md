@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M10, the disks in PSRAM, 2026-12-05**
+**Status: M11, 2 MB, 2026-12-05**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -27,8 +27,7 @@ drawn by `src/core/video.c`, held to XRoar's GIME tick for tick by
 On the board (M5), core 1 finds the ROM in `/coco/roms/` on the card by
 SHA-1 and presents each field's changed rows through `src/core/panel.c`
 (640 ticks averaged to 320 and centred, or by the panel's RGB stripes, Alt+V), while
-core 0 runs the guest at 0.89 or 1.79 MHz from 512 KB of PSRAM (M6;
-`PICO_COCO3_RAM_K=128` builds the SRAM control), under the
+core 0 runs the guest at 0.89 or 1.79 MHz from PSRAM (M6), under the
 60 % goal (headroom for later work, watched but not a hard limit). M7
 added the RS-DOS controller and disks served from the card; M8 the sound
 bus on the speaker (core 0 paced on the audio queue), `/coco/coco3.ini`
@@ -38,7 +37,10 @@ the machine (`test_os9`; `tools/fetch-os9.sh` fetches the disks), core 0
 at most 51 % busy on the board. M10 holds each disk image whole in the
 PSRAM past the cache (`src/core/dskimg.c`), core 0 serving the tracks
 itself and core 1 putting the changes back on the card once the drives
-are quiet. Guest facts in `design.md` are from
+are quiet. M11 gives the guest 128 KB, 512 KB, 1 MB or 2 MB, all in
+PSRAM, with XRoar's memory extension adding two bits to the GIME's bank
+registers past 512 KB; each 8 KB block is reached through a table of
+its places. Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
@@ -124,7 +126,7 @@ tools/trace/build-xroar.sh --checkout-only
 # build's coco3-trace, and the ROM in roms/ (COCO3_ROM names a clean image
 # for XRoar); -synth uses a stand-in ROM and needs none
 tools/trace/build-xroar.sh
-tools/trace/trace-coco3.sh -fields 600            # -ram 128, -cpu 6309
+tools/trace/trace-coco3.sh -fields 600            # -ram 128|1024|2048, -cpu 6309
 tools/trace/trace-coco3.sh -synth -fields 600
 
 # a field of the picture as the panel will show it (design.md §6 M4)
@@ -145,6 +147,7 @@ tools/board-view.sh                  # the panel's views, WIDTH 80 left on scree
 tools/board-m6.sh                    # core 0: 512 KB PSRAM, 128 KB SRAM, presenter off
 tools/board-m8.sh                    # the menu over the UART (RS opens it), a SOUND, the HD6309
 tools/board-m9.sh                    # NitrOS-9 on both CPUs, core 0's load under its workloads
+tools/board-m11.sh                   # the same in 2 MB, set from Setup
 tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
 # or by hand:
 tools/uart-log.sh 60 out/m0/run.log &
