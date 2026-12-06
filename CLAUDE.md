@@ -126,7 +126,7 @@ tools/trace/build-xroar.sh --checkout-only
 # build's coco3-trace, and the ROM in roms/ (COCO3_ROM names a clean image
 # for XRoar); -synth uses a stand-in ROM and needs none
 tools/trace/build-xroar.sh
-tools/trace/trace-coco3.sh -fields 600            # -ram 128|1024|2048, -cpu 6309
+tools/trace/trace-coco3.sh -fields 600            # -ram 128|512|1024|2048 (512), -cpu 6309
 tools/trace/trace-coco3.sh -synth -fields 600
 
 # a field of the picture as the panel will show it (design.md §6 M4)

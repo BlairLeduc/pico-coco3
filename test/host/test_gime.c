@@ -234,16 +234,21 @@ static int test_ext(void) {
 
     /* The frame caught from the same 512 KB: a line starting in one
      * block, one whose 256 bytes cross into the next, and one that wraps
-     * from the 512 KB's end to its start, as the GIME's 19 bits do. */
-    static const uint32_t starts[] = { 0x0000u, 0x1FF8u, 0x7FFF8u };
-    for (unsigned s = 0; s < 3u; s++) {
+     * from the 512 KB's end to its start, as the GIME's 19 bits do; and
+     * one whose horizontal offset carries it round its 256 bytes. */
+    static const uint32_t starts[] = { 0x0000u, 0x1FF8u, 0x7FFF8u, 0x0000u };
+    static const uint8_t hoff[] = { 0x00u, 0x00u, 0x00u, 0xF8u };
+    for (unsigned s = 0; s < 4u; s++) {
         build(2048);
         uint32_t y = starts[s];
         for (unsigned k = 0; k < 32u; k++) {
-            ram[(y + k) & 0x7FFFFu] = 'a';
-            ram[0x180000u + ((y + k) & 0x7FFFFu)] = (uint8_t)('A' + k % 26u);
+            uint32_t a = y + ((hoff[s] * 2u + k) & 0xFFu);
+            ram[a & 0x7FFFFu] = 'a';
+            ram[0x180000u + (a & 0x7FFFFu)] = (uint8_t)('A' + k % 26u);
+            ram[0x180000u + ((y + 0x100u + k) & 0x7FFFFu)] = 'b';
         }
         bus_write(&m, 0xFF90, GIME_INIT0_MMUEN);
+        bus_write(&m, 0xFF9F, hoff[s]);
         bus_write(&m, 0xFF98, 0x00);
         bus_write(&m, 0xFF99, 0x00);
         bus_write(&m, 0xFF9D, (uint8_t)(y >> 11));
