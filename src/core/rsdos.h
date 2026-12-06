@@ -109,6 +109,10 @@ bool coco3_disk_busy(const struct coco3_s *m);
  * to serve before a power-on, a disk changed or a state saved. */
 void coco3_disk_flush(struct coco3_s *m);
 
+/* After a save state is loaded (coco3_restored): the drives' motor sound
+ * as the latch has it. */
+void coco3_disk_restored(struct coco3_s *m);
+
 /* The drives' sounds, the steps and the motor, on or off (drivesnd.h).
  * Off by default, and after every coco3_init. */
 void coco3_disk_sounds(struct coco3_s *m, bool on);

@@ -1,0 +1,214 @@
+/* snapio.c — our save states on the card (snapio.h, design.md §6 M12).
+ * pico-coco's, with this machine's media: the four drives. */
+
+#include "snapio.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "ff.h"
+#include "pico/stdlib.h"
+
+#include "core0.h"
+#include "dskio.h"
+#include "handoff.h"
+#include "kbd.h"
+#include "log.h"
+
+static FIL s_file;
+/* The state's media, from the check to the load; what the menu should
+ * say about them; and the file snapio_check passed, for snapio_load. */
+static snap_media_t s_media;
+static char s_said[41];
+static char s_from[40];
+
+static const char *base(const char *path) {
+    const char *b = strrchr(path, '/');
+    return b ? b + 1 : path;
+}
+
+static void path(char *out, size_t cap, unsigned slot, const char *ext) {
+    snprintf(out, cap, SNAPIO_DIR "/SLOT%u.%s", slot + 1u, ext);
+}
+
+/* The keyboard polled between pieces of a long file, as the menu's loop
+ * polls it: 2 MB goes to the card in seconds, and the keyboard's MCU
+ * resets its bus after 2.5 s without a transaction (hardware-notes.md
+ * §6.1). What is pressed meanwhile waits for the menu. */
+#define POLL_US 100000u
+static uint32_t s_polled;
+
+static void keep_polling(void) {
+    if (time_us_32() - s_polled < POLL_US) return;
+    s_polled = time_us_32();
+    g_c1.key_events += kbd_poll();
+    g_c1.polls++;
+}
+
+static bool fwrite_cb(void *ctx, const uint8_t *src, size_t n) {
+    UINT w = 0;
+    keep_polling();
+    return f_write((FIL *)ctx, src, (UINT)n, &w) == FR_OK && w == n;
+}
+
+static bool fread_cb(void *ctx, uint8_t *dst, size_t n) {
+    UINT r = 0;
+    keep_polling();
+    return f_read((FIL *)ctx, dst, (UINT)n, &r) == FR_OK && r == n;
+}
+
+snap_status_t snapio_save(const coco3_t *m, unsigned slot, uint32_t *us, uint32_t *bytes) {
+    *us = 0;
+    *bytes = 0;
+    if (coco3_disk_busy(m)) return SNAP_BUSY;
+    uint32_t t0 = time_us_32();
+    char tmp[40], dst[40];
+    path(tmp, sizeof tmp, slot, "NEW");
+    path(dst, sizeof dst, slot, "SAV");
+    (void)f_mkdir("/coco");
+    (void)f_mkdir(SNAPIO_DIR);
+
+    /* A save cut off between the unlink and the rename left only the
+     * .NEW, which snapio_check takes as the slot: make it the slot before
+     * it is overwritten. */
+    static FILINFO fi;   /* 270 bytes with long names: not on the stack */
+    if (f_stat(dst, &fi) == FR_NO_FILE && f_stat(tmp, &fi) == FR_OK) (void)f_rename(tmp, dst);
+
+    /* The drives as they are, so that a load puts them back. */
+    memset(&s_media, 0, sizeof s_media);
+    for (unsigned d = 0; d < SNAP_DRIVES; d++)
+        snprintf(s_media.disk[d], sizeof s_media.disk[d], "%s", dskio_inserted(d));
+
+    snap_status_t st = SNAP_IO;
+    if (f_open(&s_file, tmp, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+        st = snapshot_save(m, &s_media, fwrite_cb, &s_file);
+        *bytes = (uint32_t)f_size(&s_file);
+        FRESULT fc = f_close(&s_file);
+        if (st == SNAP_OK && fc != FR_OK) st = SNAP_IO;
+        if (st != SNAP_OK) {
+            (void)f_unlink(tmp);
+        } else {
+            /* The publish. Between the unlink and the rename only
+             * SLOTn.NEW exists, and snapio_check takes it. */
+            (void)f_unlink(dst);
+            st = f_rename(tmp, dst) == FR_OK ? SNAP_OK : SNAP_IO;
+        }
+    }
+    *us = time_us_32() - t0;
+    return st;
+}
+
+/* Two passes over one file: check, then load (snapshot.h). */
+static snap_status_t check_file(const coco3_t *m, const char *p, snap_info_t *info) {
+    if (f_open(&s_file, p, FA_READ) != FR_OK) return SNAP_IO;
+    snap_status_t st = snapshot_check(m, fread_cb, &s_file, info, &s_media);
+    f_close(&s_file);
+    return st;
+}
+
+snap_status_t snapio_check(const coco3_t *m, unsigned slot, snap_info_t *info, bool *recovered) {
+    char main_path[40], tmp[40];
+    path(main_path, sizeof main_path, slot, "SAV");
+    path(tmp, sizeof tmp, slot, "NEW");
+    *recovered = false;
+    s_said[0] = 0;
+    s_from[0] = 0;
+    memset(info, 0, sizeof *info);
+    snap_status_t st = check_file(m, main_path, info);
+    const char *from = main_path;
+    if (st == SNAP_IO || st == SNAP_CORRUPT || st == SNAP_NOT_SNAPSHOT) {
+        /* Missing or damaged: an interrupted publish leaves a whole .NEW.
+         * A state that is whole but for another machine is not damage,
+         * and is reported as it is. */
+        snap_info_t alt = *info;
+        snap_status_t t = check_file(m, tmp, &alt);
+        if (t == SNAP_OK || snapshot_other_machine(t)) {
+            *recovered = true;
+            *info = alt;
+            st = t;
+            from = tmp;
+        }
+    }
+    if (st == SNAP_OK || snapshot_other_machine(st)) snprintf(s_from, sizeof s_from, "%s", from);
+    return st;
+}
+
+const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *st) {
+    *st = SNAP_OTHER_ROM;
+    if (!info->rom_known) return "ITS ROM IS NOT THIS ONE";
+    /* The cartridge is the boot's: the controller is fitted whenever
+     * Disk BASIC is on the card (design.md §6 M7). */
+    *st = SNAP_OTHER_MACHINE;
+    if (info->cart != m->port.slot.kind || info->cart_rom != m->port.slot.rom)
+        return info->cart == CART_RSDOS ? "IT NEEDS THE DISK CONTROLLER" : "IT HAD NO DISK CONTROLLER";
+    if (info->cart_rom && !info->cart_known) return "ITS CARTRIDGE IS NOT THIS ONE";
+    core0_power_on(m, info->ram_k, info->cpu);
+    *st = SNAP_OK;
+    return NULL;
+}
+
+/* The state's disks back in their drives, after the load: a drive whose
+ * disk stays keeps the track the state had in hand asked for again
+ * (wd_restored). A disk that has gone leaves its drive empty and does
+ * not stop the load (EL §8.5). Every drive that changes is emptied
+ * before any is filled: a disk is in one drive at a time (dskio_insert),
+ * so two disks swapped since the state would otherwise refuse the
+ * first. */
+static void restore_media(coco3_t *m) {
+    if (!coco3_disk_fdc(m)) return;
+    bool change[COCO3_DISK_DRIVES] = { false };
+    for (unsigned d = 0; d < COCO3_DISK_DRIVES && d < SNAP_DRIVES; d++) {
+        change[d] = strcmp(s_media.disk[d], dskio_inserted(d)) != 0;
+        if (change[d]) (void)dskio_insert(m, d, "");
+    }
+    for (unsigned d = 0; d < COCO3_DISK_DRIVES && d < SNAP_DRIVES; d++) {
+        if (!change[d] || !s_media.disk[d][0]) continue;
+        const char *why = dskio_insert(m, d, s_media.disk[d]);
+        if (why) {
+            snprintf(s_said, sizeof s_said, " DISK %.18s MISSING", base(s_media.disk[d]));
+            log_core1("  snapshot     : drive %u's %s: %s; the drive is empty\n", d, s_media.disk[d], why);
+        }
+    }
+}
+
+const char *snapio_said(void) {
+    return s_said;
+}
+
+snap_status_t snapio_load(coco3_t *m, bool *changed) {
+    *changed = false;
+    if (!s_from[0]) return SNAP_IO;
+    if (f_open(&s_file, s_from, FA_READ) != FR_OK) return SNAP_IO;
+    snap_status_t st = snapshot_load(m, fread_cb, &s_file);
+    f_close(&s_file);
+    s_from[0] = 0;
+    /* Every other refusal comes before anything changes (snapshot.h). */
+    *changed = st == SNAP_TORN;
+    if (st == SNAP_OK) restore_media(m);
+    return st;
+}
+
+bool snapio_exists(unsigned slot, snap_info_t *info) {
+    char p[40];
+    static FILINFO fi;
+    memset(info, 0, sizeof *info);
+    path(p, sizeof p, slot, "SAV");
+    if (f_stat(p, &fi) != FR_OK) {
+        path(p, sizeof p, slot, "NEW");
+        if (f_stat(p, &fi) != FR_OK) return false;
+    }
+    if (f_open(&s_file, p, FA_READ) == FR_OK) {
+        if (snapshot_peek(fread_cb, &s_file, info) != SNAP_OK) memset(info, 0, sizeof *info);
+        f_close(&s_file);
+    }
+    return true;
+}
+
+bool snapio_delete(unsigned slot) {
+    char p[40];
+    path(p, sizeof p, slot, "SAV");
+    FRESULT a = f_unlink(p);
+    path(p, sizeof p, slot, "NEW");
+    FRESULT b = f_unlink(p);
+    return a == FR_OK || b == FR_OK;
+}

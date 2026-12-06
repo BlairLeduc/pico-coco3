@@ -470,7 +470,7 @@ milestones, each its own branch and pull request (D14):
 Each copies only what it needs from pico-coco, with its tests, as M0
 did. The other cartridges (the Multi-Pak, the Orchestra-90, the
 Speech/Sound Cartridge, the RS-232 pak, the SmartWatch), the tape and
-snapshots are not yet placed.
+snapshots are not yet placed (stage 6 places all but the tape).
 
 **Stage 5, the disk and the memory** (the owner agreed, 2026-12-05,
 after M9 found the guest parked for the card). Two milestones, each its
@@ -603,6 +603,50 @@ the stand-in ROM walking every block. NitrOS-9 3.3.0's Level 2 kernels
 find 1 and 2 MB unchanged, on the host and on the board, and in 2 MB
 core 0 is as busy as in 512 KB, 21-23 % at the shell, under M10's 22 %.
 The 128 KB SRAM build is gone, and with it the HD6309 in flash.
+
+**Stage 6, snapshots, the cartridges and a release** (the owner agreed,
+2026-12-06, after M11 ended stage 5). Four milestones, each its own
+branch and pull request (D14), from what pico-coco has that this tree
+does not:
+
+- **M12, snapshots.** pico-coco's save states (CoCo §12.5), their
+  container and rules, made for this machine: the GIME, the memory
+  extension, the HD6309 and up to 2 MB of RAM. The card writes at about
+  a quarter of a megabyte a second (HW §9), so 2 MB saved whole would
+  take several seconds; an 8 KB block that is all zero is left out of
+  the file. Four slots on the card and a Snapshots page in the menu; a
+  state for another RAM or CPU loads into a machine powered on as it.
+- **M13, the cartridges.** pico-coco's M17: ROM cartridges from the
+  card, with the CART line (PIA1 CB1 and the GIME's EI0) for an
+  autostart, the Multi-Pak and the SmartWatch.
+- **M14, the sound and RS-232 paks.** pico-coco's M18 and M19: the
+  Orchestra-90, the Speech/Sound Cartridge and the Deluxe RS-232
+  Program Pak.
+- **M15, the release.** pico-coco's M16: the release build checked on
+  a second board, a soak, and what a user needs to set up a card.
+
+The tape is left out: CoCo 3 owners loaded from disk, not tape, so
+the CoCo 3's software came on disk (the owner, 2026-12-06).
+
+**M12, snapshots** (2026-12-06; record in `docs/milestones.md`).
+pico-coco's container (CoCo §12.5), version 1 of this machine's own:
+a header with a CRC-32, a state section of 1024 bytes walked by one
+function that both writes and reads it, the media (four drives and the
+cartridge, by path), and the RAM's 8 KB blocks, those all zero left out
+and marked in a map. A load is two passes, the whole file checked, then
+loaded: every field the code divides, indexes or loops by is held to
+what a running machine keeps, reserved bytes and flags must be as the
+walk writes them, and the ROM and the cartridge must be the boot's, by
+SHA-1. A state for another RAM or CPU powers the machine on as it first.
+What follows from other state is not saved but worked out on the load:
+the interrupts, the cartridge's NMI and HALT, the track the disk
+controller had in hand (asked for again), the drives' sound. Four slots
+in `/coco/snaps3/`, not pico-coco's `/coco/snaps/`: the two share a card,
+and on the first board run this one wrote over pico-coco's slot 1. The
+Snapshots page is the menu's second row and F4. On the board a save
+takes 0.25 s in 512 KB at BASIC (65 KB) and 0.35 s in 2 MB (82 KB), well
+under the seconds the whole RAM would cost; a load 0.18 s, or 0.23-0.51 s
+with the power-on.
 
 ## 7. Unverified facts
 

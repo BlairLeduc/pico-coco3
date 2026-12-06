@@ -1156,6 +1156,37 @@ unsigned coco3_joystick_place(const coco3_t *m, unsigned stick, unsigned axis) {
     return m->joy_axis[stick][axis] >> 10;
 }
 
+/* After a state's fields are put back (snapshot.c): what is worked out
+ * from them rather than kept. The page table and the blocks from the
+ * GIME, the extension and the RAM's size; the CPU's lines from the PIAs,
+ * the GIME and the cartridge, and its attention from those (an explicit
+ * mc6809_attn, planted out, changed nothing: cart_lines works it out);
+ * the keys
+ * released, which are not state; and the sound's sample grid started
+ * again at the restored tick, at the restored level, the drives quiet
+ * but their motor as the latch has it (pico-coco's coco_restored). A
+ * frame given to this machine is kept; without one, no line is due to be
+ * caught (coco3_set_frame). */
+void coco3_restored(coco3_t *m) {
+    size_ram(m, m->cfg.ram_k);
+    map(m);
+    m->hs_change = 0;
+    m->due_first = 0;
+    m->cpu.io_at = 0;
+    m->cpu.run_limit = 0;
+    if (!m->frame) m->vid_hb_due = 0;
+    memset(m->keys, 0, sizeof m->keys);
+    joysticks_centre(m);
+    m->cpu.irq = m->cpu.firq = 0;
+    update_irq(m);
+    cart_lines(m);   /* NMI and HALT, which work the CPU's attention out */
+    uint32_t now = (uint32_t)coco3_ticks(m);
+    coco3_disk_restored(m);
+    drivesnd_quiet(&m->pcm.drive);
+    pcm_restart(&m->pcm, now);
+    pcm_set_level(&m->pcm, now, m->sound_level);
+}
+
 void coco3_copy(coco3_t *dst, const coco3_t *src) {
     uint8_t *ram = dst->ram;
     video_frame_t *frame = dst->frame;
