@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M8, sound, the menu and settings, 2026-12-05**
+**Status: M9, NitrOS-9 Level 2, 2026-12-05**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -33,7 +33,9 @@ core 0 runs the guest at 0.89 or 1.79 MHz from 512 KB of PSRAM (M6;
 added the RS-DOS controller and disks served from the card; M8 the sound
 bus on the speaker (core 0 paced on the audio queue), `/coco/coco3.ini`
 and the menu (Alt+M), which chooses the RAM, the CPU and the disks.
-Guest facts in `design.md` are from
+M9 boots NitrOS-9 3.3.0's Level 2 disks on both CPUs, with no change to
+the machine (`test_os9`; `tools/fetch-os9.sh` fetches the disks), core 0
+at most 51 % busy on the board. Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
@@ -139,6 +141,7 @@ tools/board-m5.sh                    # core 0's load, the presenter on and off
 tools/board-view.sh                  # the panel's views, WIDTH 80 left on screen
 tools/board-m6.sh                    # core 0: 512 KB PSRAM, 128 KB SRAM, presenter off
 tools/board-m8.sh                    # the menu over the UART (RS opens it), a SOUND, the HD6309
+tools/board-m9.sh                    # NitrOS-9 on both CPUs, core 0's load under its workloads
 tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
 # or by hand:
 tools/uart-log.sh 60 out/m0/run.log &

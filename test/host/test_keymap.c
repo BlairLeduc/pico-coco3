@@ -17,6 +17,7 @@ static keymatrix_t k;
 static void fresh(void) {
     coco3_config_t cfg;
     coco3_config_default(&cfg);
+    cfg.ram_k = 128;   /* ram is COCO3_RAM_SMALL */
     coco3_init(&m, &cfg, ram);
     keymatrix_init(&k);
 }

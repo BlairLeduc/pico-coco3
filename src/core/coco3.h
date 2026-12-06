@@ -223,6 +223,20 @@ int32_t  coco3_ram_index(const coco3_t *m, uint16_t a);
  * field's first line, so the caller may give another between fields. */
 void     coco3_set_frame(coco3_t *m, video_frame_t *f);
 
+/* The text on the screen as the GIME shows it now, read from its
+ * registers and RAM, for a run driven over the UART and for the tests
+ * (design.md §6 M9): the rows there are, and row r into `out` as ASCII,
+ * NUL-ended, `size` bytes at most, its trailing spaces dropped. The CoCo
+ * 1/2's text is its 32 columns of the VDG's codes, inverse as '#'; the
+ * GIME's is 32 to 80 columns, a character every byte or every two with
+ * attributes, an unprintable one as '.'. False, and `out` empty, in a
+ * graphics mode or past the last row. The row is read from the start of
+ * the picture, VOFF (with the SAM's F in the CoCo 1/2's modes), a stride
+ * a row, the X offset with HVEN; VSC's first row and a register written
+ * mid-field are not followed. */
+unsigned coco3_text_rows(const coco3_t *m);
+bool     coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size);
+
 /* Super Extended Color BASIC's 32 KB, the image the board looks for on
  * the card (design.md §6 M5, CoCo D10): its SHA-1. */
 extern const uint8_t coco3_rom_sha1[20];

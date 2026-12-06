@@ -132,6 +132,7 @@ static void make_script(unsigned n, bool fast) {
 static void start(void) {
     coco3_config_t cfg;
     coco3_config_default(&cfg);
+    cfg.ram_k = 128;   /* g_ram is COCO3_RAM_SMALL */
     coco3_init(&g_m, &cfg, g_ram);
     coco3_load_rom(&g_m, rom, sizeof rom);
     coco3_power_on(&g_m);
