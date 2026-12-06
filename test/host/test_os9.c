@@ -216,6 +216,8 @@ static bool load(disk_id_t id) {
 /* Whether coco3_text_row agreed with the frame on Disk BASIC's screen at
  * every boot. */
 static bool s_basic_agrees = true;
+/* And on WIDTH 40's screen at 199 lines, its last row cut short. */
+static bool s_width40_agrees = true;
 
 static bool text_rows_agree(void);
 
@@ -240,6 +242,17 @@ static bool boot(unsigned ram_k, coco3_cpu_t cpu, int max) {
     if (!ok) return false;
     if (!text_rows_agree()) printf("  Disk BASIC's screen: coco3_text_row and the frame differ\n");
     s_basic_agrees = s_basic_agrees && text_rows_agree();
+    /* WIDTH 40's 24 rows of 8 lines, then 199 lines (LPF 1): a 25th row
+     * the field cuts short. */
+    guest3_type(&g, "WIDTH 40\r");
+    coco3_slow_write(&g.m, 0xFF99, (uint8_t)((g.m.gime.reg[9] & 0x9Fu) | 0x20u));
+    guest3_fields(&g, 2);
+    if (gime_active_lines(&g.m.gime) != 199u || !text_rows_agree() ||
+        coco3_text_rows(&g.m) != 25u) {
+        printf("  199 lines: %u rows, the frame's %d, %u lines\n", coco3_text_rows(&g.m), s_rows,
+               gime_active_lines(&g.m.gime));
+        s_width40_agrees = false;
+    }
     guest3_type(&g, "DOS\r");
     return prompt(max);
 }
@@ -422,6 +435,7 @@ int main(void) {
     }
     if (test_boot()) return 1;
     CHECK(s_basic_agrees, "Disk BASIC's screen: coco3_text_row and the frame differ");
+    CHECK(s_width40_agrees, "WIDTH 40 at 199 lines: coco3_text_row and the frame differ");
     if (test_clock(NOS9_6809, COCO3_CPU_6809)) return 1;
     if (test_clock(NOS9_6309, COCO3_CPU_6309)) return 1;
     if (test_disk()) return 1;
