@@ -1,5 +1,6 @@
-/* dskio.c — disk images on the card (dskio.h), pico-coco's cut to M7
- * (design.md §6 M7), which had it from pico-oric's discio.c. */
+/* dskio.c — disk images on the card, held in the PSRAM (dskio.h),
+ * pico-coco's cut to M7 (design.md §6 M7), which had it from pico-oric's
+ * discio.c; the images in the PSRAM since M10. */
 
 #include "dskio.h"
 
@@ -7,43 +8,190 @@
 #include <string.h>
 #include <strings.h>
 
+#include "hardware/sync.h"
+#include "hardware/xip_cache.h"
+#include "pico/platform.h"
 #include "pico/time.h"
 
 #include "ff.h"
 
+#include "board.h"
+#include "dskimg.h"
 #include "log.h"
 #include "settingsio.h"
 #include "mfmdisk.h"
 #include "rsdos.h"
 #include "storage.h"
 
+/* The images' place in the PSRAM: after the guest's RAM, which M11 takes
+ * to 2 MB, a slot a drive, each the longest image rounded up to 4 KB
+ * (design.md §6 M10, M11). */
+#define DSKIO_PSRAM_AT  0x200000u
+#define DSKIO_SLOT      ((DSKIMG_MAX + 4095u) & ~4095u)
+#define DSKIO_SLOTS_END (DSKIO_PSRAM_AT + COCO3_DISK_DRIVES * DSKIO_SLOT)
+
 static FIL s_file;
 
 static struct {
-    char       path[COCO3_PATH_MAX];
-    uint32_t   size;
-    jvc_geom_t geom;
-    bool       protect;
+    char      path[COCO3_PATH_MAX];
+    bool      protect;
+    dskimg_t  img;
 } s_drive[COCO3_DISK_DRIVES];
 
-/* Counted on core 1, read by core 0's heartbeat. */
-static volatile uint32_t s_got, s_put, s_lost;
+/* The first slot, past the cache; NULL without the PSRAM. */
+static uint8_t *s_slots;
 
-/* One side of a track's sectors, in transit between the file and the
- * controller's raw track (mfmdisk.h). */
+/* Counted where the work is done, read by core 0's heartbeat. */
+static volatile uint32_t s_got, s_put, s_lost, s_failed, s_max_us;
+static volatile uint32_t s_back, s_back_failed, s_backlog;
+
+/* When the drives last served a track (core 0's), and when the card may
+ * next be tried after it failed (core 1's; dskio_idle). */
+static volatile uint32_t s_last_serve;
+static uint32_t s_retry_at;
+static bool     s_retry;
+
+/* Between core 0 taking a written track into an image and core 1 copying
+ * a piece of one out for the card. Taken without masking interrupts:
+ * no handler takes it, and a one-sided image made two-sided holds it for
+ * as long as the whole image takes to move. */
+static spin_lock_t *s_lock;
+
+static inline void lock(void) {
+    spin_lock_unsafe_blocking(s_lock);
+}
+
+static inline void unlock(void) {
+    spin_unlock_unsafe(s_lock);
+}
+
+/* A side of a track in transit between the image and the controller's
+ * raw track (dskimg.h), on whichever core serves; and core 1's, between
+ * the card and the PSRAM, which is slow to reach a byte at a time. */
+static uint8_t s_serve[COCO3_DISK_TRACK_DATA_MAX];
 static uint8_t s_data[COCO3_DISK_TRACK_DATA_MAX];
 
-static bool serve_mounted(coco3_t *m, bool mounted, uint32_t t0, uint32_t *us);
+/* The card is read in pieces of whole sectors, which FatFs reads straight
+ * into s_data. */
+#define DSKIO_PIECE 4096u
 
-/* Put back what the drive has written, and drop its request. */
-static void settle_drive(coco3_t *m, unsigned drive) {
-    if (!m) return;
-    coco3_disk_flush(m);
-    const wd_req_t *r = coco3_disk_request(m);
-    if (r && ((r->put && r->put_drive == drive) || (r->get && r->drive == drive))) {
-        uint32_t us;
-        (void)serve_mounted(m, true, time_us_32(), &us);
+static bool serve_request(coco3_t *m, uint32_t t0, uint32_t *us);
+
+/* Each core's way to the log (log.h): serving is core 0's, but core 1's
+ * while core 0 is parked (dskio_flush, dskio_insert). */
+#define dlog(...) (get_core_num() ? log_core1(__VA_ARGS__) : log_printf(__VA_ARGS__))
+
+/* With the lock held. */
+static void count_backlog(void) {
+    uint32_t n = 0;
+    for (unsigned d = 0; d < COCO3_DISK_DRIVES; d++) n += s_drive[d].img.ndirty;
+    s_backlog = n;
+}
+
+bool dskio_init(bool psram_ok, uint32_t psram_bytes) {
+    s_slots = NULL;
+    if (!s_lock) s_lock = spin_lock_init(spin_lock_claim_unused(true));
+    if (!psram_ok || psram_bytes < DSKIO_SLOTS_END) return false;
+    /* The check reached the whole PSRAM through the cache: no line of the
+     * slots may stay there, clean or not, once they are reached past it
+     * (hardware-notes.md §2.4, §9.3). */
+    uintptr_t at = BOARD_PSRAM_BASE - XIP_BASE + DSKIO_PSRAM_AT;
+    xip_cache_clean_range(at, COCO3_DISK_DRIVES * DSKIO_SLOT);
+    xip_cache_invalidate_range(at, COCO3_DISK_DRIVES * DSKIO_SLOT);
+    s_slots = (uint8_t *)(BOARD_PSRAM_NOCACHE + DSKIO_PSRAM_AT);
+    return true;
+}
+
+/* ---- the card ------------------------------------------------------------ */
+
+/* Bytes [at, at + len) of the drive's image onto the file open in s_file,
+ * from the file's end if that is before them (dskimg.h), each piece
+ * copied out under the lock. */
+static bool put_piece(const dskimg_t *d, uint32_t at, uint32_t len) {
+    uint32_t end = at + len, size = (uint32_t)f_size(&s_file);
+    if (size < at) at = size;
+    if (f_lseek(&s_file, at) != FR_OK) return false;
+    while (at < end) {
+        UINT n = end - at < sizeof s_data ? (UINT)(end - at) : (UINT)sizeof s_data, done = 0;
+        lock();
+        memcpy(s_data, d->data + at, n);
+        unlock();
+        if (f_write(&s_file, s_data, n, &done) != FR_OK || done != n) return false;
+        at += n;
     }
+    return true;
+}
+
+/* Up to `most` of the drive's changes put back on the card, which must
+ * be mounted. False if the card failed, the rest left to go. */
+static bool put_back(unsigned drive, unsigned most) {
+    dskimg_t *d = &s_drive[drive].img;
+    if (!d->ndirty) return true;
+    uint32_t t0 = time_us_32();
+    if (f_open(&s_file, s_drive[drive].path, FA_READ | FA_WRITE) != FR_OK) {
+        s_back_failed++;
+        log_core1("  disk         : drive %u: cannot open %s to put back %lu pieces\n", drive,
+                  s_drive[drive].path, (unsigned long)d->ndirty);
+        return false;
+    }
+    unsigned part, from = 0, n = 0;
+    uint32_t at, len;
+    bool ok = true;
+    for (;;) {
+        /* Clean before it goes: a write meanwhile marks it again. */
+        lock();
+        bool more = n < most && dskimg_next(d, from, &part, &at, &len);
+        if (more) dskimg_clean(d, part);
+        count_backlog();
+        unlock();
+        if (!more) break;
+        if (!(ok = put_piece(d, at, len))) {
+            lock();
+            dskimg_mark(d, part);
+            count_backlog();
+            unlock();
+            break;
+        }
+        from = part + 1u;
+        n++;
+    }
+    ok = f_close(&s_file) == FR_OK && ok;
+    s_back += n;
+    if (!ok) s_back_failed++;
+    log_core1("  disk         : drive %u: %u piece%s put back%s, %lu left, %lu us\n", drive, n,
+              n == 1 ? "" : "s", ok ? "" : ", the card FAILED", (unsigned long)d->ndirty,
+              (unsigned long)(time_us_32() - t0));
+    return ok;
+}
+
+void dskio_idle(void) {
+    if (!s_backlog) return;
+    uint32_t now = time_us_32();
+    if ((int32_t)(now - s_last_serve) < (int32_t)DSKIO_QUIET_US) return;
+    if (s_retry && (int32_t)(now - s_retry_at) < 0) return;
+    unsigned drive = 0;
+    while (drive < COCO3_DISK_DRIVES && !s_drive[drive].img.ndirty) drive++;
+    if (drive == COCO3_DISK_DRIVES) return;
+    bool ok = storage_mount() == 0 && put_back(drive, DSKIO_PARTS_TURN);
+    storage_unmount();
+    s_retry = !ok;
+    s_retry_at = now + DSKIO_RETRY_US;
+}
+
+/* Put back what the drive has written, the controller's track first, and
+ * drop its request. */
+static void settle_drive(coco3_t *m, unsigned drive) {
+    if (m) {
+        coco3_disk_flush(m);
+        const wd_req_t *r = coco3_disk_request(m);
+        if (r && ((r->put && r->put_drive == drive) || (r->get && r->drive == drive))) {
+            uint32_t us;
+            (void)serve_request(m, time_us_32(), &us);
+        }
+    }
+    if (s_drive[drive].path[0] && !put_back(drive, DSKIMG_HEAD + 1u))
+        log_core1("  disk         : drive %u: %lu pieces NOT put back on the card\n", drive,
+                  (unsigned long)s_drive[drive].img.ndirty);
 }
 
 /* Neither a directory nor macOS's AppleDouble "._" shadow of a file. */
@@ -84,19 +232,33 @@ static void full_path(const char *path, char out[COCO3_PATH_MAX]) {
     else snprintf(out, COCO3_PATH_MAX, "%s/%s", DSKIO_DIR, path);
 }
 
-/* The header, or OS-9's LSN0 where there is none (jvc.h). */
-static const char *probe(const char *path, uint32_t *size, jvc_geom_t *g, bool *protect) {
+/* The file read whole into the drive's slot, its header or OS-9's LSN0
+ * read for its shape (jvc.h). */
+static const char *load(unsigned drive, const char *path, jvc_geom_t *g, bool *protect) {
     static FILINFO fi;
     if (f_stat(path, &fi) != FR_OK) return "NOT ON THE CARD";
     if (fi.fattrib & AM_DIR) return "A FOLDER";
-    UINT got = 0;
+    if (fi.fsize > DSKIMG_MAX) return "TOO LARGE";
+    if (!s_slots) return "NO PSRAM";
+    uint32_t size = (uint32_t)fi.fsize;
+    uint8_t *slot = s_slots + drive * DSKIO_SLOT;
     if (f_open(&s_file, path, FA_READ) != FR_OK) return "CANNOT OPEN";
-    FRESULT fr = f_read(&s_file, s_data, JVC_HEAD_LEN, &got);
+    bool ok = true;
+    for (uint32_t at = 0; ok && at < size;) {
+        UINT n = size - at < DSKIO_PIECE ? (UINT)(size - at) : (UINT)DSKIO_PIECE, done = 0;
+        ok = f_read(&s_file, s_data, n, &done) == FR_OK && done == n;
+        if (ok) memcpy(slot + at, s_data, n);
+        at += n;
+    }
     f_close(&s_file);
-    if (fr != FR_OK) return "CANNOT READ";
-    const char *why = jvc_parse(s_data, got, (uint32_t)fi.fsize, g);
+    if (!ok) return "CANNOT READ";
+    /* The head again, out of the slot: the first piece is long gone from
+     * s_data when the file was longer than one. */
+    uint32_t head = size < JVC_HEAD_LEN ? size : JVC_HEAD_LEN;
+    memcpy(s_data, slot, head);
+    const char *why = jvc_parse(s_data, head, size, g);
     if (why) return why;
-    *size = (uint32_t)fi.fsize;
+    dskimg_open(&s_drive[drive].img, slot, size, g);
     *protect = (fi.fattrib & AM_RDO) != 0;
     return NULL;
 }
@@ -106,6 +268,10 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
     settle_drive(m, drive);
     s_drive[drive].path[0] = 0;
     s_drive[drive].protect = false;
+    memset(&s_drive[drive].img, 0, sizeof s_drive[drive].img);
+    lock();
+    count_backlog();
+    unlock();
     if (m) coco3_disk_eject(m, drive);
     if (!path || !path[0]) return NULL;
     /* A bare name takes DSKIO_DIR and a slash in front (full_path). */
@@ -114,19 +280,26 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
 
     char full[COCO3_PATH_MAX];
     full_path(path, full);
-    /* A disk is in one drive at a time: two would each hold a track of
-     * the same file. */
+    /* A disk is in one drive at a time: two would each hold a copy of the
+     * same file. */
     for (unsigned d = 0; d < COCO3_DISK_DRIVES; d++)
         if (d != drive && strcasecmp(s_drive[d].path, full) == 0) return "IN ANOTHER DRIVE";
-    const char *why = probe(full, &s_drive[drive].size, &s_drive[drive].geom, &s_drive[drive].protect);
-    if (why) return why;
+    uint32_t t0 = time_us_32();
+    jvc_geom_t g;
+    bool protect = false;
+    const char *why = load(drive, full, &g, &protect);
+    if (why) {
+        memset(&s_drive[drive].img, 0, sizeof s_drive[drive].img);
+        return why;
+    }
     strcpy(s_drive[drive].path, full);
-    if (m) coco3_disk_insert(m, drive, s_drive[drive].protect);
-    const jvc_geom_t *g = &s_drive[drive].geom;
-    log_core1("  disk         : drive %u: %s, %u track%s, %u side%s of %u x %u bytes%s%s\n", drive, full,
-              g->tracks, g->tracks == 1 ? "" : "s", g->sides, g->sides > 1 ? "s" : "", g->lay.count,
-              mfm_size(g->lay.n), g->os9 ? ", OS-9's LSN0" : "",
-              s_drive[drive].protect ? ", write-protected" : "");
+    s_drive[drive].protect = protect;
+    if (m) coco3_disk_insert(m, drive, protect);
+    log_core1("  disk         : drive %u: %s, %u track%s, %u side%s of %u x %u bytes%s%s, "
+              "read in %lu us\n", drive, full,
+              g.tracks, g.tracks == 1 ? "" : "s", g.sides, g.sides > 1 ? "s" : "", g.lay.count,
+              mfm_size(g.lay.n), g.os9 ? ", OS-9's LSN0" : "", protect ? ", write-protected" : "",
+              (unsigned long)(time_us_32() - t0));
     return NULL;
 }
 
@@ -134,8 +307,11 @@ void dskio_flush(coco3_t *m) {
     coco3_disk_flush(m);
     if (coco3_disk_request(m)) {
         uint32_t us;
-        (void)serve_mounted(m, true, time_us_32(), &us);
+        (void)serve_request(m, time_us_32(), &us);
     }
+    for (unsigned d = 0; d < COCO3_DISK_DRIVES; d++)
+        if (s_drive[d].path[0]) (void)put_back(d, DSKIMG_HEAD + 1u);
+    s_retry = false;
 }
 
 const char *dskio_inserted(unsigned drive) {
@@ -160,142 +336,69 @@ uint32_t dskio_lost(void) {
     return s_lost;
 }
 
+uint32_t dskio_failed(void) {
+    return s_failed;
+}
+
+uint32_t dskio_longest_us(void) {
+    return s_max_us;
+}
+
+uint32_t dskio_put_back(void) {
+    return s_back;
+}
+
+uint32_t dskio_to_put_back(void) {
+    return s_backlog;
+}
+
+uint32_t dskio_back_failed(void) {
+    return s_back_failed;
+}
+
+/* ---- serving ------------------------------------------------------------- */
+
 /* Side h of track c of the drive's image into the controller's track. */
 static bool get_track(unsigned drive, unsigned h, unsigned c, uint8_t *trk) {
     if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0]) return false;
-    const jvc_geom_t *g = &s_drive[drive].geom;
-    if (c >= g->tracks || h >= g->sides) {
-        memset(trk, MFM_UNFORMATTED, COCO3_DISK_TRACK_LEN);
-        return true;
-    }
-    uint32_t at = jvc_offset(g, c, h), n = jvc_side_bytes(g);
-    uint32_t have = s_drive[drive].size > at ? s_drive[drive].size - at : 0u;
-    if (have > n) have = n;
-    if (f_open(&s_file, s_drive[drive].path, FA_READ) != FR_OK) return false;
-    UINT done = 0;
-    bool ok = f_lseek(&s_file, at) == FR_OK && f_read(&s_file, s_data, have, &done) == FR_OK &&
-              done == have;
-    ok = f_close(&s_file) == FR_OK && ok;
-    if (ok) mfm_build_track(trk, g->lay, (uint8_t)c, (uint8_t)h, s_data, have);
-    return ok;
-}
-
-/* Zeros from the file's end to `to`, a piece at a time. */
-static bool grow(uint32_t from, uint32_t to) {
-    static const uint8_t zero[512];
-    if (f_lseek(&s_file, from) != FR_OK) return false;
-    while (from < to) {
-        UINT n = to - from < sizeof zero ? (UINT)(to - from) : (UINT)sizeof zero, put = 0;
-        if (f_write(&s_file, zero, n, &put) != FR_OK || put != n) return false;
-        from += n;
-    }
+    dskimg_get(&s_drive[drive].img, h, c, trk, s_serve);
     return true;
 }
 
-/* A one-sided image made two-sided, its second side written (jvc.h):
- * from the last track to the first, each track's side moved to its new
- * place, which is never before its old one, and zeros after it for the
- * second side; then the header. The file open read-write. */
-static bool widen(unsigned drive) {
-    jvc_geom_t *g = &s_drive[drive].geom, w = jvc_two_sided(g);
-    uint32_t n = jvc_side_bytes(g), size = s_drive[drive].size;
-    uint32_t t0 = time_us_32();
-    bool ok = true;
-    for (unsigned c = g->tracks; ok && c-- > 0;) {
-        uint32_t at = jvc_offset(g, c, 0), have = size > at ? size - at : 0u;
-        if (have > n) have = n;
-        UINT done = 0;
-        ok = f_lseek(&s_file, at) == FR_OK && f_read(&s_file, s_data, have, &done) == FR_OK &&
-             done == have;
-        memset(s_data + have, 0, n - have);
-        ok = ok && f_lseek(&s_file, jvc_offset(&w, c, 0)) == FR_OK &&
-             f_write(&s_file, s_data, n, &done) == FR_OK && done == n;
-        memset(s_data, 0, n);
-        ok = ok && f_write(&s_file, s_data, n, &done) == FR_OK && done == n;
-    }
-    if (ok && w.header) {
-        uint8_t hdr[JVC_HEADER_MAX];
-        UINT done = 0;
-        jvc_header(hdr, &w);
-        ok = f_lseek(&s_file, 0) == FR_OK && f_write(&s_file, hdr, w.header, &done) == FR_OK &&
-             done == w.header;
-    }
-    if (!ok) return false;
-    *g = w;
-    s_drive[drive].size = (uint32_t)f_size(&s_file);
-    (void)jvc_resize(g, s_drive[drive].size);
-    log_core1("  disk         : drive %u: now two-sided, %u tracks, %lu us\n", drive, g->tracks,
-              (unsigned long)(time_us_32() - t0));
-    return true;
-}
-
-/* The sectors of a written track back into the image: the whole side in
- * one write when every sector is there, otherwise each one found. The
- * file grows to the track, the tracks before it filled with zeros. */
+/* The sectors of a written track into the drive's image. */
 static bool put_track(unsigned drive, unsigned h, unsigned c, const uint8_t *trk) {
     if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0] || s_drive[drive].protect) return false;
-    jvc_geom_t *g = &s_drive[drive].geom;
-    bool got[COCO3_DISK_SECTORS_MAX];
-    unsigned found = h < 2u ? mfm_extract_track(trk, g->lay, s_data, got) : 0u;
+    dskimg_t *d = &s_drive[drive].img;
+    lock();
+    unsigned sides = d->geom.sides;
+    unsigned found = dskimg_put(d, h, c, trk, s_serve);
+    count_backlog();
+    unlock();
     if (found == 0) {
         s_lost++;
-        log_core1("  disk         : drive %u side %u track %u: no sector the image can keep\n",
+        dlog("  disk         : drive %u side %u track %u: no sector the image can keep\n",
                   drive, h, c);
-        return true;   /* the card did not fail: the image has no room for it */
+        return true;   /* not a failure: the image has no room for it */
     }
-    uint32_t at = jvc_offset(g, c, h), size = mfm_size(g->lay.n), n = jvc_side_bytes(g);
-    if (f_open(&s_file, s_drive[drive].path, FA_READ | FA_WRITE) != FR_OK) return false;
-    bool ok = true;
-    if (h >= g->sides) {
-        /* widen uses s_data: the sectors found are taken again after. */
-        ok = widen(drive);
-        (void)mfm_extract_track(trk, g->lay, s_data, got);
-        at = jvc_offset(g, c, h);
-    }
-    if (ok && s_drive[drive].size < at) ok = grow(s_drive[drive].size, at);
-    UINT done = 0;
-    if (ok && found == g->lay.count) {
-        ok = f_lseek(&s_file, at) == FR_OK && f_write(&s_file, s_data, n, &done) == FR_OK && done == n;
-    } else {
-        for (unsigned i = 0; ok && i < g->lay.count; i++) {
-            if (!got[i]) continue;
-            /* A sector past the file's end grows it to the sector: the
-             * ones before it within the side are zeros, as an image cut
-             * short reads (jvc.h). */
-            uint32_t s_at = at + i * size;
-            if (s_drive[drive].size < s_at && s_at > at) ok = grow(f_size(&s_file), s_at);
-            ok = ok && f_lseek(&s_file, s_at) == FR_OK &&
-                 f_write(&s_file, s_data + i * size, size, &done) == FR_OK && done == size;
-        }
-    }
-    uint32_t len = (uint32_t)f_size(&s_file);
-    ok = f_close(&s_file) == FR_OK && ok;
-    if (len != s_drive[drive].size) {
-        s_drive[drive].size = len;
-        (void)jvc_resize(g, len);
-    }
-    if (found < g->lay.count)
-        log_core1("  disk         : drive %u side %u track %u: %u of %u sectors kept\n", drive, h, c,
-                  found, g->lay.count);
-    return ok;
+    if (d->geom.sides != sides)
+        dlog("  disk         : drive %u: now two-sided, %u tracks\n", drive, d->geom.tracks);
+    if (found < d->geom.lay.count)
+        dlog("  disk         : drive %u side %u track %u: %u of %u sectors kept\n", drive, h, c,
+             found, d->geom.lay.count);
+    return true;
 }
 
 bool dskio_serve(coco3_t *m, uint32_t *us) {
     *us = 0;
     if (!coco3_disk_request(m)) return true;
-    uint32_t t0 = time_us_32();
-    bool mounted = storage_mount() == 0;
-    bool ok = serve_mounted(m, mounted, t0, us);
-    if (mounted) storage_unmount();
-    return ok;
+    return serve_request(m, time_us_32(), us);
 }
 
-/* The request, with the card mounted or not: without, it fails. */
-static bool serve_mounted(coco3_t *m, bool mounted, uint32_t t0, uint32_t *us) {
+static bool serve_request(coco3_t *m, uint32_t t0, uint32_t *us) {
     wd_req_t q = *coco3_disk_request(m);
     uint8_t *buf = coco3_disk_fdc(m)->buf;
-    bool ok = mounted;
-    if (ok && q.put) {
+    bool ok = true;
+    if (q.put) {
         ok = put_track(q.put_drive, q.put_side, q.put_cyl, buf);
         if (ok) s_put++;
     }
@@ -304,10 +407,13 @@ static bool serve_mounted(coco3_t *m, bool mounted, uint32_t t0, uint32_t *us) {
         if (ok) s_got++;
     }
     *us = time_us_32() - t0;
+    s_last_serve = time_us_32();
+    if (!ok) s_failed++;
+    if (*us > s_max_us) s_max_us = *us;
     char put[24] = "", get[24] = "";
     if (q.put) snprintf(put, sizeof put, "put %u.%u:%u ", q.put_drive, q.put_side, q.put_cyl);
     if (q.get) snprintf(get, sizeof get, "get %u.%u:%u ", q.drive, q.side, q.cyl);
-    log_core1("  disk         : %s%s%s, %lu us\n", put, get, ok ? "ok" : "FAILED", (unsigned long)*us);
+    dlog("  disk         : %s%s%s, %lu us\n", put, get, ok ? "ok" : "FAILED", (unsigned long)*us);
     coco3_disk_served(m, ok);
     return ok;
 }

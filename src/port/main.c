@@ -60,13 +60,17 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M8)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M10)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
-    printf("  psram        : %s, %lu bytes, %lu bad words, %lu us%s\n",
+    /* The disks' images after the guest's RAM (dskio.h, design.md §6
+     * M10), in the 128 KB control build too. */
+    bool disks_ok = dskio_init(ps.ok, ps.bytes);
+    printf("  psram        : %s, %lu bytes, %lu bad words, %lu us%s%s\n",
            ps.ok ? "ok" : "FAILED", (unsigned long)ps.bytes, (unsigned long)ps.bad,
-           (unsigned long)ps.us, PICO_COCO3_RAM_K == 512 ? ", the guest's RAM" : ", unused");
+           (unsigned long)ps.us, PICO_COCO3_RAM_K == 512 ? ", the guest's RAM" : "",
+           disks_ok ? ", the disks" : ", no disks");
 
     board_stacks_paint();
     keymatrix_init(&g_keys);

@@ -306,7 +306,7 @@ static void log_audio(const coco3_t *m, const audio_stats_t *last, uint64_t wall
 static void log_gap(void) {
     static const char *const where[AUDIO_AT_COUNT] = {
         "the loop", "the keys", "the field", "the drain", "the push", "a park",
-        "a park's wait", "applying", "the log",
+        "a park's wait", "applying", "the log", "a track",
     };
     audio_gap_t g;
     if (!audio_gap(&g)) return;
@@ -323,7 +323,7 @@ typedef struct {
     uint64_t us, ticks, cycles, insns;
     uint32_t fields, late, presents, rows, present_us, dropped, key_events;
     uint64_t run_us, busy_us, slow_ticks;
-    uint32_t parks, park_us;
+    uint32_t serves, disk_us;
 } window_t;
 
 static void window_start(window_t *w, const coco3_t *m, uint32_t late) {
@@ -448,35 +448,16 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         fi = pool_claim();
         coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
 
-        /* A track the disk controller waits on (dskio.h): served by core
-         * 1 with the guest stopped between fields, guest time not
-         * passing. The queue is kept fed meanwhile with the drives'
-         * sounds, which go on as a real drive's do while the CPU waits
-         * on its head, at the rate the PWM drains it (rsdos.h); or with
-         * the timer's pacing the schedule starts again after it, so the
-         * wait is not counted late (EL §6.3). */
+        /* A track the disk controller waits on (dskio.h): served here,
+         * from the image in the PSRAM past the cache, between fields, in
+         * about a millisecond of guest time not passing, which the audio
+         * queue's slack covers (design.md §6 M10). */
         if (coco3_disk_request(m)) {
-            AT(AUDIO_AT_PARK);
-            uint32_t t_park = time_us_32();
-            g_disk.m = m;
-            __dmb();
-            g_disk.pending = true;
-            AT(AUDIO_AT_PARKED);
-            while (g_disk.pending) {
-#if PICO_COCO3_AUDIO
-                static int16_t drive[128];
-                audio_push(drive, coco3_disk_park_sound(m, drive, 128u));
-#else
-                tight_loop_contents();
-#endif
-            }
-            __dmb();
-            hb.park_us += time_us_32() - t_park;
-            hb.parks++;
-#if !PICO_COCO3_AUDIO
-            sched_us = time_us_64();
-            sched_ticks = 0;
-#endif
+            AT(AUDIO_AT_DISK);
+            uint32_t us;
+            (void)dskio_serve(m, &us);
+            hb.disk_us += us;
+            hb.serves++;
         }
 
         if (!ok_seen && screen_has_ok(m)) {
@@ -558,14 +539,15 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
             audio_stats(&au_last, false);
             hb_edges = m->sound_edges;
 #endif
-            if (hb.parks || g_disk.serves)
-                log_printf("  disk         : %lu waits for the card, %lu ms of wall; since boot "
-                           "%lu tracks read, %lu written, %lu failed, %lu sectors lost, longest "
-                           "%lu us\n",
-                           (unsigned long)hb.parks, (unsigned long)(hb.park_us / 1000u),
+            if (hb.serves || dskio_tracks(false))
+                log_printf("  disk         : %lu tracks served, %lu us of wall; since boot "
+                           "%lu tracks read, %lu written, %lu failed, %lu lost, longest "
+                           "%lu us; %lu pieces put back on the card, %lu to go, %lu failed\n",
+                           (unsigned long)hb.serves, (unsigned long)hb.disk_us,
                            (unsigned long)dskio_tracks(false), (unsigned long)dskio_tracks(true),
-                           (unsigned long)g_disk.failed, (unsigned long)dskio_lost(),
-                           (unsigned long)g_disk.max_us);
+                           (unsigned long)dskio_failed(), (unsigned long)dskio_lost(),
+                           (unsigned long)dskio_longest_us(), (unsigned long)dskio_put_back(),
+                           (unsigned long)dskio_to_put_back(), (unsigned long)dskio_back_failed());
             window_start(&hb, m, late);
         }
     }

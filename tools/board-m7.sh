@@ -13,7 +13,7 @@
 # (uart-type.sh): DSKINI0; a program SAVEd, LOADed, LISTed and RUN; the
 # same at 1.79 MHz; then a reset over SWD, after which the disk's
 # directory and the program must still be there, read back from the
-# card. The heartbeat's disk line counts the waits for the card. Switch
+# card. The heartbeat's disk line counts the tracks served. Switch
 # the PicoCalc on first; the Mac's display is kept awake
 # (hardware-notes.md §2.7).
 set -euo pipefail

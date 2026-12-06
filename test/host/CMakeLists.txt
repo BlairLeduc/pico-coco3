@@ -18,6 +18,7 @@ set(PICO_COCO3_HOST_TESTS
     test_pwmshape
     test_settings
     test_dirlist
+    test_dskimg
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})

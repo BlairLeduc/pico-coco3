@@ -115,19 +115,4 @@ typedef struct {
 
 extern park_job_t g_park;
 
-/* A track for the disk controller (dskio.h, design.md §6 M7): core 0,
- * between two fields, names its machine and sets `pending`, and waits;
- * core 1 serves the request and clears it. While it is set the machine
- * is core 1's. The counts and times are core 1's. */
-struct coco3_s;
-typedef struct {
-    struct coco3_s *m;
-    bool     pending;
-    bool     ok;
-    uint32_t serves, failed;
-    uint32_t last_us, max_us;
-} disk_job_t;
-
-extern volatile disk_job_t g_disk;
-
 #endif /* PICO_COCO3_HANDOFF_H */

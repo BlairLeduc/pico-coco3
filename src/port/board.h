@@ -50,6 +50,12 @@ bool board_psram_check(board_psram_t *r);
  * once board_psram_check has passed (hardware-notes.md §2.4). */
 #define BOARD_PSRAM_BASE 0x11000000u
 
+/* The same, past the XIP cache: a read or write here neither allocates
+ * nor evicts a line (hardware-notes.md §9.3). Memory reached here must
+ * never be reached through the cached window, or a line there goes
+ * stale. */
+#define BOARD_PSRAM_NOCACHE 0x15000000u
+
 /* The die temperature, hardware-notes.md §8.1: init once, then whole
  * degrees C, uncalibrated, averaged over sixteen conversions. Core 1's. */
 void board_temp_init(void);

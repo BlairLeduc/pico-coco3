@@ -472,6 +472,28 @@ did. The other cartridges (the Multi-Pak, the Orchestra-90, the
 Speech/Sound Cartridge, the RS-232 pak, the SmartWatch), the tape and
 snapshots are not yet placed.
 
+**Stage 5, the disk and the memory** (the owner agreed, 2026-12-05,
+after M9 found the guest parked for the card). Two milestones, each its
+own branch and pull request (D14):
+
+- **M10, the disks in PSRAM.** Each image in a drive held whole in the
+  PSRAM, after the guest's RAM: read from the card when it goes in, its
+  tracks served from the copy, and the tracks written put back on the
+  card by core 1 once the drive is quiet, and whenever the menu opens or
+  the disk comes out. The copies are reached only through the PSRAM's
+  uncached alias, so the guest's lines in the XIP cache are not evicted
+  (HW §9.3). A track is still served between fields, now by core 0
+  itself, without the card's latency or a wait for core 1. Measured with M9's workloads against M9's
+  log: the guest's time against the wall, and the audio's underruns,
+  under DCHECK.
+- **M11, 2 MB.** The RAM 128 KB, 512 KB, 1 MB or 2 MB, the whole of
+  the 256 blocks of 8 KB an 8-bit block number reaches, as the
+  boards that extend the CoCo 3 do it, held to XRoar's memory extension
+  by the trace; the page table built through a table of the blocks'
+  places, so that a block may later live in SRAM if a measurement asks
+  for it. The 128 KB SRAM build goes, as 128 KB is then a setting of the
+  PSRAM build.
+
 **M7, the cartridge port and the disk** (2026-12-05; record in
 `docs/milestones.md`). `cart.h` is pico-coco's cut to one slot and two
 kinds, empty and the RS-DOS controller, numbered as pico-coco numbers
@@ -548,6 +570,24 @@ core 0 was at most 51.0 % busy at 1.79 MHz (the HD6309's DISASM to the
 CPUs. While core 1 serves a track the guest stops (M7), so under DCHECK,
 which moves between two tracks, it ran at 0.76-0.92 of real time and the
 sound underran; a cache of more than one track is left for later.
+
+**M10, the disks in PSRAM** (2026-12-05; record in `docs/milestones.md`).
+Each image in a drive is read whole into a slot of the PSRAM when it goes
+in, the slots from 2 MB up, after the room M11 will take; `dskimg.c`
+holds an image in memory by the rules the card's image followed, and
+`dskio.c` reaches the slots only through the uncached alias, so neither
+core evicts the guest's lines (HW §9.3). Core 0 serves the controller's
+requests itself between fields, in 0.4-1.6 ms on the board, against M9's
+15-29 ms from the card and the wait for core 1 around them; a first
+version that left the serving to core 1 still waited 8.5 ms a track on
+average for core 1's other work, which is why core 0 serves. Core 1 puts
+the changes back on the card 0.5 s after the drives go quiet, and all of
+them when the menu opens or a disk comes out; what has not gone back is
+lost to a power cut. Under DCHECK the guest now keeps 0.98-1.00 of real
+time on both CPUs, against 0.76-0.92. The sound still underruns there,
+because NitrOS-9's own fields run past the budget at 1.79 MHz, as they
+did in M9, not because of the disk. Before M10, core 1 never touched the
+PSRAM (M6); now it touches only the disks' slots, past the cache.
 
 ## 7. Unverified facts
 
