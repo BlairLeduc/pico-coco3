@@ -17,6 +17,18 @@
  *   disk_sounds = on | off         the drives' steps and motor heard
  *   boot_disk   = <file>           a disk in /coco/disks/ put in drive 0;
  *   boot_disk1 .. boot_disk3       and in drives 1 to 3
+ *   cart        = <file> | rsdos | smartwatch | mpi
+ *                                  a ROM cartridge in /coco/carts/, the
+ *                                  RS-DOS controller with Disk BASIC
+ *                                  (rsdos.h), the SmartWatch alone, a
+ *                                  Multi-Pak, or none (left empty);
+ *                                  rsdos by default, taken out when
+ *                                  the card has no Disk BASIC
+ *   slot1 .. slot4 = <file> | rsdos | smartwatch
+ *                                  the Multi-Pak's slots (cart.h): a ROM
+ *                                  cartridge, the RS-DOS controller, the
+ *                                  SmartWatch (smartwatch.h), or empty
+ *   mpi_switch  = 1-4              its front switch: the slot it starts
  *
  * The keys, the values and the file's name are pico-coco's where the
  * machines share them, so the two emulators read a card alike; a file
@@ -38,8 +50,10 @@
 #include "coco3.h"
 #include "config.h"
 
-/* Where a bare disk name in the file is looked for. */
+/* Where a bare disk or cartridge name in the file is looked for. */
 #define SETTINGS_DISK_DIR COCO3_DISK_DIR
+#define SETTINGS_CART_DIR "/coco/carts"
+#define SETTINGS_RSDOS    "rsdos"
 
 typedef struct {
     unsigned    ram_k;       /* 128, 512, 1024 or 2048                    */
@@ -54,6 +68,12 @@ typedef struct {
     /* As written in the file, "" for none. The port resolves a bare name
      * against SETTINGS_DISK_DIR. */
     char        boot_disk[COCO3_DISK_DRIVES][COCO3_PATH_MAX];   /* by drive */
+    /* As written, "" for none, resolved by the port as the disks are
+     * against SETTINGS_CART_DIR; the slots and switch count only when
+     * cart is "mpi" (design.md §6 M13). */
+    char        cart[COCO3_PATH_MAX];
+    char        slot[COCO3_MPI_SLOTS][COCO3_PATH_MAX];
+    unsigned    mpi_switch;  /* 1-4                                       */
 } settings_t;
 
 void settings_default(settings_t *s);

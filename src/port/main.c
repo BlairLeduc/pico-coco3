@@ -32,6 +32,7 @@
 #include "log.h"
 #include "pico_coco3_version.h"
 #include "roms.h"
+#include "rtc.h"
 #include "settingsio.h"
 
 /* The guest lives in .bss, not the heap: src/core/ has no allocator, and
@@ -40,6 +41,8 @@
  * choose (design.md §4, §6 M11). */
 static coco3_t     g_coco;
 static keymatrix_t g_keys;
+/* The cartridges' ROMs, read straight in by core 1 (carts.h). */
+uint8_t *const g_cart_pool = g_coco.cart;
 static board_info_t g_board;
 
 int main(void) {
@@ -52,7 +55,7 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M11)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M13)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
@@ -111,9 +114,8 @@ int main(void) {
     coco3_config_default(&cfg);
     cfg.ram_k = coco3_ram_k(g_ui.set.ram_k);
     cfg.cpu = g_ui.set.cpu;
-    /* The RS-DOS controller wherever Disk BASIC is on the card, as XRoar
-     * fits a DOS cartridge by default (design.md §6 M7). */
-    if (r->disk_found) cfg.cart = CART_RSDOS;
+    /* The port is the settings', which core 1 read into the pool, which
+     * coco3_init leaves; core0_power_on fits it (carts.h). */
     coco3_init(&g_coco, &cfg, ram);
 #if PICO_COCO3_AUDIO
     uint32_t rate_num, rate_den;
@@ -121,14 +123,21 @@ int main(void) {
     coco3_audio_set_rate(&g_coco, rate_num, rate_den);
 #endif
     coco3_load_rom(&g_coco, g_boot.rom, COCO3_ROM_SIZE);   /* load, then power on */
-    if (r->disk_found) coco3_load_cart(&g_coco, g_boot.disk_rom, COCO3_DISK_ROM_SIZE);
     handoff_boot_done();
     core0_power_on(&g_coco, cfg.ram_k, cfg.cpu);
+    char port[96];
+    carts_describe(&g_boot.port, port, sizeof port);
+    log_printf("  cartridge    : %s; %u KB of the pool used\n", port,
+               (unsigned)(g_coco.port.pool_used / 1024u));
     if (r->disk_found)
-        log_printf("  cartridge    : RS-DOS, Disk BASIC 1.1 from %s, %u disk%s in (%s)\n",
-                   r->disk_name, g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", SETTINGSIO_PATH);
+        log_printf("  disks        : Disk BASIC 1.1 from %s, %u disk%s in (%s)%s\n", r->disk_name,
+                   g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", SETTINGSIO_PATH,
+                   cart_rsdos(&g_coco) ? "" : "; no controller fitted");
     else
-        log_printf("  cartridge    : none; Disk BASIC 1.1 is not in %s\n", ROMS_DIR);
+        log_printf("  disks        : none; Disk BASIC 1.1 is not in %s\n", ROMS_DIR);
+    log_printf("  clock        : %s, %lu s from 2000\n",
+               g_clock.source == RTC_DS3231 ? "the DS3231" : "none, from 2000-01-01",
+               (unsigned long)g_clock.secs);
     log_printf("  guest        : CoCo 3, %u KB in PSRAM, %s, %lu ticks a field, hot code in SRAM "
                "to tier %u\n", g_ui.ram_k, g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
                (unsigned long)COCO3_FIELD_TICKS, (unsigned)PICO_COCO3_RAM_TIER);

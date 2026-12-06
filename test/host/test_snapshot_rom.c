@@ -160,7 +160,7 @@ static int test_basic_2mb(void) {
     build(&h, 512u, COCO3_CPU_6809, false);
     CHECK(guest3_boot(&h, 600), "BASIC boots");
     CHECK(mem_check(&snap, &h.m, &info, NULL) == SNAP_OTHER_RAM, "another RAM");
-    CHECK(info.ram_k == 2048u && info.cpu == COCO3_CPU_6309 && info.rom_known && !info.cart_rom,
+    CHECK(info.ram_k == 2048u && info.cpu == COCO3_CPU_6309 && info.rom_known && !info.slot_rom[0] && !info.mpi,
           "the info: %u KB, CPU %d, ROM known %d", info.ram_k, (int)info.cpu, info.rom_known);
     coco3_reconfigure(&h.m, info.ram_k, info.cpu);
     coco3_power_on(&h.m);

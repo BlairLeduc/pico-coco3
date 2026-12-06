@@ -15,7 +15,8 @@
  * functions, so bus.c is never linked into it.
  *
  * Load the ROMs, then power on (CoCo §13.3): coco3_init, coco3_load_rom
- * and any cartridge's (coco3_load_cart), coco3_power_on, in that order.
+ * and any cartridge's (coco3_load_cart, coco3_load_slot_rom,
+ * coco3_slot_rom_placed), coco3_power_on, in that order.
  *
  * Copy a machine with coco3_copy, never `=`: the page table points into
  * the struct (CoCo §6, EL §2.2).
@@ -49,6 +50,10 @@ typedef struct {
     unsigned    ram_k;     /* 128, 512, 1024 or 2048 (coco3_ram_k)        */
     coco3_cpu_t cpu;
     cart_kind_t cart;      /* what is in the cartridge port (cart.h)      */
+    /* With cart CART_MPI, the Multi-Pak's slots and its front switch,
+     * 0 to 3 (cart.h). */
+    cart_kind_t slot[COCO3_MPI_SLOTS];
+    uint8_t     mpi_switch;
 } coco3_config_t;
 
 /* The CPU's interrupt sources (mc6809.h). */
@@ -202,17 +207,40 @@ typedef struct coco3_s {
  * -no-machine-cart. */
 void     coco3_config_default(coco3_config_t *cfg);
 
-/* Every field cleared, the configuration taken, the page table built
- * over `ram`, which holds cfg->ram_k KB and is the caller's. Load the
- * ROM next, then power on. */
+/* Every field cleared but the cartridges' pool, which the port may have
+ * read their ROMs into already; the configuration taken, the page table
+ * built over `ram`, which holds cfg->ram_k KB and is the caller's. Load
+ * the ROM next, then power on. */
 void     coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram);
 
 /* Super Extended Color BASIC, 32 KB. False for any other length. */
 bool     coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len);
 
-/* The cartridge's ROM onto CTS (cart.h): for the RS-DOS controller,
- * Disk BASIC's 8 KB. False if it is empty or larger than 16 KB. */
+/* A cartridge's ROM onto CTS (cart.h): into slot 0, the port's without
+ * a Multi-Pak, or slot s. An empty slot becomes a ROM pak, which
+ * autostarts; the RS-DOS controller's, Disk BASIC's 8 KB, does not.
+ * False if it is empty, larger than the 32 KB window or past what the
+ * pool has left. */
 bool     coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len);
+bool     coco3_load_slot_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t len);
+
+/* Slot s's ROM taken as the len bytes the port has already read into
+ * the pool at `at` and made whole there (cart_pool_finish): coco3_init
+ * leaves the pool, so there is no second copy (CoCo §12.8). */
+bool     coco3_slot_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len);
+
+/* Slot s's ROM taken out; a ROM pak leaves the slot empty. */
+void     coco3_cart_remove(coco3_t *m, unsigned s);
+
+/* Whether slot s's ROM ties CART to the Q clock: a ROM pak's does once
+ * loaded. For a test's control. */
+void     coco3_cart_autostart(coco3_t *m, unsigned s, bool on);
+
+/* Another cartridge port for the next power-on: cfg's cart, slots and
+ * switch, every slot emptied and the pool left, for the port to place
+ * the ROMs it has read there next (coco3_slot_rom_placed), then power
+ * on. */
+void     coco3_set_port(coco3_t *m, const coco3_config_t *cfg);
 
 /* The RAM's size in KB that `k` names: 128, 512, 1024 or 2048, the
  * largest of them not over `k`, or 128 below. */

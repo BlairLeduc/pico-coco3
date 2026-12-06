@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M12, snapshots, 2026-12-06**
+**Status: M13, the cartridges, 2026-12-06**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -43,7 +43,11 @@ registers past 512 KB; each 8 KB block is reached through a table of
 its places. M12 saves the machine to four slots on the card and loads
 it back (`src/core/snapshot.c`, `src/port/snapio.c`; the menu's
 Snapshots page, F4), into another RAM or CPU by powering on as the
-state first. Guest facts in `design.md` are from
+state first. M13 adds the cartridge port: ROM paks from `/coco/carts/`
+started by the CART line on the Q clock, the Multi-Pak and the
+SmartWatch (`src/core/cart.c`, `src/port/carts.c`), chosen from Setup's
+last rows or the settings' `cart`, `slot1`-`slot4` and `mpi_switch`, and
+read in at a hard reset; checked on the board on 2026-12-06. Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
@@ -131,6 +135,7 @@ tools/trace/build-xroar.sh --checkout-only
 tools/trace/build-xroar.sh
 tools/trace/trace-coco3.sh -fields 600            # -ram 128|512|1024|2048 (512), -cpu 6309
 tools/trace/trace-coco3.sh -synth -fields 600
+tools/trace/trace-coco3.sh -mpi 3 -mpi-rsdos 3 -fields 600   # a Multi-Pak, the controller in slot 3
 
 # a field of the picture as the panel will show it (design.md §6 M4)
 build/host/coco3-shot -type 'WIDTH 40\n' out/shot.ppm   # BASIC, the ROM in roms/
@@ -152,6 +157,7 @@ tools/board-m8.sh                    # the menu over the UART (RS opens it), a S
 tools/board-m9.sh                    # NitrOS-9 on both CPUs, core 0's load under its workloads
 tools/board-m11.sh                   # the same in 2 MB, set from Setup
 tools/board-m12.sh                   # snapshots: save and load in 512 KB and 2 MB, across machines
+tools/board-m13.sh                   # the port from Setup: a Multi-Pak, the SmartWatch, a test pak
 tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
 # or by hand:
 tools/uart-log.sh 60 out/m0/run.log &

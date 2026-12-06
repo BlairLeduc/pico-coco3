@@ -3,10 +3,13 @@
 # (CoCo §15.2, EL §11.4, design.md §6 M2).
 #
 #   tools/trace/trace-coco3.sh [-ram 128|512|1024|2048] [-cpu 6309] [-fields N] [-synth]
-#                              [-cart rsdos]
+#                              [-cart rsdos | -cart-rom FILE] [-mpi SWITCH [-mpi-rsdos SLOT]]
 #
 # -cart rsdos fits the RS-DOS controller in both, Disk BASIC 1.1 from
 # roms/ (XRoar finds it there as disk11), with no disk (design.md §6 M7).
+# -mpi fits a Multi-Pak in both, its switch at SWITCH, 1 to 4 (XRoar's
+# -mpi-slot, 0 to 3), and -mpi-rsdos the controller in its slot SLOT
+# (design.md §6 M13).
 # -synth runs synth-rom.py's stand-in for the ROM in both, which needs no
 # image of the owner's.
 # The machine is XRoar's coco3 (NTSC, the 1986 GIME), or coco3h with
@@ -25,7 +28,7 @@ roms="${PICO_COCO3_ROMS:-$root/roms}"
 out="$root/out/trace"
 mkdir -p "$out"
 
-ram=512; cpu=6809; fields=300; synth=0; cart=""
+ram=512; cpu=6809; fields=300; synth=0; cart=""; mpi=""; mpi_rsdos=""; pak=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -ram) ram="$2"; shift 2 ;;
@@ -33,6 +36,9 @@ while [ $# -gt 0 ]; do
         -fields) fields="$2"; shift 2 ;;
         -synth) synth=1; shift ;;
         -cart) cart="$2"; shift 2 ;;
+        -cart-rom) pak="$2"; shift 2 ;;
+        -mpi) mpi="$2"; shift 2 ;;
+        -mpi-rsdos) mpi_rsdos="$2"; shift 2 ;;
         *) echo "trace-coco3.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -41,7 +47,7 @@ done
 [ -x "$ours" ] || { echo "no coco3-trace at $ours: build the host tree" >&2; exit 1; }
 
 machine=coco3; [ "$cpu" = 6309 ] && machine=coco3h
-tag="$machine-ram$ram${cart:+-$cart}"
+tag="$machine-ram$ram${cart:+-$cart}${mpi:+-mpi$mpi}${mpi_rsdos:+-rsdos$mpi_rsdos}${pak:+-pak}"
 xrom="${COCO3_ROM:-}"; orom=""
 if [ "$synth" = 1 ]; then
     python3 "$root/tools/trace/synth-rom.py" "$out/synth.rom"
@@ -51,7 +57,17 @@ fi
 secs=$(( fields / 60 + 2 ))
 
 # Paths go in as words of their own, spaces and all.
-if [ -n "$cart" ]; then
+if [ -n "$mpi" ]; then
+    set -- -machine "$machine" -ram "$ram"
+    # The pak's profile first, then the Multi-Pak's, which -mpi-load-cart
+    # fills (XRoar's xroar.c).
+    [ -z "$pak" ] || set -- "$@" -cart pak -cart-type rom -cart-rom "$pak" -cart-autorun
+    set -- "$@" -cart mpi -mpi-slot $(( mpi - 1 ))
+    [ -z "$pak" ] || set -- "$@" -mpi-load-cart 0=pak
+    [ -z "$mpi_rsdos" ] || set -- "$@" -mpi-load-cart "$(( mpi_rsdos - 1 ))=rsdos"
+elif [ -n "$pak" ]; then
+    set -- -machine "$machine" -ram "$ram" -cart pak -cart-type rom -cart-rom "$pak" -cart-autorun
+elif [ -n "$cart" ]; then
     set -- -machine "$machine" -ram "$ram" -cart "$cart"
 else
     set -- -machine "$machine" -ram "$ram" -no-machine-cart
@@ -62,6 +78,9 @@ fi
     -timeout "$secs" > "$out/$tag.xroar" 2>&1 || true
 set -- -ram "$ram" -cpu "$cpu" -fields "$fields"
 [ -z "$cart" ] || set -- "$@" -cart "$cart"
+[ -z "$pak" ] || set -- "$@" -cart-rom "$pak"
+[ -z "$mpi" ] || set -- "$@" -mpi "$mpi"
+[ -z "$mpi_rsdos" ] || set -- "$@" -mpi-rsdos "$mpi_rsdos"
 [ -z "$orom" ] || set -- "$@" -rom "$orom"
 "$ours" "$@" > "$out/$tag.ours" 2> "$out/$tag.screen"
 python3 "$root/tools/trace/trace-diff.py" "$out/$tag.xroar" "$out/$tag.ours"

@@ -805,10 +805,11 @@ static int test_port(void) {
     coco3_config_default(&cfg);
     cfg.cart = CART_RSDOS;
     coco3_init(&s_m, &cfg, s_ram);
-    /* A 16 KB image, every page numbered, the most the pool holds. */
-    static uint8_t img[0x8000];
+    /* Images with every page numbered. The window is 32 KB, and the
+     * cartridge sees A14 inverted (cart.h, design.md §6 M13). */
+    static uint8_t img[0x8001];
     for (unsigned i = 0; i < sizeof img; i++) img[i] = (uint8_t)(i >> 8);
-    CHECK(!coco3_load_cart(&s_m, img, 0x8000u), "a 32 KB image is refused");
+    CHECK(!coco3_load_cart(&s_m, img, 0x8001u), "an image past 32 KB is refused");
     CHECK(!coco3_load_cart(&s_m, img, 0), "an empty one too");
     CHECK(coco3_load_cart(&s_m, img, 0x4000u), "a 16 KB image loads");
     coco3_power_on(&s_m);
@@ -823,12 +824,18 @@ static int test_port(void) {
     CHECK(at(&s_m, 0x8000u) == 0x00u && at(&s_m, 0xBF00u) == 0x3Fu && at(&s_m, 0xC000u) == 0x00u,
           "32 KB window: $8000 %02X, $BF00 %02X, $C000 %02X", at(&s_m, 0x8000u), at(&s_m, 0xBF00u),
           at(&s_m, 0xC000u));
-    /* A 12 KB image, not a power of two, has the pool and $FF after it,
-     * which the window then repeats. */
+    /* 32 KB: its first half at $C000 and its second at $8000, as A14
+     * inverted puts them (XRoar's coco3.c). */
+    CHECK(coco3_load_cart(&s_m, img, 0x8000u), "a 32 KB image loads");
+    CHECK(at(&s_m, 0xC000u) == 0x00u && at(&s_m, 0xFE00u) == 0x3Eu && at(&s_m, 0x8000u) == 0x40u &&
+          at(&s_m, 0xBF00u) == 0x7Fu, "32 KB: $C000 %02X $FE00 %02X $8000 %02X $BF00 %02X",
+          at(&s_m, 0xC000u), at(&s_m, 0xFE00u), at(&s_m, 0x8000u), at(&s_m, 0xBF00u));
+    /* A 12 KB image, not a power of two, has the window and $FF after
+     * it: at $C000-$EFFF, with $F000 and the second half $FF. */
     CHECK(coco3_load_cart(&s_m, img, 0x3000u), "a 12 KB image loads");
     CHECK(at(&s_m, 0xEF00u) == 0x2Fu && s_m.page[0xF0].read[0] == 0xFFu &&
-          s_m.page[0xB0].read[0] == 0xFFu, "12 KB: $EF00 %02X, $F000 %02X", at(&s_m, 0xEF00u),
-          s_m.page[0xF0].read[0]);
+          s_m.page[0xB0].read[0] == 0xFFu && at(&s_m, 0x8000u) == 0xFFu,
+          "12 KB: $EF00 %02X, $F000 %02X", at(&s_m, 0xEF00u), s_m.page[0xF0].read[0]);
     /* MC1 alone: the internal ROM throughout. */
     coco3_slow_write(&s_m, 0xFF90u, 0x02u);
     CHECK(at(&s_m, 0xC000u) == 0xEEu, "internal 32 KB: no cartridge at $C000");
@@ -1090,7 +1097,7 @@ static int test_disk_basic(void) {
     const uint8_t *lo = (const uint8_t *)&g.m, *hi = lo + sizeof g.m;
     for (unsigned p = 0; p < COCO3_PAGE_COUNT; p++)
         own = own && !(g2.m.page[p].read >= lo && g2.m.page[p].read < hi);
-    CHECK(g2.m.port.slot.kind == CART_RSDOS && own && cart_page(&g2.m, 0xC000u) == &g2.m.cart[0],
+    CHECK(g2.m.port.slot[0].kind == CART_RSDOS && own && cart_page(&g2.m, 0xC000u) == &g2.m.cart[0],
           "the copy's pages point into its own struct");
     /* The control: a page of the copy pointed at the first's pool is seen. */
     g2.m.page[0x10].read = &g.m.cart[0];

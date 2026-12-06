@@ -43,6 +43,13 @@ void guest3_build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *r
 void guest3_build_disk(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom,
                        const uint8_t *disk);
 
+/* A CoCo 3 with a Multi-Pak (cart.h, design.md §6 M13): slot s holds
+ * kinds[s], Disk BASIC (`disk`) where that is the controller, imgs[s]
+ * of lens[s] bytes where given; sw is the front switch, 0 to 3. */
+void guest3_build_mpi(guest3_t *g, unsigned ram_k, const uint8_t *rom, const uint8_t *disk,
+                      const cart_kind_t kinds[COCO3_MPI_SLOTS], unsigned sw,
+                      const uint8_t *const imgs[COCO3_MPI_SLOTS], const size_t lens[COCO3_MPI_SLOTS]);
+
 /* Row r of the 32-column text screen at $0400 as the CPU maps it now,
  * as ASCII (the VDG's codes, inverse or not). */
 const char *guest3_row(const coco3_t *m, int r);

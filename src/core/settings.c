@@ -20,6 +20,10 @@ void settings_default(settings_t *s) {
     s->backlight   = 0u;
     s->view        = PANEL_AVERAGE;   /* the owner's choice (design.md §6 M5) */
     s->disk_sounds = true;            /* the drives heard, as pico-coco */
+    /* The controller wherever Disk BASIC is on the card, as XRoar fits
+     * a DOS cartridge by default (design.md §6 M7, M13). */
+    memcpy(s->cart, SETTINGS_RSDOS, sizeof SETTINGS_RSDOS);
+    s->mpi_switch  = 1u + cfg.mpi_switch;   /* slot 4, as pico-coco */
 }
 
 /* strcasecmp is POSIX, not C11. */
@@ -116,10 +120,12 @@ static settings_status_t cpu(settings_t *s, const char *v) {
 }
 
 /* Every setting the file may give, in settings.h's order. Only the boot
- * disks may be left empty, meaning none. */
+ * disks, the cartridge and the slots may be left empty, meaning none. */
 enum { K_RAM, K_CPU, K_VOLUME, K_BACKLIGHT, K_LAYOUT, K_VIEW, K_DISK_SOUNDS,
-       K_BOOT_DISK, K_BOOT_DISK1, K_BOOT_DISK2, K_BOOT_DISK3, K_COUNT };
+       K_BOOT_DISK, K_BOOT_DISK1, K_BOOT_DISK2, K_BOOT_DISK3,
+       K_CART, K_SLOT1, K_SLOT2, K_SLOT3, K_SLOT4, K_MPI_SWITCH, K_COUNT };
 _Static_assert(K_BOOT_DISK3 - K_BOOT_DISK + 1 == COCO3_DISK_DRIVES, "a key for each drive");
+_Static_assert(K_SLOT4 - K_SLOT1 + 1 == COCO3_MPI_SLOTS, "a key for each Multi-Pak slot");
 
 /* The keys a pass over the file has seen, one bit each. */
 typedef uint32_t keys_t;
@@ -129,13 +135,18 @@ _Static_assert(K_COUNT <= 32, "the keys seen fit a keys_t");
 static const char *const k_names[K_COUNT] = {
     "ram", "cpu", "volume", "backlight", "layout", "view", "disk_sounds",
     "boot_disk", "boot_disk1", "boot_disk2", "boot_disk3",
+    "cart", "slot1", "slot2", "slot3", "slot4", "mpi_switch",
 };
 
 static settings_status_t apply(settings_t *s, unsigned k, const char *v) {
     bool disk = k >= K_BOOT_DISK && k <= K_BOOT_DISK3;
-    if (!*v && !disk) return SET_SYNTAX;
+    bool slot = k >= K_SLOT1 && k <= K_SLOT4;
+    if (!*v && !disk && !slot && k != K_CART) return SET_SYNTAX;
     if (disk) return path(v, s->boot_disk[k - K_BOOT_DISK]);
+    if (slot) return path(v, s->slot[k - K_SLOT1]);
     switch (k) {
+    case K_CART:        return path(v, s->cart);
+    case K_MPI_SWITCH:  return number(v, 1u, COCO3_MPI_SLOTS, &s->mpi_switch);
     case K_RAM:         return ram(s, v);
     case K_CPU:         return cpu(s, v);
     case K_VOLUME:      return number(v, 0u, 8u, &s->volume);
@@ -269,6 +280,10 @@ static bool key_equal(unsigned k, const settings_t *a, const settings_t *b) {
     case K_BOOT_DISK: case K_BOOT_DISK1: case K_BOOT_DISK2: case K_BOOT_DISK3:
         return same_path(SETTINGS_DISK_DIR, a->boot_disk[k - K_BOOT_DISK],
                          b->boot_disk[k - K_BOOT_DISK]);
+    case K_CART:        return same_path(SETTINGS_CART_DIR, a->cart, b->cart);
+    case K_SLOT1: case K_SLOT2: case K_SLOT3: case K_SLOT4:
+        return same_path(SETTINGS_CART_DIR, a->slot[k - K_SLOT1], b->slot[k - K_SLOT1]);
+    case K_MPI_SWITCH:  return a->mpi_switch == b->mpi_switch;
     }
     return true;
 }
@@ -291,6 +306,13 @@ static const char *value_of(unsigned k, const settings_t *s, char num[8]) {
     case K_DISK_SOUNDS: return s->disk_sounds ? "on" : "off";
     case K_BOOT_DISK: case K_BOOT_DISK1: case K_BOOT_DISK2: case K_BOOT_DISK3:
         return s->boot_disk[k - K_BOOT_DISK];
+    case K_CART:        return s->cart;
+    case K_SLOT1: case K_SLOT2: case K_SLOT3: case K_SLOT4:
+        return s->slot[k - K_SLOT1];
+    case K_MPI_SWITCH:
+        num[0] = (char)('0' + s->mpi_switch % 10u);
+        num[1] = 0;
+        return num;
     }
     return "";
 }

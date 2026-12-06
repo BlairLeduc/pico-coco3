@@ -27,6 +27,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/panel.c
     src/core/sha1.c
     src/core/cart.c
+    src/core/smartwatch.c
     src/core/rsdos.c
     src/core/wd1793.c
     src/core/mfmdisk.c
@@ -164,6 +165,15 @@ else()
         message(FATAL_ERROR "PICO_COCO3_UART_PORT is 0 or 1, not ${PICO_COCO3_UART_PORT}")
     endif()
 
+    # The DS3231 on i2c0 at GP4/GP5, the SmartWatch's time (design.md §6
+    # M13): read in a build that leaves those pins free, the release
+    # build and the UART0 one, as pico-coco.
+    if (NOT PICO_COCO3_UART OR PICO_COCO3_UART_PORT STREQUAL "0")
+        set(PICO_COCO3_DS3231_ON 1)
+    else()
+        set(PICO_COCO3_DS3231_ON 0)
+    endif()
+
     # How much of the core's hot path runs from SRAM (src/core/hot.h). 2,
     # as pico-coco since its M2 gate (CoCo §7.5). A build directory
     # configured before keeps its cached value until it is passed once
@@ -262,8 +272,11 @@ else()
         src/port/settingsio.c
         src/port/menu.c
         src/port/snapio.c
+        src/port/carts.c
+        src/port/rtc.c
     )
     pico_coco3_firmware(pico-coco3)
+    target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_DS3231=${PICO_COCO3_DS3231_ON})
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each
     # frame and gives it back unseen, so core 0's load can be measured
     # with and without the panel's traffic in the same sitting.

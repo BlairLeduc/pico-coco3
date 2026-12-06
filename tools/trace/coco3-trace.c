@@ -2,11 +2,16 @@
  * (CoCo §15.2, EL §11.4, design.md §6 M2).
  *
  *   coco3-trace [-ram 128|512|1024|2048] [-cpu 6309] [-fields N] [-rom FILE]
- *               [-cart rsdos] > ours.trace
+ *               [-cart rsdos | -cart-rom FILE] [-mpi SWITCH [-mpi-rsdos SLOT]]
+ *               > ours.trace
  *
  * -rom runs another 32 KB image instead, such as synth-rom.py's.
  * -cart rsdos fits the RS-DOS controller, Disk BASIC 1.1 from roms/ by
  * its SHA-1, with no disk in a drive (design.md §6 M7).
+ * -mpi fits a Multi-Pak with its switch at SWITCH, 1 to 4, and
+ * -mpi-rsdos the controller in its slot SLOT, 1 to 4 (design.md §6 M13).
+ * -cart-rom fits FILE as a ROM pak, which autostarts; in a Multi-Pak's
+ * slot 1 with -mpi.
  * Boots a CoCo 3 on the owner's ROM (found as test/host/guest3.c finds
  * it) and prints a line after each instruction: its address and every
  * register after it, in the form XRoar's -trace prints, so that
@@ -43,20 +48,31 @@ static void hook(coco3_t *m) {
 int main(int argc, char **argv) {
     unsigned ram_k = 512, fields = 300;
     coco3_cpu_t cpu = COCO3_CPU_6809;
-    const char *rom_file = NULL;
+    const char *rom_file = NULL, *pak_file = NULL;
     bool rsdos = false;
+    unsigned mpi = 0, mpi_rsdos = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-fields") && i + 1 < argc) fields = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-rom") && i + 1 < argc) rom_file = argv[++i];
         else if (!strcmp(argv[i], "-cart") && i + 1 < argc && !strcmp(argv[i + 1], "rsdos"))
             rsdos = true, i++;
+        else if (!strcmp(argv[i], "-cart-rom") && i + 1 < argc) pak_file = argv[++i];
+        else if (!strcmp(argv[i], "-mpi") && i + 1 < argc) mpi = (unsigned)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-mpi-rsdos") && i + 1 < argc)
+            mpi_rsdos = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-cpu") && i + 1 < argc)
             cpu = !strcmp(argv[++i], "6309") ? COCO3_CPU_6309 : COCO3_CPU_6809;
         else {
-            fprintf(stderr, "usage: %s [-ram 128|512|1024|2048] [-cpu 6809|6309] [-fields N] [-rom FILE] [-cart rsdos]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-ram 128|512|1024|2048] [-cpu 6809|6309] [-fields N] [-rom FILE] [-cart rsdos | -cart-rom FILE] [-mpi 1-4 [-mpi-rsdos 1-4]]\n", argv[0]);
             return 2;
         }
+    }
+    if (mpi > COCO3_MPI_SLOTS || mpi_rsdos > COCO3_MPI_SLOTS || (mpi_rsdos && !mpi) || (mpi && rsdos) ||
+        (pak_file && (rsdos || mpi_rsdos == 1u))) {
+        fprintf(stderr, "coco3-trace: -mpi takes a switch of 1 to 4, -mpi-rsdos a slot, "
+                "and -cart goes without them\n");
+        return 2;
     }
     const char *dir = "";
     static uint8_t img[COCO3_ROM_SIZE];
@@ -79,11 +95,39 @@ int main(int argc, char **argv) {
         return 1;
     }
     const uint8_t *disk = NULL;
-    if (rsdos && !(disk = guest3_find_disk_rom())) {
+    if ((rsdos || mpi_rsdos) && !(disk = guest3_find_disk_rom())) {
         fprintf(stderr, "coco3-trace: no Disk BASIC 1.1 in %s\n", dir);
         return 1;
     }
-    guest3_build_disk(&g, ram_k, cpu, rom, disk);
+    static uint8_t pak[COCO3_CART_SIZE];
+    size_t pak_len = 0;
+    if (pak_file) {
+        FILE *f = fopen(pak_file, "rb");
+        pak_len = f ? fread(pak, 1, sizeof pak, f) : 0;
+        if (f) fclose(f);
+        if (!pak_len) {
+            fprintf(stderr, "coco3-trace: %s is not a ROM image\n", pak_file);
+            return 1;
+        }
+    }
+    if (mpi) {
+        cart_kind_t kinds[COCO3_MPI_SLOTS] = { CART_NONE, CART_NONE, CART_NONE, CART_NONE };
+        if (mpi_rsdos) kinds[mpi_rsdos - 1u] = CART_RSDOS;
+        const uint8_t *imgs[COCO3_MPI_SLOTS] = { pak_len ? pak : NULL, NULL, NULL, NULL };
+        const size_t lens[COCO3_MPI_SLOTS] = { pak_len, 0, 0, 0 };
+        if (pak_len) kinds[0] = CART_ROM;
+        guest3_build_mpi(&g, ram_k, rom, disk, kinds, mpi - 1u, imgs, lens);
+        if (cpu != COCO3_CPU_6809) {
+            coco3_reconfigure(&g.m, ram_k, cpu);
+            coco3_power_on(&g.m);
+        }
+    } else {
+        guest3_build_disk(&g, ram_k, cpu, rom, disk);
+        if (pak_len) {
+            coco3_load_cart(&g.m, pak, pak_len);
+            coco3_power_on(&g.m);
+        }
+    }
     last_pc = g.m.cpu.pc;
     last_insns = g.m.cpu.instructions;
     g.m.step_hook = hook;

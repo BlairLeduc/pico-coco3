@@ -31,6 +31,7 @@
 #include "kbd.h"
 #include "log.h"
 #include "panel.h"
+#include "rtc.h"
 #include "settings.h"
 #include "southbridge.h"
 
@@ -56,7 +57,11 @@
  * type (menu.h). */
 #define UART_MENU 0x1Eu
 
-static bool s_uart_menu;
+/* US switches the machine off and on, as Alt+O does, which no byte can
+ * type: the settings' cartridges read in first (design.md §6 M13). */
+#define UART_POWER 0x1Fu
+
+static bool s_uart_menu, s_uart_power;
 
 /* The 32-column screen at $0400 as BASIC keeps it (test/host/guest3.c's
  * reading): the VDG's codes as ASCII, inverse as '#'. */
@@ -130,6 +135,10 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
         s_uart_menu = true;
         return;
     }
+    if (ch == UART_POWER) {
+        s_uart_power = true;
+        return;
+    }
     picocalc_event_t ev[COCO3_KEY_TEXT_EVENTS];
     unsigned n = keymap_picocalc_text((uint8_t)ch, ev);
     for (unsigned i = 0; i < n; i++) keymatrix_event(k, ev[i].state, ev[i].code);
@@ -140,11 +149,16 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
 }
 
 /* The machine switched off and on with a RAM and a CPU (design.md §6
- * M8): the ROMs and the cartridge as main.c loaded them, which are not
- * kept anywhere else once the guest runs (handoff_boot_done); RAM
- * cleared, and the drives' disks back in. */
+ * M8): the ROM as main.c loaded it, which is not kept anywhere else
+ * once the guest runs (handoff_boot_done), and the port's cartridges as
+ * core 1 last read them into the pool (g_boot.port, design.md §6 M13);
+ * RAM cleared, and the drives' disks back in. */
 void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
     coco3_reconfigure(m, ram_k, cpu);
+    coco3_config_t cfg = m->cfg;
+    carts_config(&g_boot.port, &cfg);
+    coco3_set_port(m, &cfg);
+    (void)carts_place(&g_boot.port, m);
     coco3_power_on(m);
     dskio_attach(m);
     g_ui.ram_k = m->cfg.ram_k;
@@ -237,13 +251,14 @@ static uint32_t park(coco3_t *m, uint8_t why, unsigned page, bool alt) {
 
 /* The keys that ask the emulator rather than the guest for something
  * (CoCo §14): the menu and pause park the guest; Alt+K is the reset
- * button; Alt+O switches it off and on, with the settings' RAM and CPU,
- * as the menu's Hard reset does; Alt+V steps the 640-wide view. Returns
+ * button; Alt+O switches it off and on, with the settings' RAM, CPU and
+ * cartridges, as the menu's Hard reset does, parked while core 1 reads
+ * the cartridges in; Alt+V steps the 640-wide view. Returns
  * the park, or PARK_NONE. */
 static uint8_t requests(keymatrix_t *k, coco3_t *m) {
     uint8_t why = PARK_NONE;
     if (k->power_request) {
-        g_ui.power = true;
+        why = PARK_POWER;   /* the cartridges read in first (core1.c) */
     } else if (k->reset_request) {
         coco3_reset(m);
         log_printf("  keys         : the reset button\n");
@@ -251,9 +266,9 @@ static uint8_t requests(keymatrix_t *k, coco3_t *m) {
     if (k->menu_request && k->menu_page == KM_PAGE_VIEW) {
         next_view("keys");
         g_ui.set.view = g_view;
-    } else if (k->menu_request) {
+    } else if (k->menu_request && why == PARK_NONE) {
         why = PARK_MENU;
-    } else if (k->pause_request) {
+    } else if (k->pause_request && why == PARK_NONE) {
         why = PARK_PAUSE;
     }
     if (k->shot_request) log_printf("  keys         : screenshots are not in this firmware\n");
@@ -381,6 +396,10 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         unsigned page = k->menu_page;
         bool alt = k->alt;
         uint8_t why = requests(k, m);
+        if (s_uart_power) {
+            s_uart_power = false;
+            if (why == PARK_NONE) why = PARK_POWER;
+        }
         if (s_uart_menu) {
             s_uart_menu = false;
             why = PARK_MENU;
@@ -403,7 +422,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                 coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
             }
             if (why != PARK_NONE)
-                log_printf("  park         : %s, %lu us\n", why == PARK_MENU ? "the menu" : "pause",
+                log_printf("  park         : %s, %lu us\n", why == PARK_MENU    ? "the menu"
+                                                         : why == PARK_POWER ? "the cartridges read"
+                                                                             : "pause",
                            (unsigned long)parked);
             window_start(&hb, m, late);
             /* The park is not this window's work: busy from here. */
@@ -416,6 +437,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
             sched_ticks = 0;
 #endif
         }
+
+        /* The board's time to a SmartWatch, as of this field (rtc.h). */
+        cart_clock_host(m, g_clock.secs);
 
         AT(AUDIO_AT_RUN);
         uint32_t t_run = time_us_32();

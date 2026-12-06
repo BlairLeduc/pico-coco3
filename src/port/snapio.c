@@ -1,5 +1,6 @@
-/* snapio.c — our save states on the card (snapio.h, design.md §6 M12).
- * pico-coco's, with this machine's media: the four drives. */
+/* snapio.c — our save states on the card (snapio.h, design.md §6 M12,
+ * M13). pico-coco's, with this machine's media: the four drives and the
+ * port's slots. */
 
 #include "snapio.h"
 
@@ -9,6 +10,7 @@
 #include "ff.h"
 #include "pico/stdlib.h"
 
+#include "carts.h"
 #include "core0.h"
 #include "dirlist.h"
 #include "dskio.h"
@@ -79,10 +81,15 @@ snap_status_t snapio_save(const coco3_t *m, unsigned slot, uint32_t *us, uint32_
         return SNAP_IO;
     }
 
-    /* The drives as they are, so that a load puts them back. */
+    /* The drives as they are, so that a load puts them back; and each
+     * slot's name as the settings write it (carts.h), so that a load into
+     * another port can fit this one. */
     memset(&s_media, 0, sizeof s_media);
     for (unsigned d = 0; d < SNAP_DRIVES; d++)
         snprintf(s_media.disk[d], sizeof s_media.disk[d], "%s", dskio_inserted(d));
+    for (unsigned i = 0; i < SNAP_SLOTS && i < COCO3_MPI_SLOTS; i++)
+        if (m->port.slot[i].kind != CART_NONE)
+            snprintf(s_media.cart[i], sizeof s_media.cart[i], "%s", g_boot.port.slot[i].name);
 
     snap_status_t st = SNAP_IO;
     if (f_open(&s_file, tmp, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
@@ -138,15 +145,59 @@ snap_status_t snapio_check(const coco3_t *m, unsigned slot, snap_info_t *info, b
     return st;
 }
 
+/* Whether a state's cartridge may be read: a bare name, or a path in
+ * the cartridges' folder, as the settings file names them (carts.h), and
+ * nothing that names a way out of it; as disk_allowed below. */
+static bool cart_allowed(const char *p) {
+    if (strstr(p, "..") || strchr(p, '\\')) return false;
+    return p[0] != '/' || dirlist_within(p, CARTS_DIR);
+}
+
 const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *st) {
+    static char why[41];
     *st = SNAP_OTHER_ROM;
     if (!info->rom_known) return "ITS ROM IS NOT THIS ONE";
-    /* The cartridge is the boot's: the controller is fitted whenever
-     * Disk BASIC is on the card (design.md §6 M7). */
+    /* The port, each slot by the kind the state has and a ROM's by the
+     * name its media carry, read into the pool here; snapshot_load checks
+     * each ROM's bytes by their SHA-1 once the machine is powered on
+     * (design.md §6 M13). */
     *st = SNAP_OTHER_MACHINE;
-    if (info->cart != m->port.slot.kind || info->cart_rom != m->port.slot.rom)
-        return info->cart == CART_RSDOS ? "IT NEEDS THE DISK CONTROLLER" : "IT HAD NO DISK CONTROLLER";
-    if (info->cart_rom && !info->cart_known) return "ITS CARTRIDGE IS NOT THIS ONE";
+    static port_media_t want;
+    memset(&want, 0, sizeof want);
+    want.mpi = info->mpi;
+    want.mpi_switch = info->mpi_switch;
+    for (unsigned i = 0; i < SNAP_SLOTS && i < COCO3_MPI_SLOTS; i++) {
+        const char *name = "";
+        switch (info->slot[i]) {
+        case CART_RSDOS:
+            if (!info->rsdos_known) return "ITS DISK BASIC IS NOT 1.1";
+            if (!g_boot.report.disk_found) return "IT NEEDS DISK BASIC 1.1";
+            name = CARTS_RSDOS;
+            break;
+        case CART_SMARTWATCH: name = CARTS_SMARTWATCH; break;
+        case CART_ROM:        name = s_media.cart[i]; break;
+        default:              break;
+        }
+        if (info->slot[i] == CART_ROM && (carts_kind(name) != CART_ROM || !cart_allowed(name)))
+            return "ITS CARTRIDGE IS UNNAMED";
+        snprintf(want.slot[i].name, sizeof want.slot[i].name, "%s", name);
+    }
+    /* Straight into the machine's pool, which the power-on registers; on
+     * a failure the running port's ROMs are read in again, as they were a
+     * moment ago. */
+    const char *disk = g_boot.report.disk_found ? g_boot.report.disk_name : "";
+    const char *err = carts_load(&want, disk);
+    for (unsigned i = 0; i < SNAP_SLOTS && i < COCO3_MPI_SLOTS; i++) {
+        cart_kind_t k = info->slot[i];
+        if ((k != CART_ROM && k != CART_RSDOS) || want.slot[i].len) continue;
+        (void)carts_load(&g_boot.port, disk);
+        if (k == CART_RSDOS) snprintf(why, sizeof why, "NO DISK BASIC ROM");
+        else snprintf(why, sizeof why, "NO %.24s", base(s_media.cart[i]));
+        log_core1("  snapshot     : its slot %u, %s: %s\n", i + 1u, s_media.cart[i][0] ?
+                  s_media.cart[i] : want.slot[i].name, err ? err : "?");
+        return why;
+    }
+    g_boot.port = want;
     core0_power_on(m, info->ram_k, info->cpu);
     *st = SNAP_OK;
     return NULL;

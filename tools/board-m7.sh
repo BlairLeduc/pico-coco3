@@ -59,4 +59,4 @@ type 'LOAD"PROG"\r'; type 'RUN\r'; screen 8
 
 wait "$logger" || true
 echo "board-m7.sh: $log"
-grep -aE 'firmware|cartridge|disk  |boot |perf ' "$log" || true
+grep -aE 'firmware|cartridge|disks? |boot |perf ' "$log" || true
