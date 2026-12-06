@@ -752,9 +752,11 @@ snap_status_t snapshot_load(coco3_t *m, snap_read_fn read, void *ctx) {
     if (r != SNAP_OK) return r;
 
     /* From here the machine changes. snapshot_check has read these same
-     * bytes and found them whole; a read failing now is the card going
-     * away between the passes, and leaves a machine that needs a power-on.
-     * A block the file leaves out is zero. */
+     * bytes and found them whole; a read failing now, or bytes that no
+     * longer pass the CRC, is the card failing between the passes, and
+     * leaves a machine that needs a power-on. The CRC is run over the RAM
+     * as it lands, before the state is put in. A block the file leaves
+     * out is zero. */
     unsigned n = blocks_of(m->cfg.ram_k);
     for (unsigned b = 0; b < n; b++) {
         uint8_t *p = m->ram + (size_t)b * COCO3_BANK_SIZE;
@@ -763,7 +765,9 @@ snap_status_t snapshot_load(coco3_t *m, snap_read_fn read, void *ctx) {
             continue;
         }
         if (!read(ctx, p, COCO3_BANK_SIZE)) return SNAP_TORN;
+        crc = snapshot_crc32(crc, p, COCO3_BANK_SIZE);
     }
+    if (crc != want) return SNAP_TORN;
     st_to(&s_state, m);
     coco3_restored(m);
     return SNAP_OK;

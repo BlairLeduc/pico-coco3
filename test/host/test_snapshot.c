@@ -529,6 +529,12 @@ static int test_refusals(void) {
     CHECK(mem_check(&snap, &h, NULL, NULL) == SNAP_IO, "-");
     CHECK(mem_load(&snap, &h) == SNAP_TORN, "-");
     RESET_FILE();
+    /* A byte of the RAM read otherwise by the second pass than by the
+     * first: the load runs the CRC again and does not put the state in. */
+    CHECK(mem_check(&snap, &h, NULL, NULL) == SNAP_OK, "-");
+    snap.buf[good_len - 10u] ^= 0x5Au;
+    CHECK(mem_load(&snap, &h) == SNAP_TORN, "a byte changed between the passes");
+    RESET_FILE();
     return 0;
 }
 

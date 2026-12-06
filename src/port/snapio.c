@@ -10,6 +10,7 @@
 #include "pico/stdlib.h"
 
 #include "core0.h"
+#include "dirlist.h"
 #include "dskio.h"
 #include "handoff.h"
 #include "kbd.h"
@@ -70,9 +71,13 @@ snap_status_t snapio_save(const coco3_t *m, unsigned slot, uint32_t *us, uint32_
 
     /* A save cut off between the unlink and the rename left only the
      * .NEW, which snapio_check takes as the slot: make it the slot before
-     * it is overwritten. */
+     * it is overwritten; if it cannot be, the save stops there, as
+     * FA_CREATE_ALWAYS would empty the only state the slot has. */
     static FILINFO fi;   /* 270 bytes with long names: not on the stack */
-    if (f_stat(dst, &fi) == FR_NO_FILE && f_stat(tmp, &fi) == FR_OK) (void)f_rename(tmp, dst);
+    if (f_stat(dst, &fi) == FR_NO_FILE && f_stat(tmp, &fi) == FR_OK && f_rename(tmp, dst) != FR_OK) {
+        *us = time_us_32() - t0;
+        return SNAP_IO;
+    }
 
     /* The drives as they are, so that a load puts them back. */
     memset(&s_media, 0, sizeof s_media);
@@ -147,15 +152,27 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
     return NULL;
 }
 
-/* The state's disks back in their drives, after the load: a drive whose
- * disk stays keeps the track the state had in hand asked for again
- * (wd_restored). A disk that has gone leaves its drive empty and does
- * not stop the load (EL §8.5). Every drive that changes is emptied
+/* Whether a state's disk may go into a drive: one in the disks' folder,
+ * as the menu and the settings file put them (dskio.h), and nothing that
+ * names a way out of it. Only this firmware writes a state, but a file
+ * on the card is not proof of that. */
+static bool disk_allowed(const char *p) {
+    return dirlist_within(p, DSKIO_DIR) && !strstr(p, "/..") && !strchr(p, '\\');
+}
+
+/* The state's disks back in their drives, after the load. A disk that
+ * has gone, or one outside the disks' folder, leaves its drive empty and
+ * does not stop the load (EL §8.5). Every drive that changes is emptied
  * before any is filled: a disk is in one drive at a time (dskio_insert),
  * so two disks swapped since the state would otherwise refuse the
- * first. */
+ * first. The track the state had in hand, asked for again by the load
+ * (wd_restored), is dropped by a change of disk in its drive, and asked
+ * for again once the state's disk is back in. */
 static void restore_media(coco3_t *m) {
-    if (!coco3_disk_fdc(m)) return;
+    wd1793_t *f = coco3_disk_fdc(m);
+    if (!f) return;
+    const bool had = f->req.get;
+    const uint8_t drive = f->req.drive, side = f->req.side, cyl = f->req.cyl;
     bool change[COCO3_DISK_DRIVES] = { false };
     for (unsigned d = 0; d < COCO3_DISK_DRIVES && d < SNAP_DRIVES; d++) {
         change[d] = strcmp(s_media.disk[d], dskio_inserted(d)) != 0;
@@ -163,11 +180,19 @@ static void restore_media(coco3_t *m) {
     }
     for (unsigned d = 0; d < COCO3_DISK_DRIVES && d < SNAP_DRIVES; d++) {
         if (!change[d] || !s_media.disk[d][0]) continue;
-        const char *why = dskio_insert(m, d, s_media.disk[d]);
+        const char *why = disk_allowed(s_media.disk[d]) ? dskio_insert(m, d, s_media.disk[d])
+                                                        : "OUTSIDE " DSKIO_DIR;
         if (why) {
             snprintf(s_said, sizeof s_said, " DISK %.18s MISSING", base(s_media.disk[d]));
             log_core1("  snapshot     : drive %u's %s: %s; the drive is empty\n", d, s_media.disk[d], why);
         }
+    }
+    if (had && !f->req.get && drive < COCO3_DISK_DRIVES && change[drive] &&
+        s_media.disk[drive][0] && strcmp(dskio_inserted(drive), s_media.disk[drive]) == 0) {
+        f->req.get = true;
+        f->req.drive = drive;
+        f->req.side = side;
+        f->req.cyl = cyl;
     }
 }
 
@@ -204,11 +229,14 @@ bool snapio_exists(unsigned slot, snap_info_t *info) {
     return true;
 }
 
+/* Deleted only if neither file is left: a .NEW left behind would be
+ * found again as the slot (snapio_check). */
 bool snapio_delete(unsigned slot) {
     char p[40];
     path(p, sizeof p, slot, "SAV");
     FRESULT a = f_unlink(p);
     path(p, sizeof p, slot, "NEW");
     FRESULT b = f_unlink(p);
-    return a == FR_OK || b == FR_OK;
+    bool gone_a = a == FR_OK || a == FR_NO_FILE, gone_b = b == FR_OK || b == FR_NO_FILE;
+    return gone_a && gone_b && (a == FR_OK || b == FR_OK);
 }
