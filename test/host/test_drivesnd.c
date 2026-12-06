@@ -288,6 +288,7 @@ static void machine_on(coco3_t *m) {
     s_rom[COCO3_ROM_SIZE - 1] = 0x00;
     coco3_config_t cfg;
     coco3_config_default(&cfg);
+    cfg.ram_k = 128;   /* s_ram is COCO3_RAM_SMALL */
     cfg.cart = CART_RSDOS;
     coco3_init(m, &cfg, s_ram[m - s_m]);
     coco3_load_rom(m, s_rom, sizeof s_rom);
