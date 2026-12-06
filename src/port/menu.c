@@ -1,7 +1,8 @@
 /* menu.c — the emulator's menu and pause (menu.h, design.md §6 M8).
  *
  * pico-coco's menu (CoCo §14, its docs/menus.txt) cut to this machine:
- * the main page's Disks and Setup, then its commands a row apart; Esc
+ * the main page's Disks, Snapshots and Setup, then its commands a row
+ * apart; Esc
  * goes back a page, or to the guest from the main page or from a page a
  * key opened. The Disks page is a folder of /coco/disks/ with a button
  * under it, Tab between them, and a drive chosen by Left and Right. Setup
@@ -32,6 +33,7 @@
 #include "pico_coco3_version.h"
 #include "sd.h"
 #include "settingsio.h"
+#include "snapio.h"
 #include "southbridge.h"
 #include "storage.h"
 
@@ -131,9 +133,9 @@ static void page_send(void) {
 
 /* ---- the menu's state ------------------------------------------------------ */
 
-enum { P_MAIN, P_DISKS, P_SETUP, P_ABOUT, P_HELP };
+enum { P_MAIN, P_DISKS, P_SNAPS, P_SETUP, P_ABOUT, P_HELP };
 
-enum { I_DISKS, I_SETUP, I_SOFT, I_HARD, I_SAVE, I_ABOUT, I_COUNT };
+enum { I_DISKS, I_SNAPS, I_SETUP, I_SOFT, I_HARD, I_SAVE, I_ABOUT, I_COUNT };
 #define MAIN_ROW(i) (ROW_TOP + (i) + ((i) >= I_SOFT))
 
 enum { D_CPU, D_RAM, D_VIEW, D_ARROWS, D_BACKLIGHT, D_VOLUME, D_SOUNDS, D_COUNT };
@@ -144,6 +146,12 @@ enum { K_LIST, K_EJECT };
 #define DISK_LIST_ROW (ROW_TOP + 3)
 #define DISK_ROWS     (ROW_STATUS - 3 - DISK_LIST_ROW)
 #define DISK_BUTTONS  (ROW_STATUS - 2)
+
+/* The Snapshots page: the slots, then a row of its buttons, chosen by
+ * Left and Right. Enter on Save over a state, or on Delete, asks again. */
+enum { N_SAVE, N_LOAD, N_DELETE, N_COUNT };
+#define SNAP_LIST_ROW (ROW_TOP + 2)
+#define SNAP_BUTTONS  (SNAP_LIST_ROW + (int)SNAPIO_SLOTS + 1)
 
 /* The arrows' choices, in the Setup row's order: the left stick's two,
  * the keys, the right's two (CoCo §11.4). */
@@ -161,6 +169,14 @@ static struct {
     int       battery;  /* the southbridge's byte, or -1 unread           */
     unsigned  backlight;   /* the register's value, 16-240, 0 unread      */
 
+    /* Snapshots: the slot and button chosen, kept between openings in
+     * s_slot; what each slot holds; and an Enter waiting to be pressed
+     * again. */
+    int       button;
+    bool      used[SNAPIO_SLOTS];
+    snap_info_t held[SNAPIO_SLOTS];
+    bool      confirm;
+
     /* Disks. */
     unsigned  drive;
     int       focus;
@@ -169,6 +185,7 @@ static struct {
 } s;
 
 static dirlist_t s_list;
+static unsigned  s_slot;
 
 static void say(const char *fmt, const char *arg) {
     snprintf(s.status, sizeof s.status, fmt, arg);
@@ -229,7 +246,7 @@ static void draw_frame(const char *title, const char *keys) {
 
 static void draw_main(void) {
     static const char *const label[I_COUNT] = {
-        "Disks...", "Setup...", "Soft reset", "Hard reset", "Save settings", "About...",
+        "Disks...", "Snapshots...", "Setup...", "Soft reset", "Hard reset", "Save settings", "About...",
     };
     draw_frame("PICO-COCO3", "Arrows  Enter  Esc back");
     for (int i = 0; i < I_COUNT; i++) {
@@ -332,6 +349,39 @@ static void draw_disks(void) {
     if (!coco3_disk_fdc(s.m)) put(DISK_BUTTONS, 10, "No disk controller fitted.", false);
 }
 
+/* A machine as the page names it: "2 MB HD6309". */
+static void machine_name(char *out, size_t n, unsigned ram_k, coco3_cpu_t cpu) {
+    if (ram_k >= 1024u) snprintf(out, n, "%u MB %s", ram_k / 1024u, cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E");
+    else snprintf(out, n, "%u KB %s", ram_k, cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E");
+}
+
+static void draw_snaps(void) {
+    static const char *const button[N_COUNT] = { "[Save]", "[Load]", "[Delete]" };
+    draw_frame("PICO-COCO3: SNAPSHOTS", "Up Down slot  < > button  Enter  Esc");
+    for (unsigned i = 0; i < SNAPIO_SLOTS; i++) {
+        char l[COLS + 1], what[COLS + 1];
+        const snap_info_t *in = &s.held[i];
+        if (!s.used[i]) {
+            snprintf(what, sizeof what, "%s", s.card ? "(empty)" : "");
+        } else if (!in->ram_k) {
+            snprintf(what, sizeof what, "(not readable)");
+        } else {
+            char mc[24];
+            machine_name(mc, sizeof mc, in->ram_k, in->cpu);
+            snprintf(what, sizeof what, "%s%s, %lu KB", mc, in->cart == CART_RSDOS ? " +DISK" : "",
+                     (unsigned long)in->blocks * 8u);
+        }
+        snprintf(l, sizeof l, " Slot %u  %-31.31s", i + 1u, what);
+        put(SNAP_LIST_ROW + (int)i, 0, l, i == s_slot);
+    }
+    int col = 1;
+    for (int b = 0; b < N_COUNT; b++) {
+        put(SNAP_BUTTONS, col, button[b], b == s.button);
+        col += (int)strlen(button[b]) + 2;
+    }
+    if (!s.card) put(SNAP_BUTTONS + 2, 1, "No card.", false);
+}
+
 static void draw_about(void) {
     char l[COLS + 1];
     int r = ROW_TOP;
@@ -372,7 +422,8 @@ static void draw_help(void) {
         "Alt+V   the 640-wide view",
         "F1 F2   the CoCo 3's own keys",
         "F3      Disks",
-        "F4 F5   Setup",
+        "F4      Snapshots",
+        "F5      Setup",
         "F10     About",
         "Ctrl    CTRL",
         "Alt+arrows, Alt+0, Alt+@",
@@ -386,6 +437,7 @@ static void draw_help(void) {
 static void draw(void) {
     switch (s.page) {
     case P_DISKS: draw_disks(); break;
+    case P_SNAPS: draw_snaps(); break;
     case P_SETUP: draw_setup(); break;
     case P_ABOUT: draw_about(); break;
     case P_HELP:  draw_help(); break;
@@ -511,6 +563,139 @@ static void key_disks(uint8_t c) {
     insert(path);
 }
 
+/* ---- Snapshots ---------------------------------------------------------------- */
+
+/* The chosen slot's number as text, for say(). */
+static const char *slot_name(void) {
+    static char n[2];
+    n[0] = (char)('1' + s_slot);
+    return n;
+}
+
+static void snaps_scan(void) {
+    for (unsigned i = 0; i < SNAPIO_SLOTS; i++)
+        s.used[i] = s.card && snapio_exists(i, &s.held[i]);
+}
+
+static void open_snaps(void) {
+    s.page = P_SNAPS;
+    s.button = N_LOAD;
+    s.confirm = false;
+    snaps_scan();
+    unsigned used = 0;
+    for (unsigned i = 0; i < SNAPIO_SLOTS; i++) used += s.used[i];
+    log_core1("  snapshot     : page open, slot %u, %u of %u slots in use\n", s_slot + 1u, used,
+              SNAPIO_SLOTS);
+}
+
+static void snap_save(void) {
+    say(" Saving slot %s...", slot_name());
+    draw();
+    uint32_t us, bytes;
+    snap_status_t st = snapio_save(s.m, s_slot, &us, &bytes);
+    log_core1("  snapshot     : save slot %u: %s, %lu bytes, %lu us\n", s_slot + 1u,
+              snapshot_status_str(st), (unsigned long)bytes, (unsigned long)us);
+    snaps_scan();
+    if (st != SNAP_OK) {
+        say(" Not saved: %.28s", snapshot_status_str(st));
+        return;
+    }
+    char t[COLS + 1];
+    snprintf(t, sizeof t, " Saved slot %u, %lu KB in %lu.%lu s", s_slot + 1u,
+             (unsigned long)(bytes / 1024u), (unsigned long)(us / 1000000u),
+             (unsigned long)(us / 100000u % 10u));
+    say("%s", t);
+}
+
+/* The slot's state into the machine, powering on as its machine first if
+ * it is another RAM or CPU (snapio.h). A load that fails once the
+ * machine has changed, its power-on or a second pass cut short, leaves
+ * the machine to be powered on again as it is configured. Loaded, the
+ * menu closes on the guest. */
+static void snap_load(void) {
+    uint32_t t0 = time_us_32();
+    say(" Loading slot %s...", slot_name());
+    draw();
+    snap_info_t in;
+    bool recovered = false, changed = false;
+    snap_status_t st = snapio_check(s.m, s_slot, &in, &recovered);
+    if (snapshot_other_machine(st)) {
+        char mc[24];
+        machine_name(mc, sizeof mc, in.ram_k, in.cpu);
+        const char *why = snapio_power_on(s.m, &in, &st);
+        if (why) {
+            log_core1("  snapshot     : slot %u: %s; not loaded\n", s_slot + 1u, why);
+            say(" Not loaded: %.27s", why);
+            return;
+        }
+        log_core1("  snapshot     : slot %u is the %s's; powered on as it\n", s_slot + 1u, mc);
+        changed = true;
+    }
+    if (st == SNAP_OK) {
+        bool torn = false;
+        st = snapio_load(s.m, &torn);
+        changed = st != SNAP_OK && (changed || torn);
+    }
+    log_core1("  snapshot     : load slot %u: %s%s, %lu us\n", s_slot + 1u, snapshot_status_str(st),
+              recovered ? " (from its .NEW)" : "", (unsigned long)(time_us_32() - t0));
+    if (st == SNAP_OK) {
+        if (snapio_said()[0]) log_core1("  snapshot     :%s\n", snapio_said());
+        s.done = true;
+        return;
+    }
+    if (changed) {
+        log_core1("  snapshot     : failed after the machine had changed; powering on again\n");
+        g_ui.power = true;
+        s.done = true;
+        return;
+    }
+    say(" Not loaded: %.27s", st == SNAP_IO && !s.used[s_slot] ? "the slot is empty"
+                                                                : snapshot_status_str(st));
+}
+
+static void key_snaps(uint8_t c) {
+    switch (c) {
+    case PICOCALC_KEY_ESC:   s.page = P_MAIN; return;
+    case PICOCALC_KEY_UP:    s_slot = (s_slot + SNAPIO_SLOTS - 1u) % SNAPIO_SLOTS; break;
+    case PICOCALC_KEY_DOWN:  s_slot = (s_slot + 1u) % SNAPIO_SLOTS; break;
+    case PICOCALC_KEY_LEFT:  s.button = (s.button + N_COUNT - 1) % N_COUNT; break;
+    case PICOCALC_KEY_RIGHT:
+    case PICOCALC_KEY_TAB:   s.button = (s.button + 1) % N_COUNT; break;
+    case PICOCALC_KEY_ENTER: {
+        if (!s.card) {
+            say(" No card.", "");
+            return;
+        }
+        bool again = s.confirm;
+        s.confirm = false;
+        if (s.button == N_LOAD) {
+            snap_load();
+        } else if (s.button == N_SAVE) {
+            if (s.used[s_slot] && !again) {
+                s.confirm = true;
+                say(" Enter again to save over slot %s", slot_name());
+                return;
+            }
+            snap_save();
+        } else if (s.used[s_slot]) {
+            if (!again) {
+                s.confirm = true;
+                say(" Enter again to delete slot %s", slot_name());
+                return;
+            }
+            bool ok = snapio_delete(s_slot);
+            snaps_scan();
+            say(ok ? " Slot %s deleted" : " Slot %s not deleted", slot_name());
+        }
+        return;
+    }
+    default:
+        return;
+    }
+    s.confirm = false;
+    s.status[0] = 0;
+}
+
 /* ---- Setup ------------------------------------------------------------------- */
 
 static void set_backlight(int dir) {
@@ -588,6 +773,7 @@ static void open_item(void) {
     s.status[0] = 0;
     switch (s.item) {
     case I_DISKS: open_disks(); break;
+    case I_SNAPS: open_snaps(); break;
     case I_SETUP: s.page = P_SETUP; break;
     case I_SOFT:  g_ui.reset = true; s.done = true; break;
     case I_HARD:  g_ui.power = true; s.done = true; break;
@@ -617,6 +803,7 @@ static void keys(void) {
         switch (s.page) {
         case P_SETUP: key_setup(c); break;
         case P_DISKS: key_disks(c); break;
+        case P_SNAPS: key_snaps(c); break;
         case P_ABOUT:
         case P_HELP:
             if (c == PICOCALC_KEY_ESC || c == PICOCALC_KEY_ENTER) s.page = P_MAIN;
@@ -650,6 +837,7 @@ void menu_run(coco3_t *m, unsigned page, bool alt) {
     s.direct = page != KM_PAGE_MAIN;
     switch (page) {
     case KM_PAGE_DISC:    s.item = I_DISKS; open_disks(); break;
+    case KM_PAGE_SNAPSHOT: s.item = I_SNAPS; open_snaps(); break;
     case KM_PAGE_SETUP:
     case KM_PAGE_MACHINE: s.item = I_SETUP; s.page = P_SETUP; break;
     case KM_PAGE_ABOUT:   s.item = I_ABOUT; s.page = P_ABOUT; break;
