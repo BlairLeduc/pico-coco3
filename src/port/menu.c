@@ -443,7 +443,8 @@ static void insert(const char *path) {
     const char *why = dskio_insert(s.m, s.drive, path);
     if (why) {
         say(" %.38s", why);
-        g_ui.set.boot_disk[s.drive][0] = 0;
+        /* The drive is empty, or still holds the disk it had (dskio.h). */
+        settings_card_name(DSKIO_DIR, dskio_inserted(s.drive), g_ui.set.boot_disk[s.drive]);
         return;
     }
     settings_card_name(DSKIO_DIR, path ? path : "", g_ui.set.boot_disk[s.drive]);

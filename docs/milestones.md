@@ -4,6 +4,95 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M10: the disks in PSRAM
+
+On branch `claude/m10-disk-cache`, 2026-12-05 (`design.md` §6 M10),
+from M9's branch while M9's pull request was open. **Checked on the host
+and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/core/dskimg.c`: a disk image held whole in memory, the file's
+  bytes as on the card. A track is built from it, and a written track
+  taken back into it, by the rules `dskio.c` followed on the card: a
+  write past the end grows it with zeros between, and the second side
+  of a one-sided image makes it two-sided. What a write changed is kept
+  a side of a track at a time, and the header apart, until it is put
+  back.
+- `src/port/dskio.c`: each image read whole into a slot of the PSRAM
+  when it goes in, the slots after the room M11's 2 MB will take
+  (`0x200000`, four of 724 KB), reached only through the uncached alias
+  (`BOARD_PSRAM_NOCACHE`). Core 0 serves the controller's request itself,
+  between fields, from the slot; the card is no longer read for a track.
+  Core 1 puts the changes back on the card once the drives have been
+  quiet for 0.5 s, four sides of a track a turn of its loop, all of them
+  when the menu opens or the disk comes out. A spinlock that leaves
+  interrupts on covers what both cores touch: core 0 taking a written
+  track into an image, and core 1 copying a piece of one out. A piece is
+  cleaned before it goes, so a write meanwhile marks it again. Without the
+  PSRAM no disk goes in ("NO PSRAM"), in the 128 KB build as in the 512.
+- The core 1 handoff for tracks (`g_disk`) is gone. The heartbeat's disk
+  line now counts the tracks core 0 served and the wall time they took,
+  and the pieces put back, still to go and failed.
+
+**Checked on the host, 2026-12-05**, on the owner's Mac: all
+twenty-seven tests pass. `test_dskimg` reads and writes tracks, grows an
+image past its end, keeps a track with ten of eighteen sectors, loses
+one with none, makes a DSK and an OS-9 image two-sided, and puts every
+change back into a model of the card's file, written from the file's
+end as `dskio.c` writes it, which must then equal the image byte for
+byte. The slot is filled with junk first, as a slot holds what the last
+image left. Planted, one at a time, each caught: no zeros between the
+old end and a write past it; a one-sided image widened from the first
+track rather than the last; the second side's zeros cut to half; the
+header never put back; and a piece marked twice counted twice.
+
+**Checked on the board, 2026-12-05**, the owner's Plus 2 W through the
+Debug Probe, the UART0 build at `b535125` plus this branch's tree.
+Logs in `out/m9/` and `out/m7/` (gitignored).
+
+- `tools/board-m9.sh`, M9's workloads, first with core 1 serving from
+  the PSRAM (`os9-20261205-201848.log`): a track took at most 1.1 ms to
+  serve, but core 0 waited 8.5 ms a track on average, for core 1 to
+  finish a present, a keyboard poll or a piece put back. DCHECK ran at
+  rt 0.943-0.968. So core 0 now serves its own tracks.
+- Then with core 0 serving (`os9-20261205-203622.log`, the record):
+  each of 398 requests served in 0.4-1.6 ms (37 us for track 64, past
+  the image's end, built unformatted). A disk read into the PSRAM in 150 ms
+  (M7TEST.DSK, 161,280 bytes) and 334 ms (the 6809's boot disk, 368,640
+  bytes), about 1.1 MB/s. NitrOS-9 writes to its boot disk (track
+  0, side 1 of track 38 and track 39, 45 tracks written in all), and
+  each change went back in 21-26 ms a piece, 0.5 s after the drive went
+  quiet. No track failed and no write was lost.
+
+  | Workload | MC6809E | HD6309 | M9 |
+  |---|---|---|---|
+  | Shell+ idle, core 0 busy | 22.0 % | 22.2 % | 22.2-25.7 % |
+  | DISASM to the window | 22.2-40.5 % | 22.4-50.7 % | 38.2-51.0 % |
+  | SLEEPs and loads | 22.0-33.4 % | 22.2-32.3 % | 23.3-33.8 % |
+  | DCHECK `/d0` | 25.7-38.4 % | 26.1-41.9 % | 35.0-49.8 % |
+  | DCHECK, the lowest rt | 0.986 | 0.979 | 0.76 |
+
+  M9's busy figures under DCHECK counted the wait for the card as core
+  0's work; these do not, as there is no wait.
+- **The sound still underruns under DCHECK**, 869-3,867 samples in most
+  of its heartbeats. Each gap is reported "in the field": the guest's own
+  fields running 14-28 ms of wall, three or four in a row, where 16.7 ms
+  is the budget. M9's log shows the same gaps before any track was
+  served. So it is core 0's speed at 1.79 MHz while NitrOS-9 works, and
+  not the disk; not looked into.
+- `tools/board-m7.sh` (`20261205-205206.log`): DSKINI of M7TEST.DSK, two
+  programs SAVEd, then the board reset over SWD. DIR then listed both
+  programs, read back from the card, so the changes reached it before
+  the reset. The 35 sides of DSKINI's tracks went back a piece at a time
+  as it formatted. The RUN typed after each LOAD lost its first keys, as
+  in M7: keys typed while LOAD reads are lost, as on a real CoCo.
+
+**Not checked:** a power cut with changes still to go back (they are
+lost, by design, up to 0.5 s after the drive goes quiet and as long as
+the put-back takes); the card taken out mid-session (the put-back is
+tried again every 5 s); an image made two-sided on the board; the
+HD6309 writing a disk other than by DCHECK; the 128 KB control build on
+the board; disks in drives 1-3 on the board.
+
 ## M9: NitrOS-9 Level 2
 
 On branch `claude/m9-nitros9`, 2026-12-05 (`design.md` §6 M9).

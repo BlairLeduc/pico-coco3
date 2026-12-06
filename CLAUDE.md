@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M9, NitrOS-9 Level 2, 2026-12-05**
+**Status: M10, the disks in PSRAM, 2026-12-05**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -35,7 +35,10 @@ bus on the speaker (core 0 paced on the audio queue), `/coco/coco3.ini`
 and the menu (Alt+M), which chooses the RAM, the CPU and the disks.
 M9 boots NitrOS-9 3.3.0's Level 2 disks on both CPUs, with no change to
 the machine (`test_os9`; `tools/fetch-os9.sh` fetches the disks), core 0
-at most 51 % busy on the board. Guest facts in `design.md` are from
+at most 51 % busy on the board. M10 holds each disk image whole in the
+PSRAM past the cache (`src/core/dskimg.c`), core 0 serving the tracks
+itself and core 1 putting the changes back on the card once the drives
+are quiet. Guest facts in `design.md` are from
 memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in

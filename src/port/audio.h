@@ -61,7 +61,7 @@ void audio_stats(audio_stats_t *st, bool reset_low_water);
  * first runs dry. */
 enum {
     AUDIO_AT_LOOP, AUDIO_AT_KEYS, AUDIO_AT_RUN, AUDIO_AT_DRAIN, AUDIO_AT_PUSH, AUDIO_AT_PARK,
-    AUDIO_AT_PARKED, AUDIO_AT_APPLY, AUDIO_AT_LOG, AUDIO_AT_COUNT
+    AUDIO_AT_PARKED, AUDIO_AT_APPLY, AUDIO_AT_LOG, AUDIO_AT_DISK, AUDIO_AT_COUNT
 };
 void audio_at(uint32_t at);
 

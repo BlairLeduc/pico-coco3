@@ -31,6 +31,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/wd1793.c
     src/core/mfmdisk.c
     src/core/jvc.c
+    src/core/dskimg.c
     src/core/pcm.c
     src/core/drivesnd.c
     src/core/settings.c

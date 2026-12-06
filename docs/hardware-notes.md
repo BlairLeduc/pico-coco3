@@ -1858,6 +1858,16 @@ reads at about 0.85–0.93 MB/s and writes at about 0.23–0.38 MB/s, on top
 of the ~10 ms an open costs (above): a quarter-second write is ordinary,
 and holds up everything that waits for the card.
 
+Measured on a Plus 2 W at 300 MHz, 2026-12-05, an emulator's disk
+images: a 368,640-byte file read in 4,096-byte pieces, each copied on into
+PSRAM through the uncached alias (§9.3), took **334 ms** with the stat and
+the open (161,280 bytes: 150 ms), about 1.1 MB/s. Putting one 4,608-byte
+piece back into the middle of an existing file, the volume mounted, the
+file opened, sought, written, closed and the volume unmounted each time,
+took **21–26 ms**; three pieces in one opening, 50 ms. So a whole image
+held in PSRAM and served from there costs a fraction of a second when it
+goes in, against ~25 ms a track read from the card each time it is wanted.
+
 Three more things from the same driver on the same board:
 
 - **Bound every wait below the southbridge's 2.5 s watchdog** (§6.1) when one

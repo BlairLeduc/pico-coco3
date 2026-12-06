@@ -192,21 +192,11 @@ void core1_main(void) {
             if (us > g_c1.max_us) g_c1.max_us = us;
         }
 
-        /* A track for the controller, with core 0 waiting (handoff.h). */
-        if (g_disk.pending) {
-            __dmb();
-            uint32_t us = 0;
-            bool ok = dskio_serve((coco3_t *)g_disk.m, &us);
-            g_disk.serves++;
-            if (!ok) g_disk.failed++;
-            g_disk.last_us = us;
-            if (us > g_disk.max_us) g_disk.max_us = us;
-            g_disk.ok = ok;
-            __dmb();
-            g_disk.pending = false;
-        }
-
         serve_park();
+        /* The disks' changes back to the card once the drives are quiet
+         * (dskio.h). After serve_park, on the same core: never while the
+         * menu, which serve_park runs, has the card. */
+        dskio_idle();
         log_pump();
 
         /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md
