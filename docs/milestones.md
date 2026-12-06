@@ -82,12 +82,11 @@ SLEEPs at 56k; `board-m9.sh` is the 512 KB control.
   512 KB, and the HD6309's rt fell to 0.908 there, but its SLEEPs take
   56k each, so it is not the same work.
 - In 1 MB NitrOS-9 works, as the owner checked by hand on the same
-  board, 2026-12-06; no log or figures were kept.
+  board, 2026-12-06: MFREE 928k, as on the host. No log was kept.
 
 **Not checked:** a program other than NitrOS-9 that uses more than 512
 KB, or the picture shown from above 512 KB, on the board (both on the
-host only); 1 MB on the board past the owner's check by hand, with no
-MFREE or load logged; the extension's behaviour on any real board,
+host only); core 0's load in 1 MB, not logged; the extension's behaviour on any real board,
 whose designs differ (`design.md` §7); the sound's underruns against
 M10's, not counted.
 
