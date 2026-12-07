@@ -50,33 +50,39 @@ const uint8_t *guest3_find_rom(const char **dir) {
     return found ? img : NULL;
 }
 
-const uint8_t *guest3_find_disk_rom(void) {
-    static uint8_t img[COCO3_DISK_ROM_SIZE];
-    static bool found;
-    if (found) return img;
+const uint8_t *guest3_find_image(cart_img_t id) {
+    static uint8_t img[CART_IMGS][COCO3_CART_SIZE];
+    static bool found[CART_IMGS];
+    if (id >= CART_IMGS) return NULL;
+    if (found[id]) return img[id];
     const char *where;
     (void)guest3_find_rom(&where);
     DIR *dp = opendir(where);
     if (!dp) return NULL;
     struct dirent *e;
-    while (!found && (e = readdir(dp)) != NULL) {
+    uint32_t size = cart_images[id].size;
+    while (!found[id] && (e = readdir(dp)) != NULL) {
         char path[2048];
         snprintf(path, sizeof path, "%s/%s", where, e->d_name);
         FILE *f = fopen(path, "rb");
         if (!f) continue;
-        uint8_t buf[COCO3_DISK_ROM_SIZE + 1];
+        static uint8_t buf[COCO3_CART_SIZE + 1];
         size_t n = fread(buf, 1, sizeof buf, f);
         fclose(f);
         uint8_t h[SHA1_DIGEST_LEN];
-        if (n != COCO3_DISK_ROM_SIZE) continue;
+        if (n != size) continue;
         sha1(buf, n, h);
-        if (!memcmp(h, coco3_disk_rom_sha1, sizeof h)) {
-            memcpy(img, buf, n);
-            found = true;
+        if (cart_image_of(h, n) == id) {
+            memcpy(img[id], buf, n);
+            found[id] = true;
         }
     }
     closedir(dp);
-    return found ? img : NULL;
+    return found[id] ? img[id] : NULL;
+}
+
+const uint8_t *guest3_find_disk_rom(void) {
+    return guest3_find_image(CART_IMG_DISK);
 }
 
 static void build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom,
@@ -160,6 +166,14 @@ void guest3_type(guest3_t *g, const char *s) {
         if (!settle(g, 100)) fprintf(stderr, "guest3_type: 0x%02X still held after 100 fields\n", ch);
     }
     guest3_fields(g, 10);
+}
+
+void guest3_press(guest3_t *g, uint8_t code, bool shift) {
+    if (shift) keymatrix_event(&g->k, KEY_EV_PRESSED, PICOCALC_KEY_SHIFT_L);
+    keymatrix_event(&g->k, KEY_EV_PRESSED, code);
+    keymatrix_event(&g->k, KEY_EV_RELEASED, code);
+    if (shift) keymatrix_event(&g->k, KEY_EV_RELEASED, PICOCALC_KEY_SHIFT_L);
+    if (!settle(g, 100)) fprintf(stderr, "guest3_press: 0x%02X still held after 100 fields\n", code);
 }
 
 int guest3_find_row(const coco3_t *m, const char *s, int from) {

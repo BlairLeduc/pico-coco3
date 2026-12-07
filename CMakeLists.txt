@@ -28,6 +28,11 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/sha1.c
     src/core/cart.c
     src/core/smartwatch.c
+    src/core/acia6551.c
+    src/core/ay8912.c
+    src/core/sp0256.c
+    src/core/tms7000.c
+    src/core/ssc.c
     src/core/rsdos.c
     src/core/wd1793.c
     src/core/mfmdisk.c
@@ -274,6 +279,8 @@ else()
         src/port/snapio.c
         src/port/carts.c
         src/port/rtc.c
+        src/port/piouart.c
+        src/port/serial.c
     )
     pico_coco3_firmware(pico-coco3)
     target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_DS3231=${PICO_COCO3_DS3231_ON})
@@ -295,13 +302,30 @@ else()
     else()
         target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_AUDIO=0)
     endif()
+    # The RS-232 pak has UART0 on GP0/GP1 in every build (design.md §6
+    # M14). The UART0 development build's log, which shared it on GP2/GP3,
+    # moves to a PIO UART on the same pins (piouart.h); the bench, which
+    # has no pak, keeps stdio's UART.
+    if (PICO_COCO3_UART AND PICO_COCO3_UART_PORT STREQUAL "0")
+        set(PICO_COCO3_LOG_PIO_ON 1)
+        pico_enable_stdio_uart(pico-coco3 0)
+    else()
+        set(PICO_COCO3_LOG_PIO_ON 0)
+    endif()
+    pico_generate_pio_header(pico-coco3 ${CMAKE_CURRENT_SOURCE_DIR}/src/port/piouart.pio)
+    target_compile_definitions(pico-coco3 PRIVATE
+        PICO_COCO3_LOG_PIO=${PICO_COCO3_LOG_PIO_ON}
+        PICO_COCO3_LOG_TX=${PICO_COCO3_UART_TX}
+        PICO_COCO3_LOG_RX=${PICO_COCO3_UART_RX})
     target_link_libraries(pico-coco3
         pico_coco3_fatfs
         pico_multicore
         hardware_dma
+        hardware_pio
         hardware_pwm
         hardware_i2c
         hardware_spi
+        hardware_uart
     )
 
     # The M2 bench: the 6809 alone, timed on the basic and mix workloads

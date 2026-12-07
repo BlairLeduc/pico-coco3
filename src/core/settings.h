@@ -17,18 +17,22 @@
  *   disk_sounds = on | off         the drives' steps and motor heard
  *   boot_disk   = <file>           a disk in /coco/disks/ put in drive 0;
  *   boot_disk1 .. boot_disk3       and in drives 1 to 3
- *   cart        = <file> | rsdos | smartwatch | mpi
+ *   cart        = <file> | rsdos | smartwatch | ssc | orch90 | rs232 | mpi
  *                                  a ROM cartridge in /coco/carts/, the
  *                                  RS-DOS controller with Disk BASIC
- *                                  (rsdos.h), the SmartWatch alone, a
+ *                                  (rsdos.h), the SmartWatch alone, the
+ *                                  Speech/Sound Cartridge, the
+ *                                  Orchestra-90, the Deluxe RS-232
+ *                                  Program Pak (design.md §6 M14), a
  *                                  Multi-Pak, or none (left empty);
  *                                  rsdos by default, taken out when
  *                                  the card has no Disk BASIC
- *   slot1 .. slot4 = <file> | rsdos | smartwatch
- *                                  the Multi-Pak's slots (cart.h): a ROM
- *                                  cartridge, the RS-DOS controller, the
- *                                  SmartWatch (smartwatch.h), or empty
+ *   slot1 .. slot4 = <file> | rsdos | smartwatch | ssc | orch90 | rs232
+ *                                  the Multi-Pak's slots (cart.h): any
+ *                                  of the above but a Multi-Pak, or empty
  *   mpi_switch  = 1-4              its front switch: the slot it starts
+ *   stereo      = on | off         an Orchestra-90's DACs each to its
+ *                                  own ear, or the mono to both
  *
  * The keys, the values and the file's name are pico-coco's where the
  * machines share them, so the two emulators read a card alike; a file
@@ -74,6 +78,7 @@ typedef struct {
     char        cart[COCO3_PATH_MAX];
     char        slot[COCO3_MPI_SLOTS][COCO3_PATH_MAX];
     unsigned    mpi_switch;  /* 1-4                                       */
+    bool        stereo;      /* an Orchestra-90 in stereo (pcm.h)         */
 } settings_t;
 
 void settings_default(settings_t *s);

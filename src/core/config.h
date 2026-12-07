@@ -183,6 +183,11 @@
  * doubled the pool (design.md §6 M13). */
 #define COCO3_CART_SIZE      0x8000u
 #define COCO3_CART_POOL      0x8000u
+/* The Deluxe RS-232 Program Pak's two rings, to the line and from it
+ * (acia6551.h): a power of two, and more than a field's characters at
+ * the 6551's 19,200 baud, 32, which the port moves a field at a time
+ * (CoCo §12.11). */
+#define COCO3_SERIAL_RING    256u
 #define COCO3_MPI_SLOTS          4u
 
 /* ---- Disks: the RS-DOS controller (CoCo §12.4), as pico-coco's -------- */

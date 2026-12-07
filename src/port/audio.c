@@ -238,18 +238,38 @@ static inline uint32_t queued_word(int16_t s) {
     return pwmshape_pack(v, v);
 }
 
-void audio_push(const int16_t *pcm, size_t n) {
+/* A stereo pair likewise, left on GP26, channel A, the low half; right
+ * on GP27, B, the high. */
+static inline uint32_t queued_pair(int16_t l, int16_t r) {
+    if (s_muted) return 0;
+    return pwmshape_pack(pwmshape_in(l, s_volume), pwmshape_in(r, s_volume));
+}
+
+/* n words into the queue, word(i) each. */
+static inline void push_words(size_t n, uint32_t (*word)(const int16_t *, size_t),
+                              const int16_t *pcm) {
     uint32_t head = s_head;
     for (size_t i = 0; i < n; i++) {
         /* Full: wait for the next refill. This is the throttle (EL §6.3).
          * The DMA IRQ is on this core, so it is also what wakes us. */
         while (head - s_tail >= COCO3_PCM_QUEUE_LEN) __wfi();
-        s_queue[head & (COCO3_PCM_QUEUE_LEN - 1u)] = queued_word(pcm[i]);
+        s_queue[head & (COCO3_PCM_QUEUE_LEN - 1u)] = word(pcm, i);
         __compiler_memory_barrier();
         s_head = ++head;
         if (!s_started && head - s_tail >= COCO3_PCM_QUEUE_START) s_started = true;
     }
     s_pushed_us = time_us_32();
+}
+
+static uint32_t mono_at(const int16_t *pcm, size_t i) { return queued_word(pcm[i]); }
+static uint32_t pair_at(const int16_t *lr, size_t i) { return queued_pair(lr[2 * i], lr[2 * i + 1]); }
+
+void audio_push(const int16_t *pcm, size_t n) {
+    push_words(n, mono_at, pcm);
+}
+
+void audio_push_stereo(const int16_t *lr, size_t n) {
+    push_words(n, pair_at, lr);
 }
 
 void audio_at(uint32_t at) {

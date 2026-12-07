@@ -143,3 +143,20 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## PIO UART programs — Raspberry Pi pico-examples
+
+`src/port/piouart.pio`, the development log's UART on PIO in the UART0
+build (`docs/design.md` §6 M14), is adapted from the `uart_tx` and
+`uart_rx_mini` programs of Raspberry Pi's pico-examples (`pio/uart_tx`
+and `pio/uart_rx`): the same instructions, renamed, with comments of our
+own; the C that loads them is our own. Copied from pico-coco.
+
+> Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+> SPDX-License-Identifier: BSD-3-Clause
+
+The BSD-3-Clause licence's conditions: redistributions of source keep
+the copyright notice, the conditions and the disclaimer; redistributions
+in binary form reproduce them in the documentation; and neither the
+holder's name nor its contributors' may endorse derived products without
+permission. The software is provided as is, without warranty.

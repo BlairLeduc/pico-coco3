@@ -1,4 +1,4 @@
-/* cart.h — what plugs into the cartridge port (design.md §6 M7, M13),
+/* cart.h — what plugs into the cartridge port (design.md §6 M7, M13, M14),
  * pico-coco's cart.h (CoCo §12.8) with the CoCo 3's lines.
  *
  * The machine sees the port only through this: coco3.c calls the
@@ -20,7 +20,8 @@
  *         itself: the Multi-Pak's register
  * and the lines it drives:
  *   CART  PIA1 CB1 and the GIME's EI0 (XRoar's coco3.c, cart_firq); a
- *         ROM's is tied to the Q clock (CoCo §12.2), an edge every cycle
+ *         ROM's is tied to the Q clock (CoCo §12.2), an edge every cycle;
+ *         the RS-232 pak's is its 6551's /IRQ
  *   NMI, HALT  onto the CPU
  *
  * The port is four slots. Without a Multi-Pak only slot 0 is used, and
@@ -34,8 +35,7 @@
  *   CART          from the CTS slot only;  NMI and HALT from any slot
  *   RESET         to every slot; both fields set to the switch's slot
  *
- * The kinds a slot holds, numbered as pico-coco's, so that M14's keep
- * theirs:
+ * The kinds a slot holds, numbered as pico-coco's:
  *   CART_NONE        empty: its lines read the bus
  *   CART_ROM         a ROM on CTS, which autostarts
  *   CART_RSDOS       the RS-DOS controller (rsdos.h): Disk BASIC's ROM, a
@@ -44,7 +44,27 @@
  *                    port's, `dk`, and a second is fitted empty
  *   CART_SMARTWATCH  a DS1216 on SCS at $FF58-$FF5F (smartwatch.h,
  *                    CoCo §12.7)
- * CART_MPI is a Multi-Pak, and only ever the port's.
+ *   CART_ORCH90      the Orchestra-90 CC (CoCo §12.10): its ROM on CTS,
+ *                    which autostarts, and two 8-bit DACs written at
+ *                    $FF7A (left) and $FF7B (right), outside SCS, whose
+ *                    sound is beside the multiplexer, as XRoar's orch90.c
+ *                    has it. A ROM whose SHA-1 is the cartridge's makes
+ *                    its slot one; the configuration may fit one too, for
+ *                    the tests, which have no Tandy ROM
+ *   CART_SSC         the Speech/Sound Cartridge (ssc.h, CoCo §12.9): a
+ *                    TMS7040, an AY and an SP0256 on $FF7D and $FF7E,
+ *                    outside SCS. One in the port at most, as RS-DOS: its
+ *                    state is the port's, `ssc`, its two ROMs in the pool,
+ *                    and without them it is fitted silent
+ *   CART_RS232       the Deluxe RS-232 Program Pak (acia6551.h, CoCo
+ *                    §12.11): a 6551 at $FF68-$FF6B, outside SCS, whose
+ *                    /IRQ is its CART line, and its ROM on CTS, which
+ *                    does not autostart. One in the port at most: its
+ *                    chip is the port's, `acia`. A ROM whose SHA-1 is the
+ *                    pak's makes its slot one; the configuration may fit
+ *                    one without
+ * CART_MPI is a Multi-Pak, and only ever the port's. The kinds after it
+ * were added after pico-coco's save states had numbered the first five.
  *
  * The slots' ROMs are in coco3_t.cart, the pool of COCO3_CART_POOL bytes
  * (config.h): each in a power of two of room, at least a page, repeated
@@ -59,9 +79,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "acia6551.h"
 #include "config.h"
 #include "rsdos.h"
 #include "smartwatch.h"
+#include "ssc.h"
 
 struct coco3_s;
 
@@ -71,6 +93,9 @@ typedef enum {
     CART_RSDOS,
     CART_SMARTWATCH,
     CART_MPI,
+    CART_ORCH90,
+    CART_SSC,
+    CART_RS232,
     CART_KINDS
 } cart_kind_t;
 
@@ -83,6 +108,9 @@ typedef struct cart_s {
     uint32_t    rom_room;
     union {
         smartwatch_t clock;  /* CART_SMARTWATCH                           */
+        struct {             /* CART_ORCH90: the DACs as last written     */
+            uint8_t left, right;
+        } orch;
     } u;
 } cart_t;
 
@@ -94,13 +122,41 @@ typedef struct {
     uint32_t pool_used;      /* of coco3_t.cart                           */
     cart_t   slot[COCO3_MPI_SLOTS];
     rsdos_t  dk;             /* the RS-DOS controller's chips             */
+    int8_t   ssc_slot;       /* the Speech/Sound Cartridge's, or -1       */
+    bool     ssc_roms;       /* its two ROMs are in the pool              */
+    uint32_t ssc_rom_at;     /* the TMS7040's 4 KB, in the pool           */
+    uint32_t ssc_al2_at;     /* the SP0256-AL2's 2 KB                     */
+    ssc_t    ssc;
+    int8_t   rs232_slot;     /* the Deluxe RS-232 Program Pak's, or -1    */
+    bool     cart_low;       /* the CART line from the CTS slot's 6551    */
+    acia_t   acia;
 } cart_port_t;
 
-/* Disk BASIC 1.1, the RS-DOS controller's ROM, 8 KB: its SHA-1, as the
- * board looks for it on the card and the host tests in roms/ (pico-coco's
- * romset.c, design.md §6 M7). */
+/* The cartridges' ROMs the port knows by SHA-1, as the board looks for
+ * them in /coco/roms/ and the host tests in roms/ (pico-coco's romset.c;
+ * roms/README.md): Disk BASIC 1.1 (design.md §6 M7), and M14's. */
+typedef enum {
+    CART_IMG_DISK,           /* disk11.rom, the RS-DOS controller's       */
+    CART_IMG_ORCH90,         /* orch90.rom, the Orchestra-90's            */
+    CART_IMG_RS232,          /* rs232.rom, the Deluxe RS-232 Program Pak's */
+    CART_IMG_SSC_PIC,        /* pic-7040-510.bin, the SSC's TMS7040       */
+    CART_IMG_SSC_AL2,        /* sp0256-al2.bin, its SP0256-AL2            */
+    CART_IMGS
+} cart_img_t;
+
+typedef struct {
+    const char *file;        /* its usual name, for the menu and the log  */
+    uint32_t    size;
+    uint8_t     sha1[20];
+} cart_img_info_t;
+
+extern const cart_img_info_t cart_images[CART_IMGS];
+
+/* The image of len bytes whose SHA-1 is h, or CART_IMGS. */
+cart_img_t cart_image_of(const uint8_t h[20], size_t len);
+
 #define COCO3_DISK_ROM_SIZE 0x2000u
-extern const uint8_t coco3_disk_rom_sha1[20];
+#define coco3_disk_rom_sha1 (cart_images[CART_IMG_DISK].sha1)
 
 /* The port's cartridges from the configuration (coco3.h), for coco3_init
  * and coco3_set_port: the slots' states cleared, the pool left. */
@@ -140,9 +196,28 @@ static inline bool cart_scs(uint8_t init0, uint16_t a) {
 /* An access to SCS, or to the rest of the I/O page from $FF60 to $FF8F,
  * at tick now; `bus` is what an address nothing drives reads, and a
  * read returns it unless a cartridge answers. `scs` is cart_scs's
- * answer for the address. */
+ * answer for the address. A write returns true if it moved the port's
+ * sound (cart_beside). */
 uint8_t cart_io_read(struct coco3_s *m, uint16_t a, bool scs, uint8_t bus, uint64_t now);
-void    cart_io_write(struct coco3_s *m, uint16_t a, bool scs, uint8_t v, uint64_t now);
+bool    cart_io_write(struct coco3_s *m, uint16_t a, bool scs, uint8_t v, uint64_t now);
+
+/* The level the port's cartridges add to the sound bus beside the
+ * multiplexer, to COCO3_SOUND_LEVEL_MAX (config.h): an Orchestra-90's two
+ * DACs, mixed to one channel, each at full scale reaching half of it
+ * (CoCo §12.10). */
+uint32_t cart_beside(const struct coco3_s *m);
+
+/* Their stereo, as the pcm's side channel takes it (pcm.h): half the
+ * difference of the left and right DACs, in the same units, so that the
+ * left ear hears the bus and the left DAC at full scale, the right the
+ * bus and the right; 0 without an Orchestra-90. */
+int32_t cart_side(const struct coco3_s *m);
+
+/* An Orchestra-90's jacks' network (CoCo §12.10), from Tandy's schematic
+ * E: each ladder, 10 kOhm seen from its output, through C11 (C13) into a
+ * node held by C12 (C14) to ground and R5 (R4) to the summing op-amp's
+ * virtual ground, the jack beyond it. Given to the pcm (pcm_set_net). */
+void cart_net(struct coco3_s *m);
 
 /* RESET's first part, before the page table is built again: the
  * Multi-Pak's slots back to its switch. */
@@ -154,11 +229,42 @@ void cart_reset(struct coco3_s *m);
 /* The tick of the port's next event, UINT64_MAX for none; the run loop
  * stops there and calls cart_run (CoCo §6). */
 static inline uint64_t cart_due(const cart_port_t *p) {
-    return p->rsdos_slot >= 0 ? p->dk.fdc.due : UINT64_MAX;
+    uint64_t d = p->rsdos_slot >= 0 ? p->dk.fdc.due : UINT64_MAX;
+    if (p->rs232_slot >= 0 && p->acia.due < d) d = p->acia.due;
+    return d;
 }
 
 /* The cartridges' events up to tick now, and the lines they move. */
 void cart_run(struct coco3_s *m, uint64_t now);
+
+/* The Speech/Sound Cartridge's two ROMs into the pool, after the slots'
+ * (cart.h): the TMS7040's 4 KB and the SP0256-AL2's 2 KB. False if the
+ * port has none or the pool has no room. cart_ssc_placed takes them
+ * where they already lie. */
+bool cart_load_ssc(struct coco3_s *m, const uint8_t *rom, const uint8_t *al2);
+bool cart_ssc_placed(struct coco3_s *m, uint32_t rom_at, uint32_t al2_at);
+
+/* The Speech/Sound Cartridge, if one is fitted with its ROMs: its state,
+ * and the cartridge brought up to tick `now` (ssc_run). */
+static inline bool cart_ssc_live(const cart_port_t *p) {
+    return p->ssc_slot >= 0 && p->ssc_roms;
+}
+void cart_ssc_run(struct coco3_s *m, uint64_t now);
+
+/* The CART line a 6551 drives, low while its IRQ is: the CTS slot's
+ * alone reaches PIA1 CB1 and the GIME's EI0 (above). */
+static inline bool cart_line_low(const cart_port_t *p) {
+    return p->rs232_slot >= 0 && p->rs232_slot == p->cts && acia_irq(&p->acia);
+}
+
+/* The Deluxe RS-232 Program Pak's line, for the port: a character from
+ * it at tick now (false if the ring is full), the next sent (-1 for
+ * none), and the pak's 6551, NULL without one. */
+bool cart_serial_put(struct coco3_s *m, uint8_t c, uint64_t now);
+int  cart_serial_get(struct coco3_s *m);
+static inline const acia_t *cart_acia(const cart_port_t *p) {
+    return p->rs232_slot >= 0 ? &p->acia : NULL;
+}
 
 /* The port's NMI and HALT onto the CPU: any slot's. */
 void cart_lines(struct coco3_s *m);
@@ -187,5 +293,10 @@ void cart_clock_host(struct coco3_s *m, uint32_t seconds_since_2000);
 /* Called by the port when the CTS slot changes: the page table and the
  * CART line again (coco3.c). */
 void coco3_cart_selected(struct coco3_s *m);
+
+/* Called by the port when a cartridge's CART line may have moved: PIA1
+ * CB1 and the GIME's EI0 to cart_line_low's level, at tick now
+ * (coco3.c). */
+void coco3_cart_line(struct coco3_s *m, uint64_t now);
 
 #endif /* PICO_COCO3_CART_H */

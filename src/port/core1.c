@@ -26,6 +26,7 @@
 #include "roms.h"
 #include "rtc.h"
 #include "sd.h"
+#include "serial.h"
 #include "settingsio.h"
 #include "southbridge.h"
 #include "storage.h"
@@ -161,6 +162,8 @@ void core1_main(void) {
     g_c1.spi_hz = lcd_init();
     g_c1.lcd_us = time_us_32() - t0;
     panel_init(&s_panel);
+    /* The RS-232 pak's UART, its interrupt on this core (serial.h). */
+    serial_init();
 
     /* 3. The ROMs; then the settings (settingsio.h), the cartridges they
      *    name, straight into the machine's pool, which coco3_init leaves
@@ -173,7 +176,7 @@ void core1_main(void) {
             const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
             if (err) settingsio_fail("cart", err);
         }
-        if (g_boot.report.state == ROMS_FOUND && g_boot.report.disk_found)
+        if (g_boot.report.state == ROMS_FOUND && g_boot.report.img_found[CART_IMG_DISK])
             g_boot.disks_in = dskio_boot(&g_ui.set);
         storage_unmount();
     } else {
@@ -218,6 +221,7 @@ void core1_main(void) {
         dskio_idle();
         rtc_poll();
         log_pump();
+        serial_pump();
 
         /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md
          * §6.1). */

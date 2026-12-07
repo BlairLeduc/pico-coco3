@@ -32,6 +32,7 @@
 #include "log.h"
 #include "panel.h"
 #include "rtc.h"
+#include "serial.h"
 #include "settings.h"
 #include "southbridge.h"
 
@@ -350,8 +351,10 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
     uint32_t power_on_us = time_us_32();
     uint32_t late = 0, slips = 0;   /* the timer's pacing; 0 on audio */
 #if PICO_COCO3_AUDIO
-    /* A field's samples, drained after it and pushed to the queue. */
-    static int16_t pcm[COCO3_AUDIO_BUF_LEN];
+    /* A field's samples, drained after it and pushed to the queue: mono,
+     * or as stereo pairs (design.md §6 M14). */
+    static int16_t pcm[2u * COCO3_AUDIO_BUF_LEN];
+    bool lr = false;
     audio_stats_t au_last;
     audio_stats(&au_last, true);
     uint32_t hb_edges = m->sound_edges;
@@ -447,6 +450,8 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         uint32_t ran = coco3_run_field(m);
         uint32_t run_us = time_us_32() - t_run;
         if (slow) hb.slow_ticks += ran;
+        /* The RS-232 pak's line, both ways (serial.h). */
+        serial_field(m);
 #if !PICO_COCO3_AUDIO
         sched_ticks += ran;
         if (sched_ticks >= COCO3_TICK_HZ) {
@@ -488,7 +493,11 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
 
 #if PICO_COCO3_AUDIO
         AT(AUDIO_AT_DRAIN);
-        size_t n = coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN);
+        /* In stereo only once the ears have parted (pcm.h): an
+         * Orchestra-90's DACs apart, and the setting on. */
+        lr = g_ui.set.stereo && m->pcm.side_on;
+        size_t n = lr ? coco3_audio_drain_stereo(m, pcm, COCO3_AUDIO_BUF_LEN)
+                      : coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN);
 #endif
         hb.run_us += run_us;
         hb.busy_us += time_us_32() - t_busy;
@@ -497,7 +506,8 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
          * PWM wrap, which shares clk_sys with nothing that drifts (EL
          * §6.3). Not counted as busy. */
         AT(AUDIO_AT_PUSH);
-        audio_push(pcm, n);
+        if (lr) audio_push_stereo(pcm, n);
+        else audio_push(pcm, n);
         AT(AUDIO_AT_LOG);
         log_gap();
 #endif

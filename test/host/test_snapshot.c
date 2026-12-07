@@ -354,6 +354,10 @@ static int test_control(void) {
     return 0;
 }
 
+/* Where version 3's media begin: after the state and the SSC's and the
+ * pak's sections (snapshot.h). */
+#define MEDIA_AT (SNAP_HEADER_LEN + SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN)
+
 /* A refusal the first pass makes alone, leaving h as it was: damage in
  * the RAM, which the second pass reads straight into the machine and
  * relies on the first to have found (snapshot.h). */
@@ -429,7 +433,7 @@ static int test_refusals(void) {
 
     /* The map: a block past the RAM, and one more block than the length
      * says, each with a good CRC. */
-    size_t map_at = SNAP_HEADER_LEN + SNAP_STATE_LEN + SNAP_MEDIA_LEN;
+    size_t map_at = MEDIA_AT + SNAP_MEDIA_LEN;
     snap.buf[map_at + 0x48u / 8u] |= 1u << (0x48u & 7u);           /* block $48 of 64 */
     mem_recrc(&snap);
     if (check_refused(SNAP_NOT_SNAPSHOT, "a block past the RAM")) return 1;
@@ -458,7 +462,7 @@ static int test_refusals(void) {
         if (check_refused(SNAP_NOT_SNAPSHOT, "a bool of 2")) return 1;
         RESET_FILE();
     }
-    memset(snap.buf + SNAP_HEADER_LEN + SNAP_STATE_LEN, 'A', COCO3_PATH_MAX);
+    memset(snap.buf + MEDIA_AT, 'A', COCO3_PATH_MAX);
     mem_recrc(&snap);
     if (check_refused(SNAP_NOT_SNAPSHOT, "a path with no end")) return 1;
     RESET_FILE();
@@ -785,11 +789,32 @@ static int test_port(void) {
     return 0;
 }
 
+/* A file's version and payload length set, its CRC again. */
+static void set_version(mem_t *m, unsigned v) {
+    m->buf[8] = (uint8_t)v;
+    m->buf[9] = 0u;
+    uint32_t len = (uint32_t)(m->len - SNAP_HEADER_LEN);
+    for (unsigned i = 0; i < 4; i++) m->buf[12 + i] = (uint8_t)(len >> (8 * i));
+    mem_recrc(m);
+}
+
+/* A version 2 file, as M13 wrote it: version 3's without the Speech/Sound
+ * Cartridge's and the RS-232 pak's sections, made from a version 3 file
+ * (snapshot.h). Its Orchestra-90 bytes in the state were reserved. */
+static size_t to_version2(mem_t *m) {
+    const size_t at = SNAP_HEADER_LEN + SNAP_STATE_LEN, cut = SNAP_SSC_LEN + SNAP_RS232_LEN;
+    memmove(m->buf + at, m->buf + at + cut, m->len - at - cut);
+    m->len -= cut;
+    set_version(m, 2u);
+    return m->len;
+}
+
 /* A version 1 file, as M12 wrote it: version 2's with its port's fields
  * zero (they were reserved) and its media one slot's path; made from a
  * version 2 file. It loads, with no cartridge and with the controller;
  * one that would need version 2's fields is not version 1's. */
 static size_t to_version1(mem_t *m) {
+    to_version2(m);
     const size_t media = SNAP_HEADER_LEN + SNAP_STATE_LEN;
     size_t cut = SNAP_MEDIA_LEN - SNAP_MEDIA_LEN_1;
     /* The drives' and slot 1's paths stay; slots 2 to 4's go, the 16
@@ -798,11 +823,7 @@ static size_t to_version1(mem_t *m) {
             m->buf + media + (SNAP_DRIVES + SNAP_SLOTS) * COCO3_PATH_MAX,
             m->len - media - (SNAP_DRIVES + SNAP_SLOTS) * COCO3_PATH_MAX);
     m->len -= cut;
-    m->buf[8] = 1u;
-    m->buf[9] = 0u;
-    uint32_t len = (uint32_t)(m->len - SNAP_HEADER_LEN);
-    for (unsigned i = 0; i < 4; i++) m->buf[12 + i] = (uint8_t)(len >> (8 * i));
-    mem_recrc(m);
+    set_version(m, 1u);
     return m->len;
 }
 

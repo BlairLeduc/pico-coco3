@@ -7,7 +7,11 @@
  * tools write it, is found by its last 32 KB. Disk BASIC 1.1, the RS-DOS
  * controller's 8 KB (coco3_disk_rom_sha1), is looked for in the same
  * directory, a file of exactly its size; without it the port is empty.
- * None is shipped. Core 1 only, with the guest not yet started.
+ * So are the other cartridges' images the port knows by SHA-1
+ * (cart_images, design.md §6 M14): the Orchestra-90's, the RS-232 pak's
+ * and the Speech/Sound Cartridge's two, whose names are noted for
+ * carts_load to read when a slot is given one. None is shipped. Core 1
+ * only, with the guest not yet started.
  */
 #ifndef PICO_COCO3_ROMS_H
 #define PICO_COCO3_ROMS_H
@@ -32,8 +36,10 @@ typedef struct {
     int      fresult;              /* the mount's FRESULT              */
     unsigned looked;               /* files of a plausible size hashed */
     char     name[256];            /* the file it came from (FF_MAX_LFN) */
-    bool     disk_found;           /* Disk BASIC 1.1                    */
-    char     disk_name[256];
+    /* Each cartridge image found, and its file; CART_IMG_DISK's bytes
+     * are read in as well. */
+    bool     img_found[CART_IMGS];
+    char     img_name[CART_IMGS][256];
     uint32_t us;                   /* the whole job                    */
 } roms_report_t;
 

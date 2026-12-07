@@ -153,6 +153,12 @@ typedef struct coco3_s {
      * and the PCM, whether XRoar's sound has fed it back yet, and how often
      * it has moved since power-on (coco3.c). */
     uint32_t sound_level;
+    uint32_t sound_out;        /* it with the cartridges' sound beside the
+                                * multiplexer (cart_beside), as the PCM
+                                * has it; not state                     */
+    int32_t  sound_side;       /* the cartridges' stereo (cart_side), as
+                                * the PCM's side channel has it; not
+                                * state                                 */
     bool     sound_fed;
     uint32_t sound_edges;
 
@@ -228,6 +234,22 @@ bool     coco3_load_slot_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t
  * the pool at `at` and made whole there (cart_pool_finish): coco3_init
  * leaves the pool, so there is no second copy (CoCo §12.8). */
 bool     coco3_slot_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len);
+
+/* The Speech/Sound Cartridge's ROMs, the TMS7040's 4 KB and the
+ * SP0256-AL2's 2 KB (cart_load_ssc), for a port that has one; before
+ * power-on, as every ROM. */
+bool     coco3_load_ssc_roms(coco3_t *m, const uint8_t *rom, const uint8_t *al2);
+/* The same, the two already in the pool at rom_at and al2_at (carts.c,
+ * which reads them there off the card). */
+bool     coco3_ssc_roms_placed(coco3_t *m, uint32_t rom_at, uint32_t al2_at);
+
+/* The Deluxe RS-232 Program Pak's line (cart.h, CoCo §12.11): a
+ * character from the line now, false if its ring is full or there is no
+ * pak; the next character the guest sent, -1 for none; and its 6551, for
+ * the line's rate and format, NULL without a pak. */
+bool     coco3_serial_put(coco3_t *m, uint8_t c);
+int      coco3_serial_get(coco3_t *m);
+const acia_t *coco3_serial(const coco3_t *m);
 
 /* Slot s's ROM taken out; a ROM pak leaves the slot empty. */
 void     coco3_cart_remove(coco3_t *m, unsigned s);
@@ -336,6 +358,9 @@ void     coco3_restored(coco3_t *m);
  * end. */
 void     coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den);
 size_t   coco3_audio_drain(coco3_t *m, int16_t *dst, size_t max);
+/* The same as stereo pairs, left then right (pcm_drain_stereo): an
+ * Orchestra-90's DACs each to its own ear, the rest to both. */
+size_t   coco3_audio_drain_stereo(coco3_t *m, int16_t *dst, size_t max);
 
 /* The slow path's decode, for bus.c. */
 uint8_t  coco3_slow_read(coco3_t *m, uint16_t a);

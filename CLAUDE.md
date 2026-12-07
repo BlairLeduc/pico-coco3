@@ -13,7 +13,7 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M13, the cartridges, 2026-12-06**
+**Status: M14, the sound and RS-232 paks, 2026-12-06**
 (`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
 the HD6309 from one source, each held to XRoar by its oracle),
 `src/core/gime.c` is the GIME's MMU and interrupt registers and
@@ -47,8 +47,15 @@ state first. M13 adds the cartridge port: ROM paks from `/coco/carts/`
 started by the CART line on the Q clock, the Multi-Pak and the
 SmartWatch (`src/core/cart.c`, `src/port/carts.c`), chosen from Setup's
 last rows or the settings' `cart`, `slot1`-`slot4` and `mpi_switch`, and
-read in at a hard reset; checked on the board on 2026-12-06. Guest facts in `design.md` are from
-memory until §7 says how they were settled.
+read in at a hard reset; checked on the board on 2026-12-06. M14 adds
+pico-coco's sound and RS-232 paks: the Orchestra-90 (stereo, `stereo`),
+the Speech/Sound Cartridge and the Deluxe RS-232 Program Pak, its 6551's
+/IRQ on CART to CB1 and the GIME's EI0, its line UART0 on GP0/GP1 with
+the UART0 build's log on PIO (`src/port/serial.c`, `piouart.c`); their
+ROMs from `/coco/roms/` by SHA-1, snapshots version 3; checked on the
+host, and on the board on 2026-12-06 (`tools/board-m14.sh`), heard by
+the owner. Guest facts
+in `design.md` are from memory until §7 says how they were settled.
 
 **The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
 PSRAM meets the 60 % goal with core 1 idle, and is well over it at 1.79 MHz with core
@@ -136,6 +143,10 @@ tools/trace/build-xroar.sh
 tools/trace/trace-coco3.sh -fields 600            # -ram 128|512|1024|2048 (512), -cpu 6309
 tools/trace/trace-coco3.sh -synth -fields 600
 tools/trace/trace-coco3.sh -mpi 3 -mpi-rsdos 3 -fields 600   # a Multi-Pak, the controller in slot 3
+tools/trace/trace-coco3.sh -cart orch90 -fields 600           # the Orchestra-90 (roms/orch90.rom)
+
+# MAME's sp0256.cpp for test_sp0256's oracle; re-run cmake after it
+tools/mame/fetch-mame.sh
 
 # a field of the picture as the panel will show it (design.md §6 M4)
 build/host/coco3-shot -type 'WIDTH 40\n' out/shot.ppm   # BASIC, the ROM in roms/
@@ -158,6 +169,7 @@ tools/board-m9.sh                    # NitrOS-9 on both CPUs, core 0's load unde
 tools/board-m11.sh                   # the same in 2 MB, set from Setup
 tools/board-m12.sh                   # snapshots: save and load in 512 KB and 2 MB, across machines
 tools/board-m13.sh                   # the port from Setup: a Multi-Pak, the SmartWatch, a test pak
+tools/board-m14.sh                   # the RS-232 pak (RS232_PORT=/dev/cu.usbserial-*), Orchestra-90, SSC
 tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
 # or by hand:
 tools/uart-log.sh 60 out/m0/run.log &

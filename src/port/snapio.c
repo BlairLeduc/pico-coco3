@@ -171,13 +171,20 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         switch (info->slot[i]) {
         case CART_RSDOS:
             if (!info->rsdos_known) return "ITS DISK BASIC IS NOT 1.1";
-            if (!g_boot.report.disk_found) return "IT NEEDS DISK BASIC 1.1";
+            if (!g_boot.report.img_found[CART_IMG_DISK]) return "IT NEEDS DISK BASIC 1.1";
             name = CARTS_RSDOS;
             break;
         case CART_SMARTWATCH: name = CARTS_SMARTWATCH; break;
+        case CART_SSC:        name = CARTS_SSC; break;
+        /* Chosen by name, or an image in /coco/carts/ the media name. */
+        case CART_ORCH90:     name = s_media.cart[i][0] ? s_media.cart[i] : CARTS_ORCH90; break;
+        case CART_RS232:      name = s_media.cart[i][0] ? s_media.cart[i] : CARTS_RS232; break;
         case CART_ROM:        name = s_media.cart[i]; break;
         default:              break;
         }
+        if ((info->slot[i] == CART_ORCH90 || info->slot[i] == CART_RS232) &&
+            carts_kind(name) == CART_ROM && !cart_allowed(name))
+            return "ITS CARTRIDGE IS UNNAMED";
         if (info->slot[i] == CART_ROM && (carts_kind(name) != CART_ROM || !cart_allowed(name)))
             return "ITS CARTRIDGE IS UNNAMED";
         snprintf(want.slot[i].name, sizeof want.slot[i].name, "%s", name);
@@ -187,16 +194,22 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
      * moment ago. One that has gone from the card since cannot be, and
      * the guest would run on in what the state's left in the pool: the
      * machine is powered on as its port now is instead. */
-    const char *disk = g_boot.report.disk_found ? g_boot.report.disk_name : "";
-    const char *err = carts_load(&want, disk);
+    const char *err = carts_load(&want, &g_boot.report);
     for (unsigned i = 0; i < SNAP_SLOTS && i < COCO3_MPI_SLOTS; i++) {
         cart_kind_t k = info->slot[i];
-        if ((k != CART_ROM && k != CART_RSDOS) || want.slot[i].len) continue;
-        if (carts_load(&g_boot.port, disk)) {
+        /* The RS-232 pak's ROM, if its state had one: the 6551 alone
+         * would not hash the same, and snapshot_check would refuse it. */
+        bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90 ||
+                     (k == CART_RS232 && info->slot_rom[i]);
+        if (!needs || want.slot[i].len) continue;
+        if (carts_load(&g_boot.port, &g_boot.report)) {
             log_core1("  snapshot     : the running port's ROMs not read again; powered on\n");
             core0_power_on(m, m->cfg.ram_k, m->cfg.cpu);
         }
         if (k == CART_RSDOS) snprintf(why, sizeof why, "NO DISK BASIC ROM");
+        else if (k == CART_SSC) snprintf(why, sizeof why, "NO SPEECH/SOUND ROMS");
+        else if (k == CART_ORCH90 && carts_kind(s_media.cart[i]) != CART_ROM) snprintf(why, sizeof why, "NO ORCHESTRA-90 ROM");
+        else if (k == CART_RS232 && carts_kind(s_media.cart[i]) != CART_ROM) snprintf(why, sizeof why, "NO RS-232 PAK ROM");
         else snprintf(why, sizeof why, "NO %.24s", base(s_media.cart[i]));
         log_core1("  snapshot     : its slot %u, %s: %s\n", i + 1u, s_media.cart[i][0] ?
                   s_media.cart[i] : want.slot[i].name, err ? err : "?");

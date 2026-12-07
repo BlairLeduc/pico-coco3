@@ -4,6 +4,121 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M14: the sound and RS-232 paks
+
+On branch `claude/m14-sound-rs232`, 2026-12-06 (`design.md` §6 M14).
+**Checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- From pico-coco (its M18 and M19), renamed and otherwise whole, as the
+  master tick is the same, each with its tests: `src/core/acia6551.c`
+  (the 6551), `ay8912.c`, `sp0256.c`, `tms7000.c` and `ssc.c` (the
+  Speech/Sound Cartridge), and pico-coco's `pcm.c`, which adds the
+  Orchestra-90's side channel and the jacks' network. MAME's
+  `sp0256.cpp` is fetched into `reference/mame` for `test_sp0256`'s
+  oracle (`tools/mame/`), never copied into the tree.
+- `src/core/cart.c`: three kinds after the Multi-Pak's, `CART_ORCH90`,
+  `CART_SSC` and `CART_RS232`, one cartridge and one pak in the port.
+  The Orchestra-90's DACs at $FF7A and $FF7B; the SSC at $FF7D and
+  $FF7E, its two ROMs in the pool; the pak's 6551 at $FF68-$FF6B. An
+  image whose SHA-1 is the Orchestra-90's or the pak's becomes that
+  kind (`cart_images`, which holds Disk BASIC's too).
+- `coco3.c`: the 6551's /IRQ on the CART line. CB1 sees its fall; the
+  GIME's `il` keeps its level beside the Q clock's, so EI0 is latched as
+  it falls and again by an IRQENR or FIRQENR write while it is low. The
+  SSC's level is the multiplexer's cartridge input, and the SSC runs to
+  the bus's time when the guest reads PB1 or writes the PIAs where it
+  is heard. The Orchestra-90's DACs are mono beside the bus, or a pair.
+- `src/core/snapshot.c`: version 3. Each Orchestra-90's DACs in the
+  state section, then a section for the SSC (3,072 bytes, 2,608 used)
+  and one for the pak (640, 575 used), each walked by one function
+  that writes and reads it and held to what a running cartridge keeps.
+  Version 2 files load; one naming a kind it did not know is refused.
+- `src/core/settings.c`: `stereo`, on by default, as pico-coco's; the
+  kinds' names in `cart` and `slot1`-`slot4`.
+- The port: `roms.c` notes each cartridge image in `/coco/roms/` by
+  SHA-1 at boot, hashed a piece at a time, and `carts.c` reads them into
+  the pool when a slot is given its kind; without `rs232.rom` the pak is
+  its 6551 alone. Setup steps through the three kinds, and stereo is its
+  last row. `audio.c` pushes stereo pairs; core 0 drains in stereo once
+  the Orchestra-90's ears part with the setting on. `serial.c` is the
+  pak's line on UART0, GP0/GP1, in every build; the UART0 build's log
+  moves to a PIO UART on GP2/GP3 (`piouart.c`, `log.c`, `main.c`).
+  `snapio.c` powers on as a state's kinds.
+- `tools/trace/trace-coco3.sh -cart orch90`; `tools/fetch-os9.sh` also
+  fetches the 6809's 80-track disk; `tools/board-m14.sh`.
+
+**Checked on the host, 2026-12-06**, on the owner's Mac: all
+thirty-nine tests pass, seven of them new (`test_acia`, `test_ay8912`,
+`test_sp0256`, `test_tms7000`, `test_ssc`, `test_rs232`,
+`test_orchnet`), none skipped.
+
+- `test_ssc`: the manual's program on Super Extended BASIC, 512 KB:
+  sixteen allophones spoken and heard in 33 fields; unheard with the
+  multiplexer on the DAC (the control); in a Multi-Pak beside Disk BASIC;
+  a state taken mid-sentence runs on alike.
+- `test_rs232`, on a ROM of its own: every character back, by FIRQ, on
+  the PIA's path and the GIME's; the pak off the CTS slot raises
+  nothing until $FF7F selects it; EI0 enabled while the line is low;
+  snapshots and RESET. With the pak's ROM and Super Extended BASIC, its
+  program's menu and terminal at 300 baud, a line each way.
+- `test_os9`: NitrOS-9 3.3.0 Level 2 from the 6809's 80-track disk in a
+  Multi-Pak, the pak in slot 1 and the controller in slot 4. `sc6551`
+  and `t2_sc6551`, merged and loaded: ECHO's line reaches the host, and
+  LIST /T2 shows the host's line, sent at 9600 baud; with the pak in
+  slot 2 (the control) it hears nothing. Level 2 takes the line through
+  the GIME's EI0. Its attach failed with error 207 until the pipe device
+  was attached first: a property of 3.3.0's kernel, read off its DAT
+  image and block map at each call (`design.md` §7).
+- `test_cart`: the Orchestra-90 by its SHA-1, autostarted by BASIC; its
+  overture moved the left DAC in 96 of 300 fields and was heard in 270.
+- `test_audio`: nine stereo runs against the model; the ears swapped
+  (the control) differ by 26,598. `test_orchnet`: the jacks' network.
+  `test_audio_port`: stereo pairs each in their own ear, mono in both.
+- `test_snapshot`: a version 3 save with the two new sections cut out
+  loads as version 2, and the media are found past the sections.
+- The trace diff with the Orchestra-90 against XRoar 1.13 parts at
+  instruction 48,369, where BASIC enables CB1, as M13's pak did; both
+  then start the cartridge, this core at trace line 179,485 and XRoar at
+  197,692, and the screen shows ORCHESTRA-90/CC at 600 fields.
+- Planted, one at a time, each caught:
+  - in `test_rs232`, the GIME's path alone: EI0 not latched as the line
+    falls; `cart_q` dropping the 6551's level from `il` (missed at
+    first, until `test_enable_low` was added);
+  - in `test_os9`, the line kept from the GIME's EI0 failed it, kept
+    from CB1 it passed, both failed. At a character a field all three
+    passed, the clock's poll of the IRQ table serving the 6551, so the
+    host now sends at the line's rate;
+  - in `test_audio_port`, the stereo pair's ears swapped.
+- The UART0, UART1 and release firmware build under `-Werror`: 360,816,
+  360,796 and 358,728 bytes of `.bss`, from M13's 329 KB: the SSC, the
+  stereo buffers, the snapshot sections' two buffers and the serial
+  rings.
+
+**Checked on the board, 2026-12-06**, on the owner's Plus 2 W (UART0,
+the log on PIO), 512 KB and the MC6809E, by `tools/board-m14.sh` (log
+`out/m14/paks-20261206-202404.log`), the four images in `/coco/roms/`:
+
+- The boot found all four by SHA-1 ("cart rom" for `orch90.rom`,
+  `rs232.rom`, `pic-7040-510.bin` and `sp0256-al2.bin`) and came up on
+  the settings' controller, Disk Extended Color BASIC 2.1.
+- The RS-232 pak from Setup and Hard reset: EXEC &HC000 showed DELUXE
+  RS-232 PROGRAM PAK, and the UART followed the 6551 to 300 baud, 8N1
+  ("300 on the UART"). The run had no `RS232_PORT`, so no byte crossed
+  the line from the Mac: the line itself is checked only on the host
+  (`test_rs232`, `test_os9`).
+- The Orchestra-90 with stereo on: ORCHESTRA-90/CC on the screen, and
+  the owner heard its overture, which sounded right. Core 0 was at most
+  47.0 % busy, in this step; 37.7 % in the others.
+- The Speech/Sound Cartridge: the manual's program typed in and RUN,
+  and the owner heard I CAN TALK.
+- That state saved to snapshot slot 3 (54,980 bytes, 0.86 s); the
+  controller alone and Hard reset; slot 3 loaded (0.23 s), powering on
+  as the state's 512 KB MC6809E. Hard reset once more: the settings'
+  controller, Disk BASIC.
+- No late refills, PCM overflows, slips or lost keys. The audio queue
+  ran dry for 6,400 to 9,500 samples at each power-on, the guest
+  parked, as at M13's boot (7,466); nothing between them.
+
 ## M13: the cartridges
 
 On branch `claude/m13-cartridges`, 2026-12-06 (`design.md` §6 M13).

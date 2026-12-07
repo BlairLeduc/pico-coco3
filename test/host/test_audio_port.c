@@ -20,9 +20,14 @@
  * IRQ held off past a refill's deadline (late refills, then playback
  * carrying on), mute, which must keep consuming, and the volume.
  *
+ * Stereo (design.md §6 M14): pairs pushed by audio_push_stereo play the
+ * left on the low half of each word, GP26, and the right on the high,
+ * GP27, each within 2 codes of its level over the last frames; the
+ * control is a mono push of the left, which both ears then play.
+ *
  * Planted in audio.c one at a time (2026-11-28), each failed: a frame's
  * second period a copy of its first, unshaped; the mute ignored; the
- * volume ignored.
+ * volume ignored. And (2026-12-06) the stereo pair's ears swapped.
  */
 
 #include <math.h>
@@ -297,6 +302,37 @@ int main(void) {
               "at half volume the ring does not hold the scaled samples");
         /* The control: the same samples are not what full volume plays. */
         CHECK(!tail_is_pushed(pushed, n_pushed, 256), "half volume played as full");
+    }
+
+    /* ---- stereo: each ear its own level ------------------------------ */
+    {
+        audio_set_volume(256);
+        static int16_t lr[2u * 800u], mono[800u];
+        for (size_t i = 0; i < 800u; i++) {
+            lr[2u * i] = 16000;
+            lr[2u * i + 1u] = -16000;
+            mono[i] = 16000;
+        }
+        double want_l = pwmshape_in(16000, 256) / 32.0, want_r = pwmshape_in(-16000, 256) / 32.0;
+        for (int f = 0; f < 20; f++) audio_push_stereo(lr, 800u);
+        double l = 0, r = 0;
+        for (size_t i = g_sim.sink_len - 128u; i < g_sim.sink_len; i++) {
+            l += ear(sink[i], 0);
+            r += ear(sink[i], 1);
+        }
+        l /= 128.0;
+        r /= 128.0;
+        CHECK(fabs(l - want_l) <= 2.0 && fabs(r - want_r) <= 2.0,
+              "stereo: left %.1f (want %.1f), right %.1f (want %.1f)", l, want_l, r, want_r);
+        /* The control: the left alone, mono, in both ears. */
+        for (int f = 0; f < 20; f++) audio_push(mono, 800u);
+        l = r = 0;
+        for (size_t i = g_sim.sink_len - 128u; i < g_sim.sink_len; i++) {
+            l += ear(sink[i], 0);
+            r += ear(sink[i], 1);
+        }
+        CHECK(fabs(l / 128.0 - want_l) <= 2.0 && fabs(r / 128.0 - want_l) <= 2.0,
+              "mono: both ears at %.1f, not %.1f and %.1f", want_l, l / 128.0, r / 128.0);
     }
 
     TEST_DONE();

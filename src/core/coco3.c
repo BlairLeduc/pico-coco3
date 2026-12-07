@@ -194,7 +194,8 @@ static void c1_edge(coco3_t *m, unsigned i, bool level, uint64_t t) {
  * `il` keeps the line's level for a write that enables EI0. */
 static void cart_q(coco3_t *m, uint64_t t) {
     bool q = cart_on_q(&m->port);
-    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (q ? GIME_INT_EI0 : 0u));
+    bool line = q || m->port.cart_low;   /* or a 6551's (coco3_cart_line) */
+    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (line ? GIME_INT_EI0 : 0u));
     if (!q) return;
     bool active = (m->pia1.b.cr & MC6821_CR_C1_RISE) != 0;
     c1_edge(m, 3, !active, t);
@@ -784,8 +785,8 @@ static const uint16_t sbs_offset[2] = { 0u, 390u };
 
 /* The level the bus takes from the pins now, to COCO3_SOUND_LEVEL_MAX;
  * with nothing driving it, it holds what it had. Each source's input in
- * 126ths: the DAC's six bits doubled, the idle tape at its middle, no
- * cartridge. */
+ * 126ths: the DAC's six bits doubled, the idle tape at its middle, the
+ * Speech/Sound Cartridge's level where one is fitted, else nothing. */
 static uint32_t sound_level_now(const coco3_t *m) {
     const mc6821_port_t *pb = &m->pia1.b;
     bool sbs = (pb->ddr & 0x02u) != 0;
@@ -796,6 +797,12 @@ static uint32_t sound_level_now(const coco3_t *m) {
         unsigned in = 0;
         if (src == SOURCE_DAC) in = ((unsigned)mc6821_out(&m->pia1.a) >> 2) * 2u;
         else if (src == SOURCE_TAPE) in = 63u;
+        else if (src == SOURCE_CART && cart_ssc_live(&m->port)) {
+            /* The Speech/Sound Cartridge's level, finer than the 126ths
+             * (ssc.h). */
+            return (uint32_t)((uint64_t)sound_gain[src][s] * 126u * m->port.ssc.level / SSC_LEVEL_MAX) +
+                   (uint32_t)sound_offset[src][s] * 126u;
+        }
         return (uint32_t)sound_gain[src][s] * in + (uint32_t)sound_offset[src][s] * 126u;
     }
     if (sbs) return (uint32_t)sbs_offset[sbs_high] * 126u;
@@ -806,14 +813,51 @@ static uint32_t sound_level_now(const coco3_t *m) {
  * the tick at the start of the writing instruction (EL §6.1). XRoar's
  * sound updates, and feeds PB1 back, at each FS rise and when the single
  * bit or the multiplexer is first enabled (CoCo §10). */
+/* What the PCM hears: the bus and, beside the multiplexer, the
+ * cartridges' own sound (cart_beside, CoCo §12.10), to the full scale. */
+static inline uint32_t sound_out(const coco3_t *m, uint32_t bus) {
+    uint32_t out = bus + cart_beside(m);
+    return out > COCO3_SOUND_LEVEL_MAX ? COCO3_SOUND_LEVEL_MAX : out;
+}
+
+/* The bus moved to `level` at tick `at`, or the cartridges' sound beside
+ * it did: the pcm's mono and side levels from there, if either changed. */
+static inline void sound_stamp(coco3_t *m, uint32_t at, uint32_t level) {
+    uint32_t out = sound_out(m, level);
+    int32_t side = cart_side(m);
+    if (level == m->sound_level && out == m->sound_out && side == m->sound_side) return;
+    if (out != m->sound_out) pcm_set_level(&m->pcm, at, out);
+    if (side != m->sound_side) pcm_set_side(&m->pcm, at, side);
+    /* The cartridges' part of it, as clipped, for their network (pcm.h). */
+    pcm_set_beside(&m->pcm, at, (int32_t)(out - level));
+    m->sound_level = level;
+    m->sound_out = out;
+    m->sound_side = side;
+    m->sound_edges++;
+}
+
 static void COCO3_HOT1(update_sound)(coco3_t *m) {
     const mc6821_port_t *pb = &m->pia1.b;
     if ((pb->ddr & 0x02u) || cb2_level(pb)) m->sound_fed = true;
-    uint32_t level = sound_level_now(m);
-    if (level == m->sound_level) return;
-    pcm_set_level(&m->pcm, (uint32_t)coco3_ticks(m), level);
-    m->sound_level = level;
-    m->sound_edges++;
+    sound_stamp(m, (uint32_t)coco3_ticks(m), sound_level_now(m));
+}
+
+/* Whether the bus hears the cartridge now: the multiplexer enabled and
+ * set to it. Only then must the Speech/Sound Cartridge be brought up to
+ * a tick before something else moves the bus; otherwise its levels move
+ * nothing, and it runs on in long stretches, cheaply (ssc.c). */
+static inline bool cart_heard(const coco3_t *m) {
+    return cart_ssc_live(&m->port) && cb2_level(&m->pia1.b) && cb2_level(&m->pia0.b) &&
+           !ca2_level(&m->pia0.a);
+}
+
+/* The Speech/Sound Cartridge's level moved at tick `at` (ssc.h): the bus
+ * from there, if the multiplexer has it. The cartridge is brought up to
+ * a tick before anything else moves the bus (cart_ssc_run), so `at` is
+ * never behind the pcm. */
+void ssc_level_changed(ssc_t *s, uint64_t at) {
+    coco3_t *m = (coco3_t *)((char *)s - offsetof(cart_port_t, ssc) - offsetof(coco3_t, port));
+    sound_stamp(m, (uint32_t)at, sound_level_now(m));
 }
 
 void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
@@ -822,10 +866,16 @@ void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
     /* What is waiting and the DC blocker stay as they are, so the change
      * makes no step. */
     pcm_set_rate(&m->pcm, now, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, rate_num, rate_den);
+    if (cart_ssc_live(&m->port))
+        ay8912_set_average(&m->port.ssc.ay, m->pcm.num, m->pcm.den * SSC_TICKS_PER_AY);
 }
 
 size_t coco3_audio_drain(coco3_t *m, int16_t *dst, size_t max) {
     return pcm_drain(&m->pcm, dst, max);
+}
+
+size_t coco3_audio_drain_stereo(coco3_t *m, int16_t *dst, size_t max) {
+    return pcm_drain_stereo(&m->pcm, dst, max);
 }
 
 /* PIA1 port B: PB2 high where PIA0 drives PB6 high as an output (XRoar
@@ -862,6 +912,7 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
             if (reg == 2u) m->pia0.b.in = pia0b_pins(m);
             v = mc6821_read(&m->pia0, reg);
         } else {
+            if (reg == 2u && cart_heard(m)) cart_ssc_run(m, access_tick(m));   /* PB1 */
             if (reg == 2u) m->pia1.b.in = pia1b_pins(m);
             m->pia1.a.in = 0xFEu;   /* PA0, the cassette's comparator: no tape */
             v = mc6821_read(&m->pia1, reg);
@@ -892,6 +943,15 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
     unsigned reg = a & 3u;
     if (off < 0x40u && !(off & 0x10u)) {
         before_io(m);
+        /* The Speech/Sound Cartridge brought up to the write where it
+         * can move the bus: PIA0's CA2 and CB2 choose the multiplexer's
+         * source and PIA1's CB2 enables it, so a control register's
+         * write, or anything of PIA1's while the bus hears it. A data
+         * write to PIA0, the keyboard's strobe, cannot, and the
+         * Orchestra-90's menu, which leaves the multiplexer on the
+         * cartridge, strobes on every pass (CoCo §12.9). */
+        if (cart_ssc_live(&m->port) && ((reg & 1u) || ((off & 0x20u) && cart_heard(m))))
+            cart_ssc_run(m, access_tick(m));
         mc6821_write((off & 0x20u) ? &m->pia1 : &m->pia0, reg, v);
         if (off & 0x20u) {
             if (gime_snoop(&m->gime, a, v)) m->v_no_border = false;
@@ -920,8 +980,9 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         if (r || ext || off < 0xA0u) mc6809_stop(&m->cpu);
         return;
     }
-    if (off >= 0x40u && off < 0x90u)
-        cart_io_write(m, a, cart_scs(m->gime.reg[0], a), v, access_tick(m));
+    if (off >= 0x40u && off < 0x90u) {
+        if (cart_io_write(m, a, cart_scs(m->gime.reg[0], a), v, access_tick(m))) update_sound(m);
+    }
 }
 
 /* ---- the slow path (bus.c) -------------------------------------------- */
@@ -964,6 +1025,7 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     joysticks_centre(m);
     mc6809_init(&m->cpu);
     pcm_init(&m->pcm, 0, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, 0, 0);
+    cart_net(m);
     cart_init(m);
     map(m);
 }
@@ -998,6 +1060,29 @@ bool coco3_slot_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len) {
     return true;
 }
 
+bool coco3_load_ssc_roms(coco3_t *m, const uint8_t *rom, const uint8_t *al2) {
+    return cart_load_ssc(m, rom, al2);
+}
+
+bool coco3_ssc_roms_placed(coco3_t *m, uint32_t rom_at, uint32_t al2_at) {
+    return cart_ssc_placed(m, rom_at, al2_at);
+}
+
+bool coco3_serial_put(coco3_t *m, uint8_t c) {
+    uint64_t now = coco3_ticks(m);
+    bool ok = cart_serial_put(m, c, now);
+    coco3_cart_line(m, now);
+    return ok;
+}
+
+int coco3_serial_get(coco3_t *m) {
+    return cart_serial_get(m);
+}
+
+const acia_t *coco3_serial(const coco3_t *m) {
+    return cart_acia(&m->port);
+}
+
 void coco3_cart_remove(coco3_t *m, unsigned s) {
     cart_remove_rom(m, s);
     map(m);
@@ -1015,6 +1100,23 @@ void coco3_cart_selected(coco3_t *m) {
         gime_interrupt(&m->gime, GIME_INT_EI0);
         update_irq(m);
     }
+    coco3_cart_line(m, coco3_ticks(m));
+}
+
+/* A 6551's /IRQ on the CART line (cart.h): CB1 follows it, so its
+ * falling edge sets the flag a polarity of 0 selects, which NitrOS-9's
+ * sc6551 enables for FIRQ (CoCo §12.11); and the GIME's EI0 is asserted
+ * as the line falls, latched where IRQENR or FIRQENR enables it, its
+ * level kept for an enable written while it is low. */
+void coco3_cart_line(coco3_t *m, uint64_t now) {
+    bool low = cart_line_low(&m->port);
+    if (low == m->port.cart_low) return;
+    m->port.cart_low = low;
+    c1_edge(m, 3, !low, now);
+    bool line = low || cart_on_q(&m->port);
+    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (line ? GIME_INT_EI0 : 0u));
+    if (low) gime_interrupt(&m->gime, GIME_INT_EI0);
+    update_irq(m);
 }
 
 bool coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len) {
@@ -1104,11 +1206,15 @@ void coco3_power_on(coco3_t *m) {
     m->vid_hb_due = 0;
     m->sound_fed = false;
     m->sound_level = 0;   /* XRoar's bus starts at 0 */
+    m->sound_out = sound_out(m, 0);
+    m->sound_side = cart_side(m);
     m->sound_edges = 0;
     /* The tick count starts again, and the next sample with it; the
      * drives fall silent, their motors stopped. */
     pcm_restart(&m->pcm, 0);
-    pcm_set_level(&m->pcm, 0, 0);
+    pcm_set_level(&m->pcm, 0, m->sound_out);
+    pcm_set_side(&m->pcm, 0, m->sound_side);
+    pcm_set_beside(&m->pcm, 0, (int32_t)(m->sound_out - m->sound_level));
     drivesnd_motor(&m->pcm.drive, false);
     drivesnd_quiet(&m->pcm.drive);
     reset_lines(m);
@@ -1173,7 +1279,10 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
         uint64_t e = v_tick(m);
         (void)coco3_run(m, e > now ? (uint32_t)(e - now) : 1u);
     }
-    /* The field's samples, for the port to drain (design.md §6 M8). */
+    /* The Speech/Sound Cartridge up to here, once a field unless the bus
+     * hears it sooner (ssc.h); then the field's samples, for the port to
+     * drain (design.md §6 M8). */
+    if (cart_ssc_live(&m->port)) cart_ssc_run(m, coco3_ticks(m));
     pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
     return (uint32_t)(coco3_ticks(m) - start);
 }
@@ -1249,15 +1358,21 @@ void coco3_restored(coco3_t *m) {
     memset(m->keys, 0, sizeof m->keys);
     joysticks_centre(m);
     m->cpu.irq = m->cpu.firq = 0;
-    /* EI0's level is the CART line's, from the port (cart_q). */
-    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (cart_on_q(&m->port) ? GIME_INT_EI0 : 0u));
+    /* EI0's level is the CART line's, from the port (cart_q): Q, or a
+     * 6551's IRQ. */
+    bool line = cart_on_q(&m->port) || cart_line_low(&m->port);
+    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (line ? GIME_INT_EI0 : 0u));
     update_irq(m);
     cart_restored(m);   /* NMI and HALT, which work the CPU's attention out */
     uint32_t now = (uint32_t)coco3_ticks(m);
     coco3_disk_restored(m);
     drivesnd_quiet(&m->pcm.drive);
     pcm_restart(&m->pcm, now);
-    pcm_set_level(&m->pcm, now, m->sound_level);
+    m->sound_out = sound_out(m, m->sound_level);
+    m->sound_side = cart_side(m);
+    pcm_set_level(&m->pcm, now, m->sound_out);
+    pcm_set_side(&m->pcm, now, m->sound_side);
+    pcm_set_beside(&m->pcm, now, (int32_t)(m->sound_out - m->sound_level));
 }
 
 void coco3_copy(coco3_t *dst, const coco3_t *src) {

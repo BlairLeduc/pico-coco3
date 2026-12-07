@@ -22,6 +22,8 @@ set(PICO_COCO3_HOST_TESTS
     test_snapshot
     test_mpi
     test_smartwatch
+    test_acia
+    test_orchnet
 )
 
 foreach(t ${PICO_COCO3_HOST_TESTS})
@@ -216,3 +218,50 @@ target_compile_options(test_os9 PRIVATE ${PICO_COCO3_WARNINGS})
 target_compile_definitions(test_os9 PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME test_os9 COMMAND test_os9)
 set_tests_properties(test_os9 PROPERTIES SKIP_RETURN_CODE 77)
+
+# The Speech/Sound Cartridge's chips (design.md §6 M14), pico-coco's
+# tests: the TMS7040 and the SP0256, their oracles where the ROMs are in
+# roms/ and MAME's trace and files are fetched (tools/mame/).
+foreach(t test_tms7000 test_sp0256 test_rs232 test_ssc)
+    add_executable(${t} ${t}.c guest3.c)
+    target_link_libraries(${t} PRIVATE pico_coco3_core m)
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(${t} PRIVATE ${PICO_COCO3_WARNINGS})
+    target_compile_definitions(${t} PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME ${t} COMMAND ${t})
+    set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+
+# The AY's tests (test_ay8912) give the chip a sink of their own, so
+# they build its file and the pcm without the core library, whose ssc.c
+# defines the cartridge's sink (ay8912.h).
+add_executable(test_ay8912 test_ay8912.c ${PROJECT_SOURCE_DIR}/src/core/ay8912.c
+               ${PROJECT_SOURCE_DIR}/src/core/pcm.c ${PROJECT_SOURCE_DIR}/src/core/drivesnd.c)
+target_include_directories(test_ay8912 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(test_ay8912 PRIVATE m)
+target_compile_options(test_ay8912 PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_ay8912 COMMAND test_ay8912)
+set_tests_properties(test_ay8912 PROPERTIES SKIP_RETURN_CODE 77)
+
+# The SP0256's oracle (CoCo §12.9): MAME's sp0256.cpp, fetched at a
+# pinned commit into reference/mame (tools/mame/fetch-mame.sh), compiled
+# through a shim of the little of MAME's framework it needs, linked only
+# into test_sp0256 (D2, D8). Without it, test_sp0256 runs its own tests
+# and says the oracle was skipped.
+set(PICO_COCO3_MAME_DIR ${PROJECT_SOURCE_DIR}/reference/mame
+    CACHE PATH "MAME's files at the pinned commit (tools/mame/fetch-mame.sh)")
+if (EXISTS ${PICO_COCO3_MAME_DIR}/sp0256.cpp)
+    enable_language(CXX)
+    add_library(mame_sp0256 STATIC ${PICO_COCO3_MAME_DIR}/sp0256.cpp mame_sp0256.cpp)
+    target_include_directories(mame_sp0256 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mame_shim
+        ${PICO_COCO3_MAME_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(mame_sp0256 PROPERTIES CXX_STANDARD 17)
+    target_compile_options(mame_sp0256 PRIVATE -w)
+    target_link_libraries(test_sp0256 PRIVATE mame_sp0256)
+    target_compile_definitions(test_sp0256 PRIVATE PICO_COCO3_MAME_SP0256=1)
+    set_target_properties(test_sp0256 PROPERTIES LINKER_LANGUAGE CXX)
+    set_tests_properties(test_sp0256 PROPERTIES LABELS oracle)
+else()
+    message(STATUS "pico-coco3: no MAME sp0256.cpp at ${PICO_COCO3_MAME_DIR}; test_sp0256 runs "
+                   "without its oracle (tools/mame/fetch-mame.sh)")
+endif()
