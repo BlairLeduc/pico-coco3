@@ -135,6 +135,15 @@ the dump draws the cursor's row inverse, a space as `#`, which its
 match now allows; and a logger left by a failed run held the port, so
 it now stops its logger on any exit and refuses to go on without one.
 
+The SmartWatch alone in the port read only $FF at first: the
+cartridge's configuration kept only kinds with a ROM (found in the pull
+request's review). Fixed, and checked the same evening by a script of
+the moment like `board-m13.sh`'s first steps (log
+`out/m13/sw-20261206-191457.log`): the SmartWatch chosen from Setup,
+Hard reset, and the same program without its $FF7F lines read
+" 0 26 16 0 2 7 12 C6", 00:16:26 on Monday 7 December, about two minutes
+after the DS3231's reading at 849,917,672 s (00:14:32 UTC).
+
 **Not checked:** core 0's load with a Multi-Pak or a pak; the 6309 and
 2 MB on the board with the port (the host trace covers them). Real
 paks from the card.
