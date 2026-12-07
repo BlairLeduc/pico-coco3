@@ -171,14 +171,19 @@
 /* ---- The cartridge port (design.md §6 M7) ----------------------------- */
 
 /* The cartridge's ROM window: banks $3E-$3F, 16 KB, with INIT0's MC1
- * clear, or $3C-$3F, 32 KB, with MC1 and MC0 set (gime.h). The pool
- * holds one image of up to 16 KB, in a power of two of room, repeated
- * through the window as the chip ignores the address lines above it; an
- * image of any other size has 16 KB, followed by $FF (CoCo §12.2). 16 KB
- * holds Disk BASIC and a 16 KB game; 32 KB would not leave the 128 KB
- * control build room in SRAM (design.md §6 M7). */
+ * clear, or $3C-$3F, 32 KB, with MC1 and MC0 set (gime.h). Each image
+ * is in a power of two of room, at least a page, repeated through the
+ * window as the chip ignores the address lines above it; an image of any
+ * other size has the whole 32 KB, followed by $FF (CoCo §12.2).
+ *
+ * The Multi-Pak's four slots share one pool, as pico-coco's (CoCo
+ * §12.8): 32 KB holds Disk BASIC, a 16 KB game and 8 KB more, or one
+ * image of the whole window. With the 128 KB SRAM build gone (design.md
+ * §6 M11), the UART0 build had about 90 KB of SRAM left before M13
+ * doubled the pool (design.md §6 M13). */
 #define COCO3_CART_SIZE      0x8000u
-#define COCO3_CART_POOL      0x4000u
+#define COCO3_CART_POOL      0x8000u
+#define COCO3_MPI_SLOTS          4u
 
 /* ---- Disks: the RS-DOS controller (CoCo §12.4), as pico-coco's -------- */
 

@@ -9,6 +9,7 @@
 
 #include "coco3.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "bus.h"
@@ -18,6 +19,8 @@ void coco3_config_default(coco3_config_t *cfg) {
     cfg->ram_k = 512;
     cfg->cpu = COCO3_CPU_6809;
     cfg->cart = CART_NONE;
+    for (unsigned i = 0; i < COCO3_MPI_SLOTS; i++) cfg->slot[i] = CART_NONE;
+    cfg->mpi_switch = COCO3_MPI_SLOTS - 1u;   /* slot 4, as Tandy's own */
 }
 
 /* ---- the RAM and the memory extension (design.md §6 M11) -------------- */
@@ -177,6 +180,25 @@ static void c1_edge(coco3_t *m, unsigned i, bool level, uint64_t t) {
         if (m->irq_due[i] < m->due_first) m->due_first = m->irq_due[i];
         mc6809_stop(&m->cpu);   /* a new stop point for the slice (coco3_run) */
     }
+}
+
+/* The CART line (cart.h). A ROM's, tied to the Q clock, reaches PIA1
+ * CB1 as an edge every cycle (CoCo §12.2), so its flag is set again a
+ * cycle after anything clears it: a read of port B's data, RESET, or a
+ * change of CB1's polarity. XRoar toggles the line every 100 ms instead
+ * (its cart.c), and BASIC, which waits for the flag, cannot tell. The
+ * same line is the GIME's EI0, which XRoar's GIME edge-detects as each
+ * cycle begins (tcc1014_mem_cycle): on Q it takes an edge every cycle,
+ * so EI0 is asserted where the enables have it, and latched again as
+ * soon as a read of $FF92 or $FF93 clears it (design.md §7). The GIME's
+ * `il` keeps the line's level for a write that enables EI0. */
+static void cart_q(coco3_t *m, uint64_t t) {
+    bool q = cart_on_q(&m->port);
+    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (q ? GIME_INT_EI0 : 0u));
+    if (!q) return;
+    bool active = (m->pia1.b.cr & MC6821_CR_C1_RISE) != 0;
+    c1_edge(m, 3, !active, t);
+    c1_edge(m, 3, active, t);
 }
 
 static uint64_t next_due(coco3_t *m) {
@@ -843,6 +865,7 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
             if (reg == 2u) m->pia1.b.in = pia1b_pins(m);
             m->pia1.a.in = 0xFEu;   /* PA0, the cassette's comparator: no tape */
             v = mc6821_read(&m->pia1, reg);
+            if (reg == 2u) cart_q(m, access_tick(m) + m->tpc);
         }
         update_irq(m);
         return v;
@@ -850,14 +873,17 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
     if (off == 0x92u || off == 0x93u) {
         (void)before_gime(m);
         uint8_t v = gime_read(&m->gime, a, open_bus(m));
+        if (cart_on_q(&m->port)) gime_interrupt(&m->gime, GIME_INT_EI0);   /* cart_q */
         update_irq(m);
         return v;
     }
     if (off >= 0x90u && off < 0xE0u) return gime_read(&m->gime, a, open_bus(m));
     if (off >= 0xE0u)   /* the vectors, from the ROM whatever the map */
         return m->rom_present ? m->rom[a & (COCO3_ROM_SIZE - 1u)] : open_bus(m);
-    /* SCS, the cartridge's (cart.h): the bus unless it answers. */
-    if (cart_scs(m->gime.reg[0], a)) return cart_io_read(m, a, open_bus(m), access_tick(m));
+    /* SCS, and the rest of the page to $FF8F, the cartridges' (cart.h):
+     * the bus unless one answers. */
+    if (off >= 0x40u && off < 0x90u)
+        return cart_io_read(m, a, cart_scs(m->gime.reg[0], a), open_bus(m), access_tick(m));
     return open_bus(m);   /* the unused */
 }
 
@@ -869,6 +895,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         mc6821_write((off & 0x20u) ? &m->pia1 : &m->pia0, reg, v);
         if (off & 0x20u) {
             if (gime_snoop(&m->gime, a, v)) m->v_no_border = false;
+            if (reg == 3u) cart_q(m, access_tick(m) + m->tpc);
         } else {
             il1_update(m, access_tick(m));
         }
@@ -893,7 +920,8 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         if (r || ext || off < 0xA0u) mc6809_stop(&m->cpu);
         return;
     }
-    if (cart_scs(m->gime.reg[0], a)) cart_io_write(m, a, v, access_tick(m));
+    if (off >= 0x40u && off < 0x90u)
+        cart_io_write(m, a, cart_scs(m->gime.reg[0], a), v, access_tick(m));
 }
 
 /* ---- the slow path (bus.c) -------------------------------------------- */
@@ -924,7 +952,10 @@ static void joysticks_centre(coco3_t *m) {
 }
 
 void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
-    memset(m, 0, sizeof *m);
+    /* Everything but the pool, where the port may already have read the
+     * slots' ROMs (coco3_slot_rom_placed; CoCo §12.8). */
+    _Static_assert(offsetof(coco3_t, cart) + COCO3_CART_POOL == sizeof(coco3_t), "the pool is last");
+    memset(m, 0, offsetof(coco3_t, cart));
     m->cfg = *cfg;
     m->ram = ram;
     size_ram(m, cfg->ram_k);
@@ -933,7 +964,7 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     joysticks_centre(m);
     mc6809_init(&m->cpu);
     pcm_init(&m->pcm, 0, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, 0, 0);
-    cart_init(m, cfg->cart);
+    cart_init(m);
     map(m);
 }
 
@@ -943,10 +974,47 @@ void coco3_reconfigure(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
     map(m);
 }
 
+void coco3_set_port(coco3_t *m, const coco3_config_t *cfg) {
+    m->cfg.cart = cfg->cart;
+    memcpy(m->cfg.slot, cfg->slot, sizeof m->cfg.slot);
+    m->cfg.mpi_switch = cfg->mpi_switch;
+    cart_init(m);
+    map(m);
+}
+
 bool coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len) {
-    if (!cart_load_rom(m, data, len)) return false;
+    return coco3_load_slot_rom(m, 0, data, len);
+}
+
+bool coco3_load_slot_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t len) {
+    if (!cart_load_rom(m, s, data, len)) return false;
     map(m);
     return true;
+}
+
+bool coco3_slot_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len) {
+    if (!cart_rom_placed(m, s, at, len)) return false;
+    map(m);
+    return true;
+}
+
+void coco3_cart_remove(coco3_t *m, unsigned s) {
+    cart_remove_rom(m, s);
+    map(m);
+}
+
+void coco3_cart_autostart(coco3_t *m, unsigned s, bool on) {
+    if (s < COCO3_MPI_SLOTS) m->port.slot[s].autostart = on && m->port.slot[s].rom;
+}
+
+void coco3_cart_selected(coco3_t *m) {
+    map(m);
+    cart_q(m, coco3_ticks(m) + m->tpc);
+    /* A Q line newly selected is an edge for EI0 (cart_q). */
+    if (cart_on_q(&m->port)) {
+        gime_interrupt(&m->gime, GIME_INT_EI0);
+        update_irq(m);
+    }
 }
 
 bool coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len) {
@@ -965,6 +1033,7 @@ bool coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len) {
  * $FF94 zero before $FF95, so the timer starts from $FF95's old value
  * (XRoar's tcc1014_reset). */
 static void reset_lines(coco3_t *m) {
+    cart_reset_select(m);
     mc6821_reset(&m->pia0);
     mc6821_reset(&m->pia1);
     m->pia0.a.c1 = m->pia0.b.c1 = m->pia1.a.c1 = m->pia1.b.c1 = false;
@@ -990,6 +1059,7 @@ static void reset_lines(coco3_t *m) {
     m->due_first = 0;
     m->hs_seen = t;
     m->hs_change = 0;
+    cart_q(m, t + m->tpc);   /* the CART line, from the switch's slot */
     update_irq(m);
     update_sound(m);   /* the bus holds what it had: nothing drives it */
     if (m->cfg.cpu == COCO3_CPU_6309) hd6309_reset(m);
@@ -1158,7 +1228,8 @@ unsigned coco3_joystick_place(const coco3_t *m, unsigned stick, unsigned axis) {
 
 /* After a state's fields are put back (snapshot.c): what is worked out
  * from them rather than kept. The page table and the blocks from the
- * GIME, the extension and the RAM's size; the CPU's lines from the PIAs,
+ * GIME, the extension, the RAM's size and the CTS slot; EI0's level from
+ * the CART line; the CPU's lines from the PIAs,
  * the GIME and the cartridge, and its attention from those (an explicit
  * mc6809_attn, planted out, changed nothing: cart_lines works it out);
  * the keys
@@ -1178,8 +1249,10 @@ void coco3_restored(coco3_t *m) {
     memset(m->keys, 0, sizeof m->keys);
     joysticks_centre(m);
     m->cpu.irq = m->cpu.firq = 0;
+    /* EI0's level is the CART line's, from the port (cart_q). */
+    m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (cart_on_q(&m->port) ? GIME_INT_EI0 : 0u));
     update_irq(m);
-    cart_lines(m);   /* NMI and HALT, which work the CPU's attention out */
+    cart_restored(m);   /* NMI and HALT, which work the CPU's attention out */
     uint32_t now = (uint32_t)coco3_ticks(m);
     coco3_disk_restored(m);
     drivesnd_quiet(&m->pcm.drive);

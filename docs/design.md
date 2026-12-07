@@ -648,6 +648,35 @@ takes 0.25 s in 512 KB at BASIC (65 KB) and 0.35 s in 2 MB (82 KB), well
 under the seconds the whole RAM would cost; a load 0.18 s, or 0.23-0.51 s
 with the power-on.
 
+**M13, the cartridges** (2026-12-06; record in `docs/milestones.md`).
+pico-coco's port (CoCo §12.8) on the GIME's lines: CTS is banks $3E-$3F,
+or $3C-$3F with MC1 and MC0, and the cartridge sees A14 inverted, so a
+32 KB image has its first half at $C000 and its second at $8000 (§7);
+SCS is $FF50-$FF5F, and $FF40-$FF4F with MC2. A ROM pak ties CART to
+the Q clock: PIA1 CB1 sees an edge every cycle, and the GIME's EI0 is
+held, latched again as soon as a read of $FF92 or $FF93 clears it (§7).
+Super Extended BASIC starts such a pak at field 54. The Multi-Pak is
+Tandy's 26-3024 as XRoar's `mpi.c` has it: $FF7F selects the CTS and SCS
+slots, RESET puts both at the front switch, CART comes from the CTS slot
+alone. The slots hold a ROM, the RS-DOS controller (one in the port) or
+the SmartWatch, pico-coco's DS1216 at $FF58-$FF5F, given the DS3231's
+time in the builds that read it (`rtc.c`). The pool is 32 KB, a pak's
+image in a power of two of room, repeated, any other size padded with
+$FF, read by core 1 straight from `/coco/carts/` into the machine with
+the guest stopped. The settings take pico-coco's keys, `cart`, `slot1`
+to `slot4` and `mpi_switch`, with `cart = rsdos` the default, so the
+controller is fitted where Disk BASIC is on the card, as before; Setup
+gains their rows at its end, taken at a hard reset, which now reads the
+cartridges in, Alt+O through a park of its own. Snapshots are version 2:
+the port's fields in the state section's reserved bytes, a path a slot
+in the media, version 1 files still loaded; a state for another port
+powers on with its own, its paks read again by name. The boot agrees
+with XRoar for 600 fields with a Multi-Pak at each switch position, the
+controller in slot 3 or 4, on both CPUs and in 2 MB. NitrOS-9 Level 2's
+`clock2_bnb` reads the SmartWatch at $FF5C without selecting a slot, so
+under it the SmartWatch must have the SCS slot to itself: it cannot share
+a Multi-Pak with the disk controller (read off the module, 2026-12-06).
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -687,4 +716,7 @@ the host harness) before it becomes a constant:
 | Disk BASIC 1.1, the CoCo 1/2's, is the CoCo 3's disk ROM, patched by Super Extended BASIC to 2.1 | Settled 2026-12-05 by the real ROMs executed on the host, held to XRoar for 600 fields, and on the board | High |
 | In 128 KB, NitrOS-9 3.3.0's 6809 Level 2 startup reaches the shell without SETIME's prompt; the 6309's asks | The host (M9, 2026-12-05): typed again at the shell, the same startup asks the time, so at boot the 6809's larger kernel leaves too little beside sysgo and the startup's shell. Not seen on a real CoCo 3 or in XRoar, whose headless DOS boot stalled | Medium |
 | Past 512 KB, a memory extension beside the GIME adds two bits to each bank register (bits 6-7 of a write to $FFA0-$FFAF), latching INIT0's MMUEN and MC3 and INIT1's task itself, gives the picture its 512 KB by bits 0-1 of $FF9B, and is not read back; 1 MB answers to bit 6 alone | XRoar 1.13's coco3.c, its optional DAT board (`readable-dat` off by default), read 2026-12-05 and followed (M11): held to it by the stand-in ROM's walk over every block at 128 KB to 2 MB, 2026-12-05, and NitrOS-9 3.3.0's Level 2 kernels, unchanged, find 1 MB and 2 MB on the host, and on the board (2 MB logged, 2026-12-05; 1 MB by the owner by hand, MFREE 928k as on the host, 2026-12-06). Not checked against any real board's documentation, whose designs differ | Medium |
+| A ROM pak's CART line on the Q clock is an edge on PIA1 CB1 every cycle and EI0 held, latched again at once after a read of $FF92 or $FF93 clears it | CoCo §12.2 and XRoar 1.13's coco3.c (CART to CB1 and EI0), followed (M13). XRoar itself toggles the line every 100 ms instead (its cart.c says why), so the trace agrees only until BASIC enables CB1, instruction 48,369, 2026-12-06; both then start the pak, XRoar at instruction 197,693, this core at 179,487. Super Extended BASIC starts a pak at field 54 on the host. Not seen on a real CoCo 3 | Medium |
+| The GIME presents the cartridge's CTS with A14 inverted: a 32 KB pak's first half at $C000, its second at $8000 | XRoar 1.13's coco3.c, read 2026-12-06 and followed (M13); `test_cart` runs a 32 KB image's second half at $8000 after MC1 and MC0. No real 32 KB pak tried | Medium |
+| The Multi-Pak: $FF7F's bits 5-4 the CTS slot and 1-0 the SCS slot, read back as written, both set to the front switch by RESET; CART from the CTS slot, NMI and HALT from any | XRoar 1.13's mpi.c and pico-coco (CoCo §12.8), followed (M13); the boot agrees with XRoar with the switch at each slot, the controller in slot 3 or 4, 600 fields, 2026-12-06, though the boot does not write $FF7F. Not checked against Tandy's documentation | Medium |
 | RESET does not reach the extension: its MMUEN, task and bits stay as they were, so after a RESET with them set the GIME's $38-$3F gain bank 0's top bits until INIT0 is written | XRoar 1.13's model, whose DAT state no reset clears; followed (M11) so the trace agrees; power-on clears it here. Likely a property of the board, not settled | Low |

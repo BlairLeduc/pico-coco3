@@ -32,6 +32,8 @@ int main(void) {
         CHECK(d.disk_sounds && !d.layout[0], "the drives heard, the standard keys");
         for (unsigned i = 0; i < COCO3_DISK_DRIVES; i++)
             CHECK(!d.boot_disk[i][0], "drive %u empty", i);
+        CHECK(!strcmp(d.cart, "rsdos") && d.mpi_switch == 4u && !d.slot[0][0] && !d.slot[3][0],
+              "the RS-DOS controller; a Multi-Pak's switch at slot 4, its slots empty");
     }
 
     /* ---- an empty file, and one of comments, change nothing ----------- */
@@ -384,6 +386,50 @@ int main(void) {
         CHECK(REWRITE("boot_disk = a.dsk\nboot_disk1 = b.dsk # side 2\n", &k) == SET_OK &&
                   IS("boot_disk = OS9/NOS9_6809_L2.dsk\nboot_disk1 =       # side 2\n"),
               "drive 1 emptied in place:\n%.*s", (int)out_len, out);
+    }
+
+    /* ---- the cartridge and the Multi-Pak (design.md §6 M13), pico-coco's
+     * keys: given, taken out, saved and read back --------------------- */
+    {
+        CHECK(parse(&s, "cart =\n", &line) == SET_OK && !s.cart[0], "no cartridge");
+        CHECK(parse(&s, "cart = Dungeons of Daggorath.ccc # a game\n", &line) == SET_OK &&
+                  !strcmp(s.cart, "Dungeons of Daggorath.ccc"), "cart: %s", s.cart);
+        CHECK(parse(&s, "cart = mpi\nslot1 = game.ccc\nslot3 = rsdos\nslot4 = smartwatch\n"
+                        "mpi_switch = 3\n", &line) == SET_OK,
+              "the Multi-Pak's keys: line %u", line);
+        CHECK(!strcmp(s.cart, "mpi") && !strcmp(s.slot[0], "game.ccc") && !s.slot[1][0] &&
+                  !strcmp(s.slot[2], "rsdos") && !strcmp(s.slot[3], "smartwatch") &&
+                  s.mpi_switch == 3u, "the slots: %s %s %s %s, switch %u", s.slot[0], s.slot[1],
+              s.slot[2], s.slot[3], s.mpi_switch);
+        CHECK(parse(&s, "mpi_switch = 5\n", &line) == SET_BAD_VALUE && s.mpi_switch == 4u,
+              "switch 5 refused");
+        CHECK(parse(&s, "mpi_switch = 0\n", &line) == SET_BAD_VALUE, "switch 0 refused");
+        CHECK(parse(&s, "slot5 = x.ccc\n", &line) == SET_UNKNOWN, "four slots");
+
+        settings_t k = d;
+        snprintf(k.cart, sizeof k.cart, "mpi");
+        snprintf(k.slot[2], sizeof k.slot[2], "rsdos");
+        snprintf(k.slot[3], sizeof k.slot[3], "smartwatch");
+        k.mpi_switch = 3u;
+        CHECK(REWRITE("ram = 512\n", &k) == SET_OK &&
+                  IS("ram = 512\ncart = mpi\nslot3 = rsdos\nslot4 = smartwatch\nmpi_switch = 3\n"),
+              "the Multi-Pak saved:\n%.*s", (int)out_len, out);
+        settings_t back;
+        settings_default(&back);
+        CHECK(settings_parse(&back, out, out_len, &line) == SET_OK &&
+                  !strcmp(back.slot[3], "smartwatch") && back.mpi_switch == 3u, "and read back");
+
+        /* No cartridge differs from the default, and is written. */
+        k = d;
+        k.cart[0] = 0;
+        CHECK(REWRITE("ram = 512\n", &k) == SET_OK && strstr(out, "cart =") &&
+                  settings_parse(&back, out, out_len, &line) == SET_OK && !back.cart[0],
+              "no cartridge saved:\n%.*s", (int)out_len, out);
+        k = d;
+        snprintf(k.cart, sizeof k.cart, "doodle.ccc");
+        CHECK(REWRITE("cart = /COCO/carts/Doodle.CCC   # the drawing one\n", &k) == SET_OK &&
+                  IS("cart = /COCO/carts/Doodle.CCC   # the drawing one\n"),
+              "a cartridge that says the same is left as typed:\n%.*s", (int)out_len, out);
     }
 
     /* ---- the strings the menu shows -------------------------------------- */

@@ -21,7 +21,17 @@
  * state one instruction out must not. Then the refusals — damaged,
  * short, foreign or newer files, fields no running machine keeps,
  * another ROM, RAM, CPU or cartridge, a disk command in hand — each
- * leave the machine that refused it untouched.
+ * leave the machine that refused it untouched. Version 2 (M13) adds the
+ * port: a Multi-Pak machine with $FF7F moved and a SmartWatch set meets
+ * after a load, another port is another machine, its fields no machine
+ * keeps are refused, and M12's version 1 files still load.
+ *
+ * The port's checks bite, each planted alone (2026-12-06): CTS not
+ * restored; a SmartWatch's set not saved; the switch not compared; two
+ * controllers allowed; version 1's check of its one slot gone (bit only
+ * once a ROM pak and a SmartWatch were tried, every version 2 field of
+ * theirs zero); version 1's slot path dropped from its media; EI0 not
+ * put back on restore; the slots' hashes not compared.
  */
 
 #include <stdlib.h>
@@ -31,6 +41,7 @@
 #include "snap_util.h"
 #include "test_util.h"
 #include "rsdos.h"
+#include "smartwatch.h"
 #include "wd1793.h"
 
 static uint8_t rom[COCO3_ROM_SIZE];
@@ -242,7 +253,7 @@ static bool round_trip(const config_t *c, const char *where, int h_fields, bool 
         fprintf(stderr, "    %s %s: check %s\n", c->name, where, snapshot_status_str(st));
         return false;
     }
-    if (strcmp(back.disk[1], "OS9BOOT.DSK") != 0 || back.disk[0][0] || back.cart[0]) {
+    if (strcmp(back.disk[1], "OS9BOOT.DSK") != 0 || back.disk[0][0] || back.cart[0][0]) {
         fprintf(stderr, "    %s %s: the media\n", c->name, where);
         return false;
     }
@@ -557,8 +568,8 @@ static int test_lines(void) {
             d->halt_enable = true;
             d->fdc.drq = false;
         }
-        rsdos_lines(&g, &g.port.slot);
-        CHECK(which == 0 ? g.port.slot.nmi && g.cpu.nmi_line : g.port.slot.halt && g.cpu.halt,
+        rsdos_lines(&g, &g.port.slot[0]);
+        CHECK(which == 0 ? g.port.slot[0].nmi && g.cpu.nmi_line : g.port.slot[0].halt && g.cpu.halt,
               "the line is held (%d)", which);
         CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
         machine(&h, ram_h, 512u, COCO3_CPU_6809, CART_RSDOS, &frame_h);
@@ -591,8 +602,9 @@ static int test_other_machines(void) {
         CHECK(mem_check(&snap, &h, &info, NULL) == o[i].want, "-");
         CHECK(snapshot_other_machine(o[i].want), "-");
         if (check_refused(o[i].want, "another machine")) return 1;
-        CHECK(info.ram_k == 2048u && info.cpu == COCO3_CPU_6809 && info.cart == CART_RSDOS, "-");
-        CHECK(info.rom_present && !info.rom_known && info.cart_rom && !info.cart_known, "-");
+        CHECK(info.ram_k == 2048u && info.cpu == COCO3_CPU_6809 && info.slot[0] == CART_RSDOS &&
+              !info.mpi, "-");
+        CHECK(info.rom_present && !info.rom_known && info.slot_rom[0] && !info.rsdos_known, "-");
         CHECK(info.blocks > 0u && info.blocks < 256u, "-");
     }
     /* Another ROM: one byte of it. */
@@ -655,6 +667,198 @@ static int test_blocks(void) {
     return 0;
 }
 
+/* A Multi-Pak machine (design.md §6 M13): a ROM in slot 1, the
+ * controller in slot 3 and a SmartWatch in slot 4, the switch at 3.
+ * With `moved`, $FF7F is written after the power-on, CTS to slot 1 (a
+ * ROM pak's CART line on Q, onto PIA1 CB1 and EI0) and SCS to slot 4,
+ * and the SmartWatch is set. */
+static uint8_t s_pak[0x2000];
+
+static void machine_mpi(coco3_t *m, uint8_t *ram, video_frame_t *f, bool moved) {
+    coco3_config_t cfg;
+    coco3_config_default(&cfg);
+    cfg.cart = CART_MPI;
+    cfg.slot[0] = CART_ROM;
+    cfg.slot[2] = CART_RSDOS;
+    cfg.slot[3] = CART_SMARTWATCH;
+    cfg.mpi_switch = 2;
+    coco3_init(m, &cfg, ram);
+    coco3_load_rom(m, rom, sizeof rom);
+    for (unsigned i = 0; i < sizeof s_pak; i++) s_pak[i] = (uint8_t)(i * 13u + 1u);
+    coco3_load_slot_rom(m, 0, s_pak, sizeof s_pak);
+    coco3_load_slot_rom(m, 2, disk_rom, sizeof disk_rom);
+    coco3_power_on(m);
+    m->pcm.dc_block = false;
+    coco3_set_frame(m, f);
+    cart_clock_host(m, 850000000u);
+    if (moved) {
+        coco3_slow_write(m, 0xFF7F, 0x03);
+        smartwatch_t *w = &cart_smartwatch(m)->u.clock;
+        w->offset = -86400 * 365;
+        w->sets = 2;
+    }
+}
+
+static int test_port(void) {
+    build_rom(false);
+    machine_mpi(&g, ram_g, &frame_g, true);
+    fields_sound(&g, 20, NULL, NULL);
+    coco3_run(&g, 4567u);
+    CHECK(g.port.cts == 0 && g.port.scs == 3 && cart_on_q(&g.port) && (g.gime.il & GIME_INT_EI0),
+          "the port as moved: CTS %u SCS %u", g.port.cts, g.port.scs);
+    snap_media_t md;
+    memset(&md, 0, sizeof md);
+    snprintf(md.cart[0], sizeof md.cart[0], "PAK.ROM");
+    CHECK(mem_save(&snap, &g, &md) == SNAP_OK, "-");
+
+    /* Into a machine with the same port, $FF7F as RESET left it and no
+     * set: the two meet, straight after and 150 fields on. */
+    machine_mpi(&h, ram_h, &frame_h, false);
+    fields_sound(&h, 7, NULL, NULL);
+    snap_info_t info;
+    snap_media_t back;
+    CHECK(mem_check(&snap, &h, &info, &back) == SNAP_OK, "-");
+    CHECK(info.mpi && info.mpi_switch == 2 && info.slot[0] == CART_ROM && info.slot[1] == CART_NONE &&
+          info.slot[2] == CART_RSDOS && info.slot[3] == CART_SMARTWATCH && info.slot_rom[0] &&
+          info.slot_rom[2] && !info.slot_rom[3] && !info.rsdos_known, "the info names the port");
+    CHECK(!strcmp(back.cart[0], "PAK.ROM") && !back.cart[1][0], "the slots' media");
+    CHECK(mem_load(&snap, &h) == SNAP_OK, "-");
+    CHECK(snap_same(&g, &h, "a Multi-Pak, straight after"), "-");
+    snap_sound_start(&g);
+    size_t na = 0, nb = 0;
+    fields_sound(&g, 150, sound_a, &na);
+    fields_sound(&h, 150, sound_b, &nb);
+    CHECK(snap_same(&g, &h, "a Multi-Pak, 150 fields on"), "-");
+    CHECK(snap_same_sound(sound_a, na, sound_b, nb, "a Multi-Pak"), "-");
+    CHECK(h.port.cts == 0 && (h.gime.il & GIME_INT_EI0) && cart_smartwatch(&h)->u.clock.sets == 2,
+          "the load's port: CTS %u", h.port.cts);
+
+    /* Another port: no Multi-Pak, another switch, another kind in a slot,
+     * another ROM in one. Each names the state's port in its info. */
+    for (int k = 0; k < 4; k++) {
+        coco3_config_t cfg;
+        coco3_config_default(&cfg);
+        cfg.cart = CART_MPI;
+        cfg.slot[0] = CART_ROM;
+        cfg.slot[2] = CART_RSDOS;
+        cfg.slot[3] = CART_SMARTWATCH;
+        cfg.mpi_switch = 2;
+        if (k == 0) cfg.cart = CART_RSDOS;
+        if (k == 1) cfg.mpi_switch = 3;
+        if (k == 2) cfg.slot[3] = CART_NONE;
+        coco3_init(&h, &cfg, ram_h);
+        coco3_load_rom(&h, rom, sizeof rom);
+        if (k == 3) s_pak[100] ^= 1u;
+        coco3_load_slot_rom(&h, 0, s_pak, sizeof s_pak);
+        if (k == 3) s_pak[100] ^= 1u;
+        coco3_load_slot_rom(&h, k == 0 ? 0 : 2, disk_rom, sizeof disk_rom);
+        coco3_power_on(&h);
+        coco3_set_frame(&h, &frame_h);
+        fields_sound(&h, 3, NULL, NULL);
+        CHECK(mem_check(&snap, &h, &info, NULL) == SNAP_OTHER_MACHINE, "another port (%d)", k);
+        CHECK(info.mpi && info.slot[3] == CART_SMARTWATCH, "-");
+        if (check_refused(SNAP_OTHER_MACHINE, "another port")) return 1;
+    }
+
+    /* The port's fields no running machine keeps, each alone, from the
+     * Multi-Pak machine. */
+    machine_mpi(&g, ram_g, &frame_g, true);
+    machine_mpi(&h, ram_h, &frame_h, false);
+    fields_sound(&g, 5, NULL, NULL);
+    REFUSE_POISON(g.port.slot[3].kind = CART_RSDOS, g.port.slot[3].kind = CART_SMARTWATCH,
+                  "two controllers");
+    REFUSE_POISON(g.port.slot[1].kind = CART_MPI, g.port.slot[1].kind = CART_NONE, "a Multi-Pak in a slot");
+    REFUSE_POISON(g.port.slot[1].kind = CART_KINDS, g.port.slot[1].kind = CART_NONE, "a kind past the last");
+    REFUSE_POISON(g.port.slot[1].kind = CART_ROM, g.port.slot[1].kind = CART_NONE, "a ROM pak without its ROM");
+    REFUSE_POISON(g.port.cts = 4u, g.port.cts = 0, "CTS slot 5");
+    REFUSE_POISON(g.port.switch_slot = 4u, g.port.switch_slot = 2, "a switch at 5");
+    int64_t off = cart_smartwatch(&g)->u.clock.offset;
+    REFUSE_POISON(cart_smartwatch(&g)->u.clock.offset = SMARTWATCH_LAST - SMARTWATCH_FIRST + 1,
+                  cart_smartwatch(&g)->u.clock.offset = off, "a set past the calendar's reach");
+    /* Without a Multi-Pak: $FF7F's fields, and a second slot. */
+    machine(&g, ram_g, 512u, COCO3_CPU_6809, CART_RSDOS, &frame_g);
+    machine(&h, ram_h, 512u, COCO3_CPU_6809, CART_RSDOS, &frame_h);
+    fields_sound(&g, 5, NULL, NULL);
+    REFUSE_POISON(g.port.scs = 1u, g.port.scs = 0, "SCS moved without a Multi-Pak");
+    REFUSE_POISON(g.port.slot[2].kind = CART_SMARTWATCH, g.port.slot[2].kind = CART_NONE,
+                  "a third slot without a Multi-Pak");
+    return 0;
+}
+
+/* A version 1 file, as M12 wrote it: version 2's with its port's fields
+ * zero (they were reserved) and its media one slot's path; made from a
+ * version 2 file. It loads, with no cartridge and with the controller;
+ * one that would need version 2's fields is not version 1's. */
+static size_t to_version1(mem_t *m) {
+    const size_t media = SNAP_HEADER_LEN + SNAP_STATE_LEN;
+    size_t cut = SNAP_MEDIA_LEN - SNAP_MEDIA_LEN_1;
+    /* The drives' and slot 1's paths stay; slots 2 to 4's go, the 16
+     * reserved after them kept zero. */
+    memmove(m->buf + media + (SNAP_DRIVES + 1u) * COCO3_PATH_MAX,
+            m->buf + media + (SNAP_DRIVES + SNAP_SLOTS) * COCO3_PATH_MAX,
+            m->len - media - (SNAP_DRIVES + SNAP_SLOTS) * COCO3_PATH_MAX);
+    m->len -= cut;
+    m->buf[8] = 1u;
+    m->buf[9] = 0u;
+    uint32_t len = (uint32_t)(m->len - SNAP_HEADER_LEN);
+    for (unsigned i = 0; i < 4; i++) m->buf[12 + i] = (uint8_t)(len >> (8 * i));
+    mem_recrc(m);
+    return m->len;
+}
+
+static int test_version1(void) {
+    build_rom(false);
+    static const cart_kind_t carts[] = { CART_NONE, CART_RSDOS };
+    for (unsigned i = 0; i < 2; i++) {
+        machine(&g, ram_g, 512u, COCO3_CPU_6809, carts[i], &frame_g);
+        fields_sound(&g, 12, NULL, NULL);
+        coco3_run(&g, 3333u);
+        snap_media_t md;
+        memset(&md, 0, sizeof md);
+        snprintf(md.disk[2], sizeof md.disk[2], "DATA.DSK");
+        snprintf(md.cart[0], sizeof md.cart[0], "OLD.ROM");
+        CHECK(mem_save(&snap, &g, &md) == SNAP_OK, "-");
+        to_version1(&snap);
+        machine(&h, ram_h, 512u, COCO3_CPU_6809, carts[i], &frame_h);
+        fields_sound(&h, 4, NULL, NULL);
+        snap_media_t back;
+        snap_info_t info;
+        CHECK(mem_check(&snap, &h, &info, &back) == SNAP_OK, "version 1, cartridge %d", (int)carts[i]);
+        CHECK(!strcmp(back.disk[2], "DATA.DSK") && !strcmp(back.cart[0], "OLD.ROM") && !back.cart[1][0],
+              "version 1's media");
+        CHECK(!info.mpi && info.slot[0] == carts[i], "-");
+        CHECK(mem_load(&snap, &h) == SNAP_OK, "-");
+        snap_sound_start(&g);
+        fields_sound(&g, 150, NULL, NULL);
+        fields_sound(&h, 150, NULL, NULL);
+        CHECK(snap_same(&g, &h, "version 1, 150 fields on"), "-");
+    }
+    /* A Multi-Pak's state made version 1: not one. */
+    machine_mpi(&g, ram_g, &frame_g, true);
+    machine_mpi(&h, ram_h, &frame_h, true);
+    fields_sound(&g, 5, NULL, NULL);
+    CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
+    to_version1(&snap);
+    if (check_refused(SNAP_NOT_SNAPSHOT, "a Multi-Pak in version 1")) return 1;
+    /* Nor a ROM pak, nor a SmartWatch, in the one slot: their version 2
+     * fields are zero, but M12 had neither kind (cart.h). */
+    for (unsigned i = 0; i < sizeof s_pak; i++) s_pak[i] = (uint8_t)(i * 13u + 1u);
+    for (unsigned i = 0; i < 2; i++) {
+        machine(&g, ram_g, 512u, COCO3_CPU_6809, i ? CART_SMARTWATCH : CART_NONE, &frame_g);
+        if (!i) {
+            coco3_load_slot_rom(&g, 0, s_pak, sizeof s_pak);
+            coco3_power_on(&g);
+        }
+        machine(&h, ram_h, 512u, COCO3_CPU_6809, i ? CART_SMARTWATCH : CART_NONE, &frame_h);
+        fields_sound(&g, 5, NULL, NULL);
+        CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
+        to_version1(&snap);
+        if (check_refused(SNAP_NOT_SNAPSHOT, i ? "a SmartWatch in version 1" : "a ROM pak in version 1"))
+            return 1;
+    }
+    return 0;
+}
+
 static int test_crc(void) {
     static const uint8_t nine[] = "123456789";
     CHECK(snapshot_crc32(0, nine, 9) == 0xCBF43926u, "-");
@@ -664,7 +868,7 @@ static int test_crc(void) {
 
 int main(void) {
     if (test_crc() || test_blocks() || test_round_trips() || test_control() || test_refusals() ||
-        test_other_machines() || test_lines())
+        test_other_machines() || test_lines() || test_port() || test_version1())
         return 1;
     TEST_DONE();
 }

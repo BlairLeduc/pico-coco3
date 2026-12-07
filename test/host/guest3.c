@@ -103,6 +103,26 @@ void guest3_build_disk(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8
     build(g, ram_k, cpu, rom, disk);
 }
 
+void guest3_build_mpi(guest3_t *g, unsigned ram_k, const uint8_t *rom, const uint8_t *disk,
+                      const cart_kind_t kinds[COCO3_MPI_SLOTS], unsigned sw,
+                      const uint8_t *const imgs[COCO3_MPI_SLOTS], const size_t lens[COCO3_MPI_SLOTS]) {
+    coco3_config_t cfg;
+    coco3_config_default(&cfg);
+    cfg.ram_k = ram_k;
+    cfg.cart = CART_MPI;
+    cfg.mpi_switch = (uint8_t)sw;
+    for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) cfg.slot[s] = kinds[s];
+    coco3_init(&g->m, &cfg, g->ram);
+    coco3_load_rom(&g->m, rom, COCO3_ROM_SIZE);
+    for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
+        if (kinds[s] == CART_RSDOS && disk) coco3_load_slot_rom(&g->m, s, disk, COCO3_DISK_ROM_SIZE);
+        else if (imgs && imgs[s]) coco3_load_slot_rom(&g->m, s, imgs[s], lens[s]);
+    }
+    coco3_power_on(&g->m);
+    keymatrix_init(&g->k);
+    g->after_field = NULL;
+}
+
 const char *guest3_row(const coco3_t *m, int r) {
     static char row[33];
     for (int c = 0; c < 32; c++) {

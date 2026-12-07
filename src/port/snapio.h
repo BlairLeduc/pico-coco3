@@ -1,6 +1,6 @@
 /* snapio.h — our save states on the card, /coco/snaps3/SLOTn.SAV
  * (design.md §6 M12), pico-coco's snapio (CoCo §12.5) with this
- * machine's media: the four drives.
+ * machine's media: the four drives and the port's slots (M13).
  *
  * Core 1 only, with the guest parked for the menu and the card mounted
  * (menu.h), like all card work. A save writes SLOTn.NEW, closes it,
@@ -19,8 +19,10 @@
  * A state for another RAM or CPU loads into a machine powered on as it
  * (EL §8.5): snapio_check names it, snapio_power_on switches the machine
  * off and on as it, and snapio_load loads the file the check passed. The
- * ROM and the cartridge are the boot's, and a state for others is
- * refused.
+ * ROM is the boot's, and a state for another is refused. A state for
+ * another port is powered on with the state's (design.md §6 M13): its
+ * kinds, and its ROM paks read from /coco/carts/ by the names the state
+ * kept; a load then refuses a ROM whose bytes are not the state's.
  */
 #ifndef PICO_COCO3_SNAPIO_H
 #define PICO_COCO3_SNAPIO_H
@@ -49,8 +51,9 @@ snap_status_t snapio_check(const coco3_t *m, unsigned slot, snap_info_t *info, b
 
 /* For a state refused as another machine: NULL, with the machine
  * switched off and on with the state's RAM and CPU, its disks back in
- * (core0_power_on); or why it cannot be, with *st the refusal: another
- * ROM or another cartridge than the boot's. */
+ * (core0_power_on), and its port's cartridges read in; or why it cannot
+ * be, with *st the refusal: another ROM than the boot's, or a cartridge
+ * the card does not have, which leaves the port as it was. */
 const char   *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *st);
 
 /* The second pass, over the file the last snapio_check passed, and the

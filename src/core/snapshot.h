@@ -32,17 +32,26 @@
  * the RS-DOS controller between commands (CoCo §12.5's rules: its track
  * in hand is asked for again on a load, wd_restored).
  *
- * No ROM is in a state: the SHA-1 of the 32 KB ROM and of the
+ * No ROM is in a state: the SHA-1 of the 32 KB ROM and of each
  * cartridge's image in its room (Disk BASIC's 8 KB) are, and a state
- * loads only into a machine whose ROMs hash the same and whose RAM, CPU and cartridge are the same,
- * and whose field is the build's, since every count in it is in that
- * machine's ticks. snap_info_t says what a state needs, so that the port
- * can power on as that machine and load it (snapio.h).
+ * loads only into a machine whose ROMs hash the same, whose RAM and CPU
+ * are the same, whose port is (a Multi-Pak or not, its switch, each
+ * slot's kind and ROM), and whose field is the build's, since every
+ * count in it is in that machine's ticks. snap_info_t says what a state
+ * needs, so that the port can power on as that machine and load it
+ * (snapio.h).
+ *
+ * Version 2 (design.md §6 M13) adds the port to the section's reserved
+ * bytes: the Multi-Pak, its switch, $FF7F's two fields, slots 2 to 4's
+ * kinds, ROMs and hashes (slot 1's are where version 1 had the
+ * cartridge's), and each SmartWatch's set (smartwatch.h). A version 1
+ * file reads them as zero, a port with no Multi-Pak, and loads. Its
+ * media have one cartridge's path; version 2's have each slot's.
  *
  * The media are the disks in the four drives, by name, not contents,
- * which stay on the card; and a cartridge's name, written empty until a
- * milestone has cartridges by name (design.md §6 M13). The core carries
- * them and never opens them.
+ * which stay on the card; and each slot's ROM image by name, "" for a
+ * slot whose kind says what it is. The core carries them and never
+ * opens them.
  *
  * States are saved between fields, where the port parks the guest; the
  * time is absolute ticks, so a state taken anywhere resumes where it
@@ -67,13 +76,15 @@
 
 #include "coco3.h"
 
-#define SNAP_VERSION     1u
+#define SNAP_VERSION     2u
 #define SNAP_HEADER_LEN  20u
 #define SNAP_STATE_LEN   1024u
-/* The four drives' paths and the cartridge's, each COCO3_PATH_MAX bytes
- * NUL-padded, then 16 reserved. */
+/* The four drives' paths and the four slots', each COCO3_PATH_MAX bytes
+ * NUL-padded, then 16 reserved; version 1 had one slot's. */
 #define SNAP_DRIVES      COCO3_DISK_DRIVES
-#define SNAP_MEDIA_LEN   ((SNAP_DRIVES + 1u) * COCO3_PATH_MAX + 16u)
+#define SNAP_SLOTS       COCO3_MPI_SLOTS
+#define SNAP_MEDIA_LEN   ((SNAP_DRIVES + SNAP_SLOTS) * COCO3_PATH_MAX + 16u)
+#define SNAP_MEDIA_LEN_1 ((SNAP_DRIVES + 1u) * COCO3_PATH_MAX + 16u)
 #define SNAP_MAP_LEN     (COCO3_BLOCKS / 8u)
 #define SNAP_FIXED_LEN   (SNAP_STATE_LEN + SNAP_MEDIA_LEN + SNAP_MAP_LEN)
 /* The longest a file can be: 2 MB, every block in it. */
@@ -89,7 +100,7 @@ typedef enum {
     SNAP_OTHER_FIELD,     /* another field's shape: the build's          */
     SNAP_OTHER_ROM,       /* the ROM is not the one it ran on            */
     SNAP_OTHER_RAM,       /* another RAM size                            */
-    SNAP_OTHER_MACHINE,   /* another CPU, or another cartridge           */
+    SNAP_OTHER_MACHINE,   /* another CPU, or another port                */
     SNAP_BUSY,            /* a disk command or written track in hand
                              (rsdos.h)                                   */
     SNAP_NO_ROM,          /* the port's: a ROM it needs is not on the card */
@@ -97,10 +108,12 @@ typedef enum {
                              to change: it must be powered on again      */
 } snap_status_t;
 
-/* The port's media at the save, "" for an empty drive. */
+/* The port's media at the save, "" for an empty drive, and each slot's
+ * ROM image, "" where its kind says what it is (slot 0 the port's
+ * without a Multi-Pak). */
 typedef struct {
     char disk[SNAP_DRIVES][COCO3_PATH_MAX];
-    char cart[COCO3_PATH_MAX];
+    char cart[SNAP_SLOTS][COCO3_PATH_MAX];
 } snap_media_t;
 
 /* The machine a state was taken on, for naming it in a refusal and for
@@ -110,9 +123,12 @@ typedef struct {
     coco3_cpu_t cpu;
     bool        rom_present;
     bool        rom_known;       /* Super Extended BASIC (coco3_rom_sha1) */
-    cart_kind_t cart;
-    bool        cart_rom;        /* an image on CTS                       */
-    bool        cart_known;      /* Disk BASIC 1.1 (coco3_disk_rom_sha1)  */
+    bool        mpi;             /* a Multi-Pak, and its switch, 0 to 3   */
+    uint8_t     mpi_switch;
+    cart_kind_t slot[SNAP_SLOTS];      /* slot 0 the port's without one   */
+    bool        slot_rom[SNAP_SLOTS];  /* an image on CTS                 */
+    bool        rsdos_known;     /* the controller's is Disk BASIC 1.1
+                                    (coco3_disk_rom_sha1)                 */
     uint32_t    blocks;          /* the 8 KB blocks the file holds        */
 } snap_info_t;
 

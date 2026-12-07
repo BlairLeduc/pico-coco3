@@ -4,6 +4,153 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M13: the cartridges
+
+On branch `claude/m13-cartridges`, 2026-12-06 (`design.md` §6 M13).
+**Checked on the host and on the owner's Plus 2 W at 300 MHz.**
+
+- `src/core/cart.c`: pico-coco's port (CoCo §12.8) on the GIME's lines.
+  Four slots, slot 0 alone without a Multi-Pak; kinds `CART_ROM`,
+  `CART_RSDOS` and `CART_SMARTWATCH`, numbered as pico-coco's. $FF7F
+  selects the CTS and SCS slots and reads back; RESET puts both at the
+  front switch. The pool, `coco3_t.cart`, is 32 KB: an image in a power
+  of two of room, at least a page, repeated through the window; any
+  other size has the whole window, padded with $FF. The window shows
+  the CTS slot's image with A14 inverted. A reload into the pool's last
+  room gives the room back first; pico-coco kept the old length.
+- `coco3.c`: a ROM pak's CART line on the Q clock. PIA1 CB1 gets an edge
+  every cycle, armed again after a port B read, a CRB write, RESET or a
+  change of CTS slot; the GIME's EI0 is held, latched again after a read
+  of $FF92 or $FF93. `coco3_init` leaves the pool, so the port can read
+  ROMs straight into it; `coco3_set_port` fits a port without touching
+  the rest.
+- `src/core/smartwatch.c`: pico-coco's DS1216, unchanged but for names.
+- `src/core/snapshot.c`: version 2. The port's fields go in the state
+  section's former reserved bytes: the Multi-Pak, its switch, CTS and
+  SCS, slots 2 to 4's kinds, ROM flags and SHA-1s, and each SmartWatch's
+  offset and count of sets. The media hold a path a slot. Each field is
+  held to what a running port keeps (`port_plausible`), and another port
+  is another machine. Version 1 files still load, and one that carries
+  version 2's fields or a kind M12 did not have is refused.
+- `src/core/settings.c`: pico-coco's `cart`, `slot1` to `slot4` and
+  `mpi_switch`; `cart = rsdos` by default, so the controller is fitted
+  where Disk BASIC is on the card, as before.
+- `src/port/carts.c`: pico-coco's, with this machine's kinds. Core 1
+  reads each slot's ROM straight into the pool, at boot and with the
+  guest parked: images from `/coco/carts/`, and Disk BASIC from its
+  file in `/coco/roms/`, checked again by SHA-1. Core 0's power-on fits
+  the port and registers the ROMs where they lie. A slot that fails is
+  emptied, and its reason goes to the menu's status row.
+- `src/port/rtc.c`: pico-coco's, without the shell's clock. The DS3231
+  on i2c0 is read at boot and once a minute, in the release and UART0
+  builds; core 0 gives the time to each SmartWatch before a field.
+- `menu.c`: Setup's last rows are the cartridge, slots 1 to 4 and the
+  switch. Each steps through None, the disk controller, the SmartWatch,
+  the Multi-Pak (the cartridge's row only) and the images in
+  `/coco/carts/`. They take effect at a hard reset, which now reads the
+  cartridges in. Alt+O parks the guest for that read (`PARK_POWER`), and
+  US over the UART does the same. Snapshots carry each slot's name, and
+  a state for another port powers on with its own.
+- `tools/trace/trace-coco3.sh`: `-mpi SWITCH`, `-mpi-rsdos SLOT` and
+  `-cart-rom FILE`, in both XRoar and this core.
+  `tools/make-test-pak.py` writes a pak of this project's own;
+  `tools/board-m13.sh` runs the board's check.
+
+**Checked on the host, 2026-12-06**, on the owner's Mac: all
+thirty-two tests pass, three of them new (`test_mpi`,
+`test_smartwatch` and `test_cart`).
+
+- `test_mpi`, with ROMs of its own: CTS and SCS each to their slot, the
+  SmartWatch in slot 3 once $FF7F is $13, CART from the CTS slot alone
+  on EI0 and CB1 (with a control that has autostart off), NMI and HALT
+  from any slot, RESET to the switch, no $FF7F without a Multi-Pak, one
+  controller, the pool's rooms and the 32 KB window's halves.
+- `test_cart`, on the owner's ROMs: BASIC starts a pak of the test's own
+  at field 54, and with the line off Q (the control) boots to OK
+  instead. An 8 KB image repeats through the window, and taken out
+  leaves BASIC to boot. A 32 KB image's second half runs at $8000. In a
+  Multi-Pak, slot 1's pak starts only with the switch at slot 1. Disk
+  BASIC boots from slot 4, and from slot 3, where DSKINI0 formats a disk
+  with 68 granules free. A BASIC program then reads the SmartWatch in
+  slot 4 through $FF7F, the time set to the second.
+- `test_snapshot`: a Multi-Pak machine, with $FF7F moved and a
+  SmartWatch set a year back, is the same machine after a load and 150
+  fields on. Four kinds of other port are refused as another machine.
+  Nine poisoned port fields are refused as not a state. Version 1 files
+  with no cartridge and with the controller load and meet; version 1
+  files with a Multi-Pak, a ROM pak or a SmartWatch are refused.
+- `test_settings`: the new keys parsed, refused out of range, saved and
+  read back.
+- `test_disk`: its port test now has a 32 KB image's halves swapped,
+  padding with $FF, and the refusal past 32 KB.
+- The trace diff against XRoar 1.13: the boot agrees for 600 fields
+  (2.18 to 2.19 million instructions) with a Multi-Pak:
+  - its switch at slot 4 with the controller there;
+  - at 3 with it there, on both CPUs;
+  - at 1 with it in 4;
+  - at 2 with nothing;
+  - at 4 in 2 MB.
+
+  Each shows the BASIC it should. With a ROM pak the traces part at
+  instruction 48,369, where BASIC enables CB1, because XRoar toggles the
+  line every 100 ms (its `cart.c`). Both then start the pak.
+- Planted, one at a time, each caught:
+  - test_mpi's eight, listed in its header;
+  - in the snapshot: CTS not restored, a SmartWatch's set not saved,
+    the switch not compared, two controllers allowed, version 1's one
+    slot unchecked, version 1's slot path dropped, EI0 not put back, the
+    slots' hashes not compared;
+  - SCS read from the CTS slot (`test_cart`'s SmartWatch read).
+
+  Version 1's check bit only once the test tried a ROM pak and a
+  SmartWatch: the first poisons were refused earlier, for fields version
+  1 cannot hold.
+- The UART0, UART1 and release firmware build under `-Werror`: 329 KB
+  of `.bss`, the pool's extra 16 KB included.
+
+**Checked on the board, 2026-12-06**, on the owner's Plus 2 W (UART0,
+its DS3231 on i2c0), 512 KB and the MC6809E, by `tools/board-m13.sh`
+(log `out/m13/carts-20261206-180529.log`), the test pak on the card as
+`/coco/carts/M13TEST.ROM`:
+
+- The boot from the settings: "Disk controller; 8 KB of the pool used",
+  the DS3231 read at 849,913,504 s from 2000 (23:05:04 UTC), and Disk
+  Extended Color BASIC 2.1.
+- From Setup, a Multi-Pak, the controller in slot 3, the SmartWatch in
+  slot 4 and the switch at 3, then Hard reset: Disk BASIC from slot 3.
+  `test_cart`'s BASIC program read the SmartWatch through slot 4 as
+  " 0 33 7 23 1 6 12 C6", 23:07:33 on Sunday 6 December, about two and a
+  half minutes after the boot's reading.
+- The test pak in slot 1 and the switch at 1, the menu left without a
+  reset, then US (Alt+O): the cartridges read in 42 ms with the guest
+  parked, power off and on, and "M13 PAK RAN" on the screen.
+- That state saved to snapshot slot 3 (51,268 bytes, 0.43 s); the
+  cartridge set back to the controller alone and Hard reset, Disk
+  BASIC; slot 3 loaded (0.24 s), which powered on with the state's
+  Multi-Pak and read the pak in by its name: "M13 PAK RAN" again.
+- Hard reset once more: the settings' controller, Disk BASIC.
+
+The script's first runs failed on its own faults, not the firmware's:
+the dump draws the cursor's row inverse, a space as `#`, which its
+match now allows; and a logger left by a failed run held the port, so
+it now stops its logger on any exit and refuses to go on without one.
+
+The SmartWatch alone in the port read only $FF at first: the
+cartridge's configuration kept only kinds with a ROM (found in the pull
+request's review). Fixed, and checked the same evening by a script of
+the moment like `board-m13.sh`'s first steps (log
+`out/m13/sw-20261206-191457.log`): the SmartWatch chosen from Setup,
+Hard reset, and the same program without its $FF7F lines read
+" 0 26 16 0 2 7 12 C6", 00:16:26 on Monday 7 December, about two minutes
+after the DS3231's reading at 849,917,672 s (00:14:32 UTC).
+
+**Not checked:** core 0's load with a Multi-Pak or a pak; the 6309 and
+2 MB on the board with the port (the host trace covers them). Real
+paks from the card.
+OS-9 Level One's `clock_bb`, which reads the SmartWatch from slot 4. And
+under NitrOS-9 Level 2, `clock2_bnb` with the disk controller in the
+same Multi-Pak, which cannot work (design.md §6 M13).
+
 ## M12: snapshots
 
 On branch `claude/m12-snapshots`, 2026-12-06 (`design.md` §6 M12).

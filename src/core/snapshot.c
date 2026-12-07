@@ -1,5 +1,5 @@
-/* snapshot.c — our own save states (design.md §6 M12; the format is in
- * snapshot.h). pico-coco's container and rules, with the CoCo 3's
+/* snapshot.c — our own save states (design.md §6 M12, M13; the format
+ * is in snapshot.h). pico-coco's container and rules, with the CoCo 3's
  * fields, written by one walk. */
 
 #include "snapshot.h"
@@ -8,9 +8,15 @@
 
 #include "mc6809.h"
 #include "sha1.h"
+#include "smartwatch.h"
 #include "wd1793.h"
 
 static const uint8_t magic[8] = { 'C', 'O', 'C', 'O', '3', 'S', 'N', 'P' };
+
+/* The version being read (read_header): its media hold the drives' paths
+ * and one slot's in version 1, each slot's in version 2, and version 1's
+ * section has nothing of version 2's port (port_plausible). */
+static unsigned s_version = SNAP_VERSION;
 
 /* ---- CRC-32 ---------------------------------------------------------- */
 
@@ -52,9 +58,14 @@ typedef struct {
      * the build's (config.h). */
     uint16_t ram_k;
     uint8_t  cpu_kind;
-    uint8_t  cart_kind;
-    bool     rom_present, cart_rom;
-    uint8_t  rom_hash[SHA1_DIGEST_LEN], cart_hash[SHA1_DIGEST_LEN];
+    bool     rom_present;
+    uint8_t  rom_hash[SHA1_DIGEST_LEN];
+    /* The port: each slot's kind, whether it has a ROM, and its ROM's
+     * hash; slot 0's where version 1 had the cartridge's, the rest at
+     * the section's end (snapshot.h). */
+    uint8_t  slot_kind[SNAP_SLOTS];
+    bool     slot_rom[SNAP_SLOTS];
+    uint8_t  slot_hash[SNAP_SLOTS][SHA1_DIGEST_LEN];
     uint32_t line_ticks;
     uint16_t lines_60, lines_50, hs_low;
     uint8_t  fs_low, sync_lines, reset_phase, timer_offset, timer_ticks;
@@ -111,6 +122,14 @@ typedef struct {
     uint8_t  fdc_cyl[COCO3_DISK_DRIVES];
     bool     buf_had;
     uint8_t  buf_drive, buf_side, buf_cyl;
+
+    /* Version 2's port: the Multi-Pak, its switch and $FF7F's fields; and
+     * each SmartWatch's set, seconds ahead of the host's clock, and how
+     * many sets made it (smartwatch.h), zero in any other slot. */
+    bool     mpi;
+    uint8_t  mpi_switch, cts, scs;
+    uint64_t sw_offset[SNAP_SLOTS];
+    uint32_t sw_sets[SNAP_SLOTS];
 } st_t;
 
 typedef struct {
@@ -163,10 +182,10 @@ static void port_walk(walk_t *w, mc6821_port_t *p) {
 }
 
 static void st_walk(walk_t *w, st_t *s) {
-    w_u16(w, &s->ram_k); w_u8(w, &s->cpu_kind); w_u8(w, &s->cart_kind);
-    w_bool(w, &s->rom_present); w_bool(w, &s->cart_rom);
+    w_u16(w, &s->ram_k); w_u8(w, &s->cpu_kind); w_u8(w, &s->slot_kind[0]);
+    w_bool(w, &s->rom_present); w_bool(w, &s->slot_rom[0]);
     w_bytes(w, s->rom_hash, SHA1_DIGEST_LEN);
-    w_bytes(w, s->cart_hash, SHA1_DIGEST_LEN);
+    w_bytes(w, s->slot_hash[0], SHA1_DIGEST_LEN);
     w_u32(w, &s->line_ticks);
     w_u16(w, &s->lines_60); w_u16(w, &s->lines_50); w_u16(w, &s->hs_low);
     w_u8(w, &s->fs_low); w_u8(w, &s->sync_lines); w_u8(w, &s->reset_phase);
@@ -224,6 +243,16 @@ static void st_walk(walk_t *w, st_t *s) {
     w_bytes(w, s->fdc_cyl, sizeof s->fdc_cyl);
     w_bool(w, &s->buf_had);
     w_u8(w, &s->buf_drive); w_u8(w, &s->buf_side); w_u8(w, &s->buf_cyl);
+
+    /* Version 2: what version 1 left reserved, zero there. */
+    w_bool(w, &s->mpi); w_u8(w, &s->mpi_switch); w_u8(w, &s->cts); w_u8(w, &s->scs);
+    for (unsigned i = 1; i < SNAP_SLOTS; i++) {
+        w_u8(w, &s->slot_kind[i]); w_bool(w, &s->slot_rom[i]);
+        w_bytes(w, s->slot_hash[i], SHA1_DIGEST_LEN);
+    }
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        w_u64(w, &s->sw_offset[i]); w_u32(w, &s->sw_sets[i]);
+    }
 }
 
 unsigned snapshot_state_used(void) {
@@ -236,26 +265,31 @@ unsigned snapshot_state_used(void) {
 
 /* ---- the machine to and from the state --------------------------------- */
 
-/* The cartridge's image as CTS shows it: its room in the pool, which
- * repeats through the window (cart_page), so that Disk BASIC's is the
- * SHA-1 the card knows it by (coco3_disk_rom_sha1). Zero with no ROM,
- * whatever the pool holds. */
-static void cart_hash(const coco3_t *m, uint8_t out[SHA1_DIGEST_LEN]) {
-    const cart_t *c = &m->port.slot;
+/* A slot's image as CTS shows it: its room in the pool, which repeats
+ * through the window (cart_page), so that Disk BASIC's is the SHA-1 the
+ * card knows it by (coco3_disk_rom_sha1). Zero with no ROM, whatever the
+ * pool holds. */
+static void cart_hash(const coco3_t *m, const cart_t *c, uint8_t out[SHA1_DIGEST_LEN]) {
     memset(out, 0, SHA1_DIGEST_LEN);
-    if (c->rom && c->rom_room && c->rom_room <= COCO3_CART_POOL) sha1(m->cart, c->rom_room, out);
+    if (c->rom && c->rom_room && c->rom_at <= COCO3_CART_POOL - c->rom_room)
+        sha1(&m->cart[c->rom_at], c->rom_room, out);
 }
 
 /* What a power-on chooses, the hashes and the field's shape. */
 static void machine_of(const coco3_t *m, st_t *s) {
+    const cart_port_t *p = &m->port;
     s->ram_k = (uint16_t)m->cfg.ram_k;
     s->cpu_kind = (uint8_t)m->cfg.cpu;
-    s->cart_kind = (uint8_t)m->port.slot.kind;
     s->rom_present = m->rom_present;
-    s->cart_rom = m->port.slot.rom;
     memset(s->rom_hash, 0, SHA1_DIGEST_LEN);
     if (m->rom_present) sha1(m->rom, COCO3_ROM_SIZE, s->rom_hash);
-    cart_hash(m, s->cart_hash);
+    s->mpi = p->mpi;
+    s->mpi_switch = p->switch_slot;
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        s->slot_kind[i] = (uint8_t)p->slot[i].kind;
+        s->slot_rom[i] = p->slot[i].rom;
+        cart_hash(m, &p->slot[i], s->slot_hash[i]);
+    }
     s->line_ticks = COCO3_LINE_TICKS;
     s->lines_60 = COCO3_FIELD_LINES;
     s->lines_50 = COCO3_FIELD_LINES_50;
@@ -295,7 +329,15 @@ static void st_from(const coco3_t *m, st_t *s) {
     memcpy(s->ext_bank, m->ext.bank, sizeof s->ext_bank);
     s->ext_vbase = m->ext.vbase;
 
-    if (m->port.slot.kind == CART_RSDOS) {
+    s->cts = m->port.cts;
+    s->scs = m->port.scs;
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        const cart_t *c = &m->port.slot[i];
+        if (c->kind != CART_SMARTWATCH) continue;
+        s->sw_offset[i] = (uint64_t)c->u.clock.offset;
+        s->sw_sets[i] = c->u.clock.sets;
+    }
+    if (m->port.rsdos_slot >= 0) {
         const rsdos_t *d = &m->port.dk;
         const wd1793_t *f = &d->fdc;
         s->dk_latch = d->latch;
@@ -342,7 +384,23 @@ static void st_to(const st_t *s, coco3_t *m) {
     memcpy(m->ext.bank, s->ext_bank, sizeof m->ext.bank);
     m->ext.vbase = s->ext_vbase;
 
-    if (m->port.slot.kind == CART_RSDOS) {
+    /* The port's kinds and ROMs are the machine's already (compatible);
+     * $FF7F's fields and each SmartWatch's set are put back, the key
+     * shut (smartwatch.h), the host's time the machine's own. */
+    cart_port_t *p = &m->port;
+    p->cts = s->cts;
+    p->scs = s->scs;
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        cart_t *c = &p->slot[i];
+        if (c->kind != CART_RSDOS) c->nmi = c->halt = false;
+        if (c->kind != CART_SMARTWATCH) continue;
+        uint32_t host = c->u.clock.host;
+        smartwatch_init(&c->u.clock);
+        c->u.clock.host = host;
+        c->u.clock.offset = (int64_t)s->sw_offset[i];
+        c->u.clock.sets = s->sw_sets[i];
+    }
+    if (p->rsdos_slot >= 0) {
         rsdos_t *d = &m->port.dk;
         wd1793_t *f = &d->fdc;
         d->latch = s->dk_latch;
@@ -359,10 +417,9 @@ static void st_to(const st_t *s, coco3_t *m) {
             f->drv[i].cyl = cyl < last ? cyl : last;
         }
         wd_restored(f, coco3_ticks(m), s->buf_had, s->buf_drive, s->buf_side, s->buf_cyl);
-        rsdos_lines(m, &m->port.slot);   /* NMI and HALT, from the latch and the chip */
-    } else {
-        m->port.slot.nmi = m->port.slot.halt = false;
     }
+    /* NMI and HALT, from the controller's latch and chip, follow in
+     * coco3_restored (cart_restored). */
 }
 
 /* ---- the media ---------------------------------------------------------- */
@@ -379,7 +436,21 @@ static void media_encode(const snap_media_t *md, uint8_t out[SNAP_MEDIA_LEN]) {
     memset(out, 0, SNAP_MEDIA_LEN);
     if (!md) return;
     for (unsigned d = 0; d < SNAP_DRIVES; d++) put_path(out + d * COCO3_PATH_MAX, md->disk[d]);
-    put_path(out + SNAP_DRIVES * COCO3_PATH_MAX, md->cart);
+    for (unsigned i = 0; i < SNAP_SLOTS; i++)
+        put_path(out + (SNAP_DRIVES + i) * COCO3_PATH_MAX, md->cart[i]);
+}
+
+
+static unsigned media_paths(void) {
+    return SNAP_DRIVES + (s_version >= 2u ? SNAP_SLOTS : 1u);
+}
+
+static unsigned media_len(void) {
+    return s_version >= 2u ? SNAP_MEDIA_LEN : SNAP_MEDIA_LEN_1;
+}
+
+static unsigned fixed_len(unsigned version) {
+    return SNAP_STATE_LEN + (version >= 2u ? SNAP_MEDIA_LEN : SNAP_MEDIA_LEN_1) + SNAP_MAP_LEN;
 }
 
 static bool zero(const uint8_t *p, size_t n) {
@@ -390,14 +461,17 @@ static bool zero(const uint8_t *p, size_t n) {
 
 /* Every path ends inside its field, and the reserved bytes are zero. */
 static bool media_plausible(const uint8_t in[SNAP_MEDIA_LEN]) {
-    for (unsigned i = 0; i <= SNAP_DRIVES; i++)
+    unsigned n = media_paths();
+    for (unsigned i = 0; i < n; i++)
         if (!memchr(in + i * COCO3_PATH_MAX, 0, COCO3_PATH_MAX)) return false;
-    return zero(in + (SNAP_DRIVES + 1u) * COCO3_PATH_MAX, 16u);
+    return zero(in + n * COCO3_PATH_MAX, 16u);
 }
 
 static void media_decode(const uint8_t in[SNAP_MEDIA_LEN], snap_media_t *md) {
+    memset(md, 0, sizeof *md);
     for (unsigned d = 0; d < SNAP_DRIVES; d++) memcpy(md->disk[d], in + d * COCO3_PATH_MAX, COCO3_PATH_MAX);
-    memcpy(md->cart, in + SNAP_DRIVES * COCO3_PATH_MAX, COCO3_PATH_MAX);
+    for (unsigned i = 0; i + SNAP_DRIVES < media_paths(); i++)
+        memcpy(md->cart[i], in + (SNAP_DRIVES + i) * COCO3_PATH_MAX, COCO3_PATH_MAX);
 }
 
 /* ---- the RAM's blocks ---------------------------------------------------- */
@@ -456,6 +530,45 @@ static bool near(uint64_t t, uint64_t now, int64_t before, int64_t after) {
 #define C_MD_KNOWN (HD6309_MD_NM | HD6309_MD_FM | HD6309_MD_IL | HD6309_MD_D0)
 #define LINES_ALL  (MC6809_LINE_IRQ | MC6809_LINE_FIRQ | MC6809_LINE_NMI)
 
+static bool has_rsdos(const st_t *s) {
+    for (unsigned i = 0; i < SNAP_SLOTS; i++)
+        if (s->slot_kind[i] == CART_RSDOS) return true;
+    return false;
+}
+
+/* The port as cart.c keeps it: each slot a kind it can hold, a ROM where
+ * the kind takes one, a hash just where there is a ROM, one controller
+ * at most, a SmartWatch's set only in a SmartWatch's slot and no further
+ * ahead or behind than its calendar reaches; without a Multi-Pak, slot 0
+ * alone and $FF7F's fields zero. */
+static bool port_plausible(const st_t *s) {
+    if (s->mpi_switch > 3u || s->cts > 3u || s->scs > 3u) return false;
+    if (!s->mpi && (s->mpi_switch | s->cts | s->scs)) return false;
+    unsigned controllers = 0;
+    const int64_t reach = SMARTWATCH_LAST - SMARTWATCH_FIRST;
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        uint8_t k = s->slot_kind[i];
+        bool rom = s->slot_rom[i];
+        if (k >= CART_KINDS || k == CART_MPI) return false;
+        if (!s->mpi && i > 0 && k != CART_NONE) return false;
+        if (rom != (k == CART_ROM) && !(k == CART_RSDOS && rom)) return false;
+        if (rom == zero(s->slot_hash[i], SHA1_DIGEST_LEN)) return false;
+        if (k == CART_RSDOS) controllers++;
+        int64_t off = (int64_t)s->sw_offset[i];
+        if (k != CART_SMARTWATCH && (off || s->sw_sets[i])) return false;
+        if (off < -reach || off > reach) return false;
+    }
+    if (controllers > 1u) return false;
+    /* Version 1 knew one cartridge, empty or the controller, and left the
+     * rest of this reserved, zero. */
+    if (s_version < 2u) {
+        if (s->mpi || (s->slot_kind[0] != CART_NONE && s->slot_kind[0] != CART_RSDOS)) return false;
+        for (unsigned i = 0; i < SNAP_SLOTS; i++)
+            if (s->sw_offset[i] || s->sw_sets[i]) return false;
+    }
+    return true;
+}
+
 /* The bools as walked: a byte that was neither 0 nor 1 read true, and
  * written back would read 1, so each is checked in the section itself
  * (bools_ok). Here, every field the code divides, indexes, loops or waits
@@ -465,10 +578,8 @@ static bool plausible(const st_t *s) {
     unsigned ram_k = s->ram_k;
     if (ram_k != 128u && ram_k != 512u && ram_k != 1024u && ram_k != 2048u) return false;
     if (s->cpu_kind > COCO3_CPU_6309) return false;
-    if (s->cart_kind != CART_NONE && s->cart_kind != CART_RSDOS) return false;
     if (!s->rom_present && !zero(s->rom_hash, SHA1_DIGEST_LEN)) return false;
-    if (!s->cart_rom && !zero(s->cart_hash, SHA1_DIGEST_LEN)) return false;
-    if (s->cart_rom && s->cart_kind == CART_NONE) return false;
+    if (!port_plausible(s)) return false;
 
     /* The CPU: a wait it can be in, a TFM only on the HD6309 and with
      * registers it names, the 6309's mode bits only on it. */
@@ -537,7 +648,7 @@ static bool plausible(const st_t *s) {
      * latch can select, heads within the drives' reach, and the head's
      * unloading no later than a command's end could have put it. Without
      * the controller, all of it zero. */
-    if (s->cart_kind == CART_RSDOS) {
+    if (has_rsdos(s)) {
         if ((s->fdc_status & WD_ST_BUSY) || s->fdc_drive >= COCO3_DISK_DRIVES || s->fdc_side > 1u)
             return false;
         for (unsigned i = 0; i < COCO3_DISK_DRIVES; i++)
@@ -614,6 +725,7 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
     uint8_t hdr[SNAP_HEADER_LEN];
     memcpy(hdr, magic, sizeof magic);
     put16(hdr + 8, SNAP_VERSION);
+    _Static_assert(SNAP_FIXED_LEN == SNAP_STATE_LEN + SNAP_MEDIA_LEN + SNAP_MAP_LEN, "version 2's");
     put16(hdr + 10, SNAP_HEADER_LEN);
     put32(hdr + 12, SNAP_FIXED_LEN + count * COCO3_BANK_SIZE);
     put32(hdr + 16, crc);
@@ -638,23 +750,25 @@ static snap_status_t read_header(snap_read_fn read, void *ctx, uint32_t *crc, un
     if (memcmp(hdr, magic, sizeof magic) != 0) return SNAP_NOT_SNAPSHOT;
     unsigned v = get16(hdr + 8);
     if (v > SNAP_VERSION) return SNAP_NEWER;
-    uint32_t len = get32(hdr + 12);
-    if (v == 0 || get16(hdr + 10) != SNAP_HEADER_LEN || len < SNAP_FIXED_LEN ||
-        (len - SNAP_FIXED_LEN) % COCO3_BANK_SIZE || (len - SNAP_FIXED_LEN) > COCO3_RAM_MAX)
+    uint32_t len = get32(hdr + 12), fixed = fixed_len(v);
+    if (v == 0 || get16(hdr + 10) != SNAP_HEADER_LEN || len < fixed ||
+        (len - fixed) % COCO3_BANK_SIZE || (len - fixed) > COCO3_RAM_MAX)
         return SNAP_NOT_SNAPSHOT;
+    s_version = v;
     *crc = get32(hdr + 16);
-    *blocks = (len - SNAP_FIXED_LEN) / COCO3_BANK_SIZE;
+    *blocks = (len - fixed) / COCO3_BANK_SIZE;
     return SNAP_OK;
 }
 
 /* The state, the media and the map, the CRC run over them; and the state
  * walked into s_state. False on a short read. */
 static bool read_fixed(snap_read_fn read, void *ctx, uint32_t *crc) {
+    memset(s_media, 0, sizeof s_media);
     if (!read(ctx, s_st, SNAP_STATE_LEN)) return false;
-    if (!read(ctx, s_media, SNAP_MEDIA_LEN)) return false;
+    if (!read(ctx, s_media, media_len())) return false;
     if (!read(ctx, s_map, SNAP_MAP_LEN)) return false;
     *crc = snapshot_crc32(0, s_st, SNAP_STATE_LEN);
-    *crc = snapshot_crc32(*crc, s_media, SNAP_MEDIA_LEN);
+    *crc = snapshot_crc32(*crc, s_media, media_len());
     *crc = snapshot_crc32(*crc, s_map, SNAP_MAP_LEN);
     memset(&s_state, 0, sizeof s_state);
     walk_t w = { s_st, 0, false };
@@ -680,16 +794,23 @@ static void info_of(const st_t *s, snap_info_t *info) {
     info->cpu = s->cpu_kind == COCO3_CPU_6309 ? COCO3_CPU_6309 : COCO3_CPU_6809;
     info->rom_present = s->rom_present;
     info->rom_known = s->rom_present && memcmp(s->rom_hash, coco3_rom_sha1, SHA1_DIGEST_LEN) == 0;
-    info->cart = s->cart_kind == CART_RSDOS ? CART_RSDOS : CART_NONE;
-    info->cart_rom = s->cart_rom;
-    info->cart_known = s->cart_rom && memcmp(s->cart_hash, coco3_disk_rom_sha1, SHA1_DIGEST_LEN) == 0;
+    info->mpi = s->mpi;
+    info->mpi_switch = s->mpi_switch & 3u;
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        uint8_t k = s->slot_kind[i];
+        info->slot[i] = k < CART_KINDS && k != CART_MPI ? (cart_kind_t)k : CART_NONE;
+        info->slot_rom[i] = s->slot_rom[i];
+        if (k == CART_RSDOS)
+            info->rsdos_known = s->slot_rom[i] &&
+                                memcmp(s->slot_hash[i], coco3_disk_rom_sha1, SHA1_DIGEST_LEN) == 0;
+    }
     info->blocks = popcount(s_map);
 }
 
 /* Would this state resume on this machine? Could a machine have written
  * it first; then the field, which is the build's: a state refused for
  * anything after it resumes on a machine powered on as its info says.
- * Then the ROM, the RAM, and the CPU and the cartridge. */
+ * Then the ROM, the RAM, and the CPU and the port. */
 static snap_status_t compatible(const coco3_t *m) {
     const st_t *s = &s_state;
     if (!section_exact(s_st, s) || !plausible(s)) return SNAP_NOT_SNAPSHOT;
@@ -700,8 +821,10 @@ static snap_status_t compatible(const coco3_t *m) {
         memcmp(s->rom_hash, s_mine.rom_hash, SHA1_DIGEST_LEN) != 0)
         return SNAP_OTHER_ROM;
     if (s->ram_k != s_mine.ram_k) return SNAP_OTHER_RAM;
-    if (s->cpu_kind != s_mine.cpu_kind || s->cart_kind != s_mine.cart_kind ||
-        s->cart_rom != s_mine.cart_rom || memcmp(s->cart_hash, s_mine.cart_hash, SHA1_DIGEST_LEN) != 0)
+    if (s->cpu_kind != s_mine.cpu_kind || s->mpi != s_mine.mpi || s->mpi_switch != s_mine.mpi_switch ||
+        memcmp(s->slot_kind, s_mine.slot_kind, sizeof s->slot_kind) != 0 ||
+        memcmp(s->slot_rom, s_mine.slot_rom, sizeof s->slot_rom) != 0 ||
+        memcmp(s->slot_hash, s_mine.slot_hash, sizeof s->slot_hash) != 0)
         return SNAP_OTHER_MACHINE;
     return SNAP_OK;
 }
@@ -783,7 +906,7 @@ const char *snapshot_status_str(snap_status_t st) {
     case SNAP_OTHER_FIELD:   return "another field's timing";
     case SNAP_OTHER_ROM:     return "for another ROM";
     case SNAP_OTHER_RAM:     return "for another RAM size";
-    case SNAP_OTHER_MACHINE: return "for another CPU or cartridge";
+    case SNAP_OTHER_MACHINE: return "for another CPU or cartridges";
     case SNAP_BUSY:          return "the disk is busy";
     case SNAP_NO_ROM:        return "a ROM it needs is missing";
     case SNAP_TORN:          return "cut short while loading";

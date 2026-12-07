@@ -24,6 +24,7 @@
 #include "menu.h"
 #include "panel.h"
 #include "roms.h"
+#include "rtc.h"
 #include "sd.h"
 #include "settingsio.h"
 #include "southbridge.h"
@@ -122,7 +123,17 @@ static void serve_park(void) {
     if (why == PARK_NONE) return;
     __dmb();
     coco3_t *m = (coco3_t *)g_park.m;
-    if (why == PARK_MENU) {
+    if (why == PARK_POWER) {
+        /* Alt+O: the settings' cartridges off the card into the pool,
+         * which the power-on registers; without a card, those in it
+         * stay (design.md §6 M13). */
+        if (sd_present() && storage_mount() == 0) {
+            const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
+            if (err) settingsio_fail("cart", err);
+            storage_unmount();
+        }
+        g_ui.power = true;
+    } else if (why == PARK_MENU) {
         menu_run(m, g_park.page, g_park.alt);
     } else {
         bool alt;
@@ -151,12 +162,17 @@ void core1_main(void) {
     g_c1.lcd_us = time_us_32() - t0;
     panel_init(&s_panel);
 
-    /* 3. The ROMs; then the settings (settingsio.h), and with Disk BASIC
-     *    the disks they name (dskio.h). */
+    /* 3. The ROMs; then the settings (settingsio.h), the cartridges they
+     *    name, straight into the machine's pool, which coco3_init leaves
+     *    (carts.h), and with Disk BASIC the disks (dskio.h). */
     roms_load(g_boot.rom, g_boot.disk_rom, &g_boot.report);
     if (g_boot.report.state != ROMS_FOUND) rom_page(&g_boot.report);
     if (sd_present() && storage_mount() == 0) {
         settingsio_load(&g_ui.set);
+        if (g_boot.report.state == ROMS_FOUND) {
+            const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
+            if (err) settingsio_fail("cart", err);
+        }
         if (g_boot.report.state == ROMS_FOUND && g_boot.report.disk_found)
             g_boot.disks_in = dskio_boot(&g_ui.set);
         storage_unmount();
@@ -164,6 +180,9 @@ void core1_main(void) {
         settingsio_none(&g_ui.set);
     }
     apply_backlight(&g_ui.set);
+
+    /* 4. The time, for a SmartWatch (rtc.h). */
+    (void)rtc_init();
 
     g_boot.ready_us = time_us_32();
     __dmb();
@@ -197,6 +216,7 @@ void core1_main(void) {
          * (dskio.h). After serve_park, on the same core: never while the
          * menu, which serve_park runs, has the card. */
         dskio_idle();
+        rtc_poll();
         log_pump();
 
         /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md

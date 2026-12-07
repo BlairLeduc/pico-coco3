@@ -213,15 +213,33 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
     for (unsigned i = 0; i < COCO3_BLOCKS; i++)
         SNAP_DIFF(a->block[i] - a->ram != b->block[i] - b->ram, "block $%02X's place", i);
 
-    /* The port (cart.h), and its ROM. */
-    const cart_t *p = &a->port.slot, *q = &b->port.slot;
-    SNAP_DIFF(p->kind != q->kind || p->rom != q->rom || p->rom_room != q->rom_room ||
-              p->nmi != q->nmi || p->halt != q->halt, "the cartridge: kind %d/%d", (int)p->kind, (int)q->kind);
-    SNAP_DIFF(p->rom && memcmp(a->cart, b->cart, p->rom_room) != 0, "the cartridge's ROM");
+    /* The port (cart.h): the Multi-Pak, $FF7F's fields, and each slot,
+     * its ROM in the pool and its SmartWatch, the key shut (a load shuts
+     * it, smartwatch.h). */
+    const cart_port_t *pa = &a->port, *pb = &b->port;
+    SNAP_DIFF(pa->mpi != pb->mpi || pa->cts != pb->cts || pa->scs != pb->scs ||
+              pa->switch_slot != pb->switch_slot || pa->rsdos_slot != pb->rsdos_slot ||
+              pa->pool_used != pb->pool_used, "the port: mpi %d/%d, CTS %u/%u, SCS %u/%u",
+              pa->mpi, pb->mpi, pa->cts, pb->cts, pa->scs, pb->scs);
+    for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
+        const cart_t *p = &pa->slot[s], *q = &pb->slot[s];
+        SNAP_DIFF(p->kind != q->kind || p->rom != q->rom || p->autostart != q->autostart ||
+                  p->rom_at != q->rom_at || p->rom_room != q->rom_room || p->nmi != q->nmi ||
+                  p->halt != q->halt, "slot %u: kind %d/%d", s, (int)p->kind, (int)q->kind);
+        SNAP_DIFF(p->rom && memcmp(a->cart + p->rom_at, b->cart + q->rom_at, p->rom_room) != 0,
+                  "slot %u's ROM", s);
+        if (p->kind == CART_SMARTWATCH) {
+            const smartwatch_t *x = &p->u.clock, *y = &q->u.clock;
+            SNAP_DIFF(x->offset != y->offset || x->sets != y->sets || x->host != y->host ||
+                      x->open != y->open || x->key != y->key || x->bit != y->bit,
+                      "slot %u's SmartWatch: offset %lld/%lld", s, (long long)x->offset,
+                      (long long)y->offset);
+        }
+    }
 
     /* The RS-DOS controller, and the chip's track in hand, which is not
      * state but is fetched again (wd_restored) and must be the same. */
-    if (p->kind == CART_RSDOS) {
+    if (pa->rsdos_slot >= 0) {
         const rsdos_t *d = &a->port.dk, *e = &b->port.dk;
         const wd1793_t *f = &d->fdc, *h = &e->fdc;
         SNAP_DIFF(d->latch != e->latch || d->halt_enable != e->halt_enable || d->intrq != e->intrq ||

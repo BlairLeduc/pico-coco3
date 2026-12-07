@@ -9,7 +9,10 @@
  * has the machine (the CPU and the RAM, taken at the next hard reset),
  * the picture's view, the arrows (the keyboard joystick as either stick,
  * analog or digital, or the keys), the backlight, the volume and the
- * drives' sounds. Its text is the CoCo 3's: the GIME's font, 40 columns,
+ * drives' sounds; then the port (design.md §6 M13): a cartridge or a
+ * Multi-Pak, its four slots and its switch, each stepped through None,
+ * the disk controller, the SmartWatch, the Multi-Pak for the port alone,
+ * and the images in /coco/carts/, taken at the next hard reset. Its text is the CoCo 3's: the GIME's font, 40 columns,
  * in both cases.
  */
 
@@ -22,6 +25,7 @@
 
 #include "pico/stdlib.h"
 
+#include "carts.h"
 #include "dirlist.h"
 #include "dskio.h"
 #include "handoff.h"
@@ -138,8 +142,13 @@ enum { P_MAIN, P_DISKS, P_SNAPS, P_SETUP, P_ABOUT, P_HELP };
 enum { I_DISKS, I_SNAPS, I_SETUP, I_SOFT, I_HARD, I_SAVE, I_ABOUT, I_COUNT };
 #define MAIN_ROW(i) (ROW_TOP + (i) + ((i) >= I_SOFT))
 
-enum { D_CPU, D_RAM, D_VIEW, D_ARROWS, D_BACKLIGHT, D_VOLUME, D_SOUNDS, D_COUNT };
-static const int k_setup_row[D_COUNT] = { 0, 1, 3, 4, 6, 7, 8 };
+/* The port's rows come last, so that a run driven over the UART reaches
+ * the others by the same steps as before them (tools/board-m*.sh). */
+enum { D_CPU, D_RAM, D_VIEW, D_ARROWS, D_BACKLIGHT, D_VOLUME, D_SOUNDS,
+       D_CART, D_SLOT1, D_SLOT2, D_SLOT3, D_SLOT4, D_SWITCH, D_COUNT };
+static const int k_setup_row[D_COUNT] = { 0, 1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15 };
+_Static_assert(D_SLOT4 - D_SLOT1 + 1 == COCO3_MPI_SLOTS, "a row for each slot");
+#define SETUP_NOTE_ROW (ROW_TOP + 17)
 
 /* The Disks page: the list, then its button. */
 enum { K_LIST, K_EJECT };
@@ -223,6 +232,60 @@ static void arrows_set(int i) {
     else snprintf(g_ui.set.layout, sizeof g_ui.set.layout, "%s", arrows_label(i));
 }
 
+/* ---- the port: settings.h's names, and /coco/carts/ ----------------------- */
+
+/* The words a slot is stepped through before the images (carts.h): the
+ * Multi-Pak only for the port's own row. */
+static const char *const k_port_words[] = { "", CARTS_RSDOS, CARTS_SMARTWATCH, CARTS_MPI };
+#define PORT_WORDS(port) ((port) ? 4 : 3)
+
+/* The choices for the port's row (port) or a slot's: the words, then the
+ * images listed into s_list as Setup opened. */
+static int cart_choices(bool port) {
+    return PORT_WORDS(port) + (int)s_list.n;
+}
+
+static const char *cart_choice(bool port, int i) {
+    if (i < PORT_WORDS(port)) return k_port_words[i];
+    return s_list.e[i - PORT_WORDS(port)].name;
+}
+
+/* The choice a name is, or -1 for one the list does not hold (a path,
+ * or an image since taken off the card): shown as it is, and stepped
+ * from None. */
+static int cart_index(bool port, const char *name) {
+    for (int i = 0; i < cart_choices(port); i++) {
+        const char *c = cart_choice(port, i);
+        if (i < PORT_WORDS(port) ? !strcasecmp(name, c) : !strcasecmp(base(name), c)) return i;
+    }
+    return -1;
+}
+
+static void cart_step(bool port, char name[COCO3_PATH_MAX], int dir) {
+    int n = cart_choices(port), i = cart_index(port, name);
+    i = i < 0 ? 0 : (i + (dir < 0 ? n - 1 : 1)) % n;
+    snprintf(name, COCO3_PATH_MAX, "%s", cart_choice(port, i));
+}
+
+/* Whether the settings' port is not the one running: it changes at a
+ * hard reset, which reads it in. The controller the boot took out for
+ * want of Disk BASIC is taken out here too (carts_from_card). */
+static bool port_differs(void) {
+    static port_media_t want;
+    carts_from_settings(&want, &g_ui.set);
+    if (!g_boot.report.disk_found) (void)carts_drop_rsdos(&want);
+    const port_media_t *now = &g_boot.port;
+    if (want.mpi != now->mpi || (want.mpi && want.mpi_switch != now->mpi_switch)) return true;
+    for (unsigned i = 0; i < COCO3_MPI_SLOTS; i++)
+        if (strcasecmp(want.slot[i].name, now->slot[i].name)) return true;
+    return false;
+}
+
+static void open_setup(void) {
+    s.page = P_SETUP;
+    if (!s.card || !carts_list(&s_list)) dirlist_clear(&s_list);
+}
+
 /* ---- drawing --------------------------------------------------------------- */
 
 static void draw_frame(const char *title, const char *keys) {
@@ -280,8 +343,20 @@ static void draw_setup(void) {
     snprintf(v, sizeof v, "%u", st->volume);
     setting(D_VOLUME, "Volume", v);
     setting(D_SOUNDS, "Disk sounds", on_off(st->disk_sounds));
-    if (st->cpu != g_ui.cpu || ram_k != g_ui.ram_k)
-        put(ROW_TOP + 10, 1, "The CPU and RAM change at a hard reset.", false);
+    setting(D_CART, "Cartridge", carts_label(st->cart));
+    bool mpi = carts_kind(st->cart) == CART_MPI;
+    for (unsigned i = 0; i < COCO3_MPI_SLOTS; i++) {
+        char n[16];
+        snprintf(n, sizeof n, "  Slot %u", i + 1u);
+        setting(D_SLOT1 + (int)i, n, mpi ? carts_label(st->slot[i]) : "-");
+    }
+    snprintf(v, sizeof v, "%u", st->mpi_switch);
+    setting(D_SWITCH, "  Switch", mpi ? v : "-");
+    bool machine = st->cpu != g_ui.cpu || ram_k != g_ui.ram_k, port = port_differs();
+    if (machine || port)
+        put(SETUP_NOTE_ROW, 1, machine && port ? "These change at a hard reset."
+                               : machine       ? "The CPU and RAM change at a hard reset."
+                                               : "The cartridges change at a hard reset.", false);
 }
 
 /* The entry on the list's row i: ".." first below the root. */
@@ -368,8 +443,9 @@ static void draw_snaps(void) {
         } else {
             char mc[24];
             machine_name(mc, sizeof mc, in->ram_k, in->cpu);
-            snprintf(what, sizeof what, "%s%s, %lu KB", mc, in->cart == CART_RSDOS ? " +DISK" : "",
-                     (unsigned long)in->blocks * 8u);
+            static const char *const kind[CART_KINDS] = { "", " +CART", " +DISK", " +CLOCK", "" };
+            const char *port = in->mpi ? " +MPI" : in->slot[0] < CART_KINDS ? kind[in->slot[0]] : "";
+            snprintf(what, sizeof what, "%s%s, %lu KB", mc, port, (unsigned long)in->blocks * 8u);
         }
         snprintf(l, sizeof l, " Slot %u  %-31.31s", i + 1u, what);
         put(SNAP_LIST_ROW + (int)i, 0, l, i == s_slot);
@@ -754,6 +830,16 @@ static void key_setup(uint8_t c) {
     case D_SOUNDS:
         st->disk_sounds = !st->disk_sounds;
         break;
+    case D_CART:
+        cart_step(true, st->cart, dir);
+        break;
+    case D_SLOT1: case D_SLOT2: case D_SLOT3: case D_SLOT4:
+        if (carts_kind(st->cart) == CART_MPI) cart_step(false, st->slot[s.setup - D_SLOT1], dir);
+        break;
+    case D_SWITCH:
+        if (carts_kind(st->cart) != CART_MPI) break;
+        st->mpi_switch = (st->mpi_switch + (dir < 0 ? COCO3_MPI_SLOTS - 2u : 0u)) % COCO3_MPI_SLOTS + 1u;
+        break;
     }
 }
 
@@ -774,7 +860,7 @@ static void open_item(void) {
     switch (s.item) {
     case I_DISKS: open_disks(); break;
     case I_SNAPS: open_snaps(); break;
-    case I_SETUP: s.page = P_SETUP; break;
+    case I_SETUP: open_setup(); break;
     case I_SOFT:  g_ui.reset = true; s.done = true; break;
     case I_HARD:  g_ui.power = true; s.done = true; break;
     case I_SAVE:  save_settings(); break;
@@ -839,7 +925,7 @@ void menu_run(coco3_t *m, unsigned page, bool alt) {
     case KM_PAGE_DISC:    s.item = I_DISKS; open_disks(); break;
     case KM_PAGE_SNAPSHOT: s.item = I_SNAPS; open_snaps(); break;
     case KM_PAGE_SETUP:
-    case KM_PAGE_MACHINE: s.item = I_SETUP; s.page = P_SETUP; break;
+    case KM_PAGE_MACHINE: s.item = I_SETUP; open_setup(); break;
     case KM_PAGE_ABOUT:   s.item = I_ABOUT; s.page = P_ABOUT; break;
     case KM_PAGE_HELP:    s.page = P_HELP; break;
     default: break;
@@ -866,6 +952,13 @@ void menu_run(coco3_t *m, unsigned page, bool alt) {
         busy_wait_us_32(500);
     }
 
+    /* A hard reset reads the settings' cartridges in first, into the
+     * pool the power-on registers (carts.h); without a card the port
+     * stays as it is. */
+    if (g_ui.power && s.card) {
+        const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
+        if (err) settingsio_fail("cart", err);
+    }
     if (s.card) storage_unmount();
     log_core1("  menu         : closed%s%s\n", g_ui.reset ? ", the reset button" : "",
               g_ui.power ? ", off and on" : "");

@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "carts.h"
 #include "config.h"
 #include "roms.h"
 #include "settings.h"
@@ -66,6 +67,10 @@ typedef struct {
     uint8_t      *disk_rom;     /* COCO3_DISK_ROM_SIZE, after it          */
     unsigned      disks_in;   /* the boot's disks put in (dskio_boot)      */
     uint32_t      ready_us;
+    /* The port's cartridges, their ROMs in the machine's pool (carts.h):
+     * core 1's at boot and while the guest is parked, core 0's power-on
+     * registers them (design.md §6 M13). */
+    port_media_t  port;
 } boot_report_t;
 
 extern boot_report_t g_boot;
@@ -106,6 +111,8 @@ extern ui_t g_ui;
 #define PARK_NONE  0u
 #define PARK_MENU  1u   /* Alt+M, Alt+H or a function key              */
 #define PARK_PAUSE 2u   /* Alt+P                                       */
+#define PARK_POWER 3u   /* Alt+O: the settings' cartridges read in, then
+                           off and on (design.md §6 M13)              */
 typedef struct {
     struct coco3_s  *m;
     unsigned         page;   /* KM_PAGE_ (keymatrix.h)                 */
