@@ -119,6 +119,32 @@ the log on PIO), 512 KB and the MC6809E, by `tools/board-m14.sh` (log
   ran dry for 6,400 to 9,500 samples at each power-on, the guest
   parked, as at M13's boot (7,466); nothing between them.
 
+The pull request's review found four faults, each pico-coco's as well,
+fixed after the board's run:
+
+- Two or more Orchestra-90s in a Multi-Pak summed their differences
+  past what `pcm.c`'s ears have room for, and four overflowed them.
+  `cart_side` now holds the sum to one cartridge's span, as
+  `cart_beside` holds the mono's. `test_audio`'s `test_many_orch`
+  fails with the hold planted out: the side four times one's, and the
+  ears wrapped to within 2 of each other.
+- Core 0 set the UART's format when the guest changed it, beside core
+  1's interrupt on the same UART, and the SDK waits 15 bit times of the
+  old rate for each of the rate and the format: about 100 ms of core 0
+  on leaving 300 baud. Core 0 now passes the format to core 1 in one
+  word, and core 1 sets it with the UART's interrupt held off.
+- 50 to 134.5 baud are beyond the UART's divider, which ran the line
+  fast. Below its least rate, about 143 baud, the line is now off both
+  ways, and the log says so.
+- `test_cart` passed without `orch90.rom`, and `test_sp0256` without
+  `sp0256-al2.bin`; both now skip, as their other parts do.
+
+It also asked that each ear be clipped after its side, not the mono
+before: with the bus at full scale and one DAC full, the other ear
+falls to half. Not changed: `pcm.c`'s arithmetic is bounded at the full
+scale, and the Orchestra-90's player leaves the bus quiet. The two
+serial changes are checked by the builds, not yet on the board.
+
 ## M13: the cartridges
 
 On branch `claude/m13-cartridges`, 2026-12-06 (`design.md` §6 M13).

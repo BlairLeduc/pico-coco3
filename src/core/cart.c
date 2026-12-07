@@ -284,6 +284,12 @@ int32_t cart_side(const coco3_t *m) {
         const cart_t *c = &m->port.slot[s];
         if (c->kind == CART_ORCH90) diff += (int32_t)c->u.orch.left - (int32_t)c->u.orch.right;
     }
+    /* Two or more Orchestra-90s in a Multi-Pak are held to one's span,
+     * half the full scale, as cart_beside holds their sum to the full
+     * scale: pcm.c's ear() has room for no more (its side times its
+     * scale under 2^62). */
+    if (diff > 255) diff = 255;
+    if (diff < -255) diff = -255;
     /* Rounded to the nearest, so that each ear, the mono and this
      * together, stays within a level of its own (pcm.h). */
     int32_t v = diff * (int32_t)(COCO3_SOUND_LEVEL_MAX / 2u);

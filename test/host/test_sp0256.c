@@ -205,7 +205,8 @@ int main(void) {
     FILE *f = fopen(path, "rb");
     if (!f) {
         printf("oracle: skip, no %s\n", path);
-        TEST_DONE();
+        if (test_failures) TEST_DONE();
+        return TEST_SKIP_CODE;
     }
     size_t got = fread(rom, 1, sizeof rom, f);
     fclose(f);

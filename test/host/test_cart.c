@@ -234,10 +234,13 @@ static bool field_heard(void) {
     return moved;
 }
 
+static bool s_no_orch90;   /* its part skipped: the test is a skip */
+
 static int orch90(void) {
     const uint8_t *img = guest3_find_image(CART_IMG_ORCH90);
     if (!img) {
         printf("orchestra-90: skip, no orch90.rom in roms/\n");
+        s_no_orch90 = true;
         return 0;
     }
     orch_len = cart_images[CART_IMG_ORCH90].size;
@@ -308,6 +311,10 @@ int main(void) {
     orch90();
     if (!s_disk_rom && !test_failures) {
         printf("skip: no Disk BASIC 1.1, the Multi-Pak's disk part\n");
+        return TEST_SKIP_CODE;
+    }
+    if (s_no_orch90 && !test_failures) {
+        printf("skip: no orch90.rom, the Orchestra-90's part\n");
         return TEST_SKIP_CODE;
     }
     TEST_DONE();

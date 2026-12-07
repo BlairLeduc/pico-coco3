@@ -24,7 +24,8 @@
  * Planted one at a time for stereo in pico-coco (2026-11-25), each
  * failed: the ears swapped in cart_side; a change of the side alone not
  * stamped; the side set without the pcm brought up to it; and the ears'
- * DC blockers not seeded from the mono's.
+ * DC blockers not seeded from the mono's. Here (2026-12-06), four
+ * Orchestra-90s' side not held to one's failed test_many_orch.
  */
 
 #include <stdlib.h>
@@ -380,6 +381,39 @@ static int test_side(void) {
     return 0;
 }
 
+/* Four Orchestra-90s in a Multi-Pak, each left DAC full and each right
+ * 0: the side is one's, half the full scale (cart_side), where four
+ * times it overflowed pcm.c's ear() and wrapped the ears (found in
+ * M14's review). Held, the left ear stays well above the right. */
+static int test_many_orch(void) {
+    static int16_t lr[2 * COCO3_AUDIO_BUF_LEN];
+    coco3_config_t cfg;
+    coco3_config_default(&cfg);
+    cfg.ram_k = 128;
+    cfg.cart = CART_MPI;
+    for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) cfg.slot[s] = CART_ORCH90;
+    coco3_init(&g_m, &cfg, g_ram);
+    coco3_load_rom(&g_m, rom, sizeof rom);
+    coco3_power_on(&g_m);
+    g_m.pcm.dc_block = false;
+    g_m.pcm.net_on = false;
+    coco3_slow_write(&g_m, 0xFF7A, 0xFF);
+    coco3_slow_write(&g_m, 0xFF7B, 0x00);
+    CHECK(cart_side(&g_m) == (int32_t)(COCO3_SOUND_LEVEL_MAX / 2u),
+          "four Orchestra-90s' side is %ld, not one's %u", (long)cart_side(&g_m),
+          COCO3_SOUND_LEVEL_MAX / 2u);
+    int least = INT32_MAX;
+    for (int f = 0; f < 30; f++) {
+        coco3_run_field(&g_m);
+        size_t n = coco3_audio_drain_stereo(&g_m, lr, COCO3_AUDIO_BUF_LEN);
+        for (size_t i = 0; f >= 2 && i < n; i++)
+            if (lr[2 * i] - lr[2 * i + 1] < least) least = lr[2 * i] - lr[2 * i + 1];
+    }
+    CHECK(least > PCM_FULL_SCALE / 4, "four Orchestra-90s' ears came within %d of each other", least);
+    printf("many orchestra-90s: the side held to one's, the ears at least %d apart\n", least);
+    return 0;
+}
+
 /* PIA1 PB1, an input, reads the bus back, low at 0.3 of full scale or
  * more (XRoar's single_bit_feedback; coco3.c). Here through the I/O page
  * by hand, with the multiplexer on the DAC: the DAC high, then low. */
@@ -418,6 +452,7 @@ int main(void) {
     if (test_count()) return 1;
     if (test_dc_block()) return 1;
     if (test_side()) return 1;
+    if (test_many_orch()) return 1;
     if (test_feedback()) return 1;
     if (test_scripts()) return 1;
     TEST_DONE();
