@@ -142,13 +142,15 @@ enum { P_MAIN, P_DISKS, P_SNAPS, P_SETUP, P_ABOUT, P_HELP };
 enum { I_DISKS, I_SNAPS, I_SETUP, I_SOFT, I_HARD, I_SAVE, I_ABOUT, I_COUNT };
 #define MAIN_ROW(i) (ROW_TOP + (i) + ((i) >= I_SOFT))
 
-/* The port's rows come last, so that a run driven over the UART reaches
- * the others by the same steps as before them (tools/board-m*.sh). */
+/* The port's rows come after the others, so that a run driven over the
+ * UART reaches them by the same steps as before them (tools/board-m*.sh);
+ * stereo, M14's, after the port, whose Orchestra-90 it is for. */
 enum { D_CPU, D_RAM, D_VIEW, D_ARROWS, D_BACKLIGHT, D_VOLUME, D_SOUNDS,
-       D_CART, D_SLOT1, D_SLOT2, D_SLOT3, D_SLOT4, D_SWITCH, D_COUNT };
-static const int k_setup_row[D_COUNT] = { 0, 1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15 };
+       D_CART, D_SLOT1, D_SLOT2, D_SLOT3, D_SLOT4, D_SWITCH, D_STEREO, D_COUNT };
+static const int k_setup_row[D_COUNT] = { 0, 1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 17 };
 _Static_assert(D_SLOT4 - D_SLOT1 + 1 == COCO3_MPI_SLOTS, "a row for each slot");
-#define SETUP_NOTE_ROW (ROW_TOP + 17)
+#define SETUP_NOTE_ROW (ROW_TOP + 19)
+_Static_assert(SETUP_NOTE_ROW < ROW_STATUS, "Setup's rows fit");
 
 /* The Disks page: the list, then its button. */
 enum { K_LIST, K_EJECT };
@@ -236,8 +238,9 @@ static void arrows_set(int i) {
 
 /* The words a slot is stepped through before the images (carts.h): the
  * Multi-Pak only for the port's own row. */
-static const char *const k_port_words[] = { "", CARTS_RSDOS, CARTS_SMARTWATCH, CARTS_MPI };
-#define PORT_WORDS(port) ((port) ? 4 : 3)
+static const char *const k_port_words[] = { "", CARTS_RSDOS, CARTS_SMARTWATCH, CARTS_SSC,
+                                             CARTS_ORCH90, CARTS_RS232, CARTS_MPI };
+#define PORT_WORDS(port) ((port) ? 7 : 6)
 
 /* The choices for the port's row (port) or a slot's: the words, then the
  * images listed into s_list as Setup opened. */
@@ -273,7 +276,7 @@ static void cart_step(bool port, char name[COCO3_PATH_MAX], int dir) {
 static bool port_differs(void) {
     static port_media_t want;
     carts_from_settings(&want, &g_ui.set);
-    if (!g_boot.report.disk_found) (void)carts_drop_rsdos(&want);
+    if (!g_boot.report.img_found[CART_IMG_DISK]) (void)carts_drop_rsdos(&want);
     const port_media_t *now = &g_boot.port;
     if (want.mpi != now->mpi || (want.mpi && want.mpi_switch != now->mpi_switch)) return true;
     for (unsigned i = 0; i < COCO3_MPI_SLOTS; i++)
@@ -352,6 +355,9 @@ static void draw_setup(void) {
     }
     snprintf(v, sizeof v, "%u", st->mpi_switch);
     setting(D_SWITCH, "  Switch", mpi ? v : "-");
+    /* An Orchestra-90's DACs each to its own ear, or the mono to both
+     * (design.md §6 M14). */
+    setting(D_STEREO, "Stereo", on_off(st->stereo));
     bool machine = st->cpu != g_ui.cpu || ram_k != g_ui.ram_k, port = port_differs();
     if (machine || port)
         put(SETUP_NOTE_ROW, 1, machine && port ? "These change at a hard reset."
@@ -474,7 +480,7 @@ static void draw_about(void) {
     snprintf(l, sizeof l, "ROM      %.30s", g_boot.report.name);
     put(r++, 1, l, false);
     snprintf(l, sizeof l, "Disk     %.30s",
-             g_boot.report.disk_found ? g_boot.report.disk_name : "no Disk BASIC");
+             g_boot.report.img_found[CART_IMG_DISK] ? g_boot.report.img_name[CART_IMG_DISK] : "no Disk BASIC");
     put(r++, 1, l, false);
     r++;
     snprintf(l, sizeof l, "Settings %s, %s", SETTINGSIO_PATH,
@@ -839,6 +845,9 @@ static void key_setup(uint8_t c) {
     case D_SWITCH:
         if (carts_kind(st->cart) != CART_MPI) break;
         st->mpi_switch = (st->mpi_switch + (dir < 0 ? COCO3_MPI_SLOTS - 2u : 0u)) % COCO3_MPI_SLOTS + 1u;
+        break;
+    case D_STEREO:
+        st->stereo = !st->stereo;
         break;
     }
 }

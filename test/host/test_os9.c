@@ -20,6 +20,21 @@
  *             would corrupt one, and IDENT marks a CRC that does not
  *             check with '?' where a good one has '.'.
  *
+ *   rs-232    the Deluxe RS-232 Program Pak (design.md §6 M14) in slot
+ *             1 of a Multi-Pak, the controller in slot 4, booted from
+ *             the 6809's 80-track disk, which carries NitrOS-9's sc6551
+ *             and t2_sc6551: ECHO's line to /T2 reaches the host, and
+ *             the host's line, ESC at its end, LIST /T2 shows, through
+ *             the 6551's interrupt on the CART line, which Level 2 takes
+ *             through the GIME's EI0, not PIA1's CB1. The host's line
+ *             comes at 9600 baud, faster than the clock's sixty polls a
+ *             second can take it. The control, the pak in slot 2, whose
+ *             CART the Multi-Pak does not pass, hears nothing. Planted
+ *             (2026-12-06), one at a time: the CART line kept from the
+ *             GIME's EI0 failed it; kept from CB1 it passed; both, it
+ *             failed. At a character a field all three passed, the poll
+ *             alone serving the 6551.
+ *
  * In 128 KB the 6809's startup never asks the time. Run again from the
  * shell the same script does, so at boot the 6809's larger kernel leaves
  * too little beside sysgo and the startup's shell (the 6309's does not):
@@ -41,7 +56,7 @@
 #include "test_util.h"
 #include "video.h"
 
-typedef enum { NOS9_6809, NOS9_6309, DISK_COUNT } disk_id_t;
+typedef enum { NOS9_6809, NOS9_6309, NOS9_6809_80D, DISK_COUNT } disk_id_t;
 
 static const struct {
     const char *name, *sha1;
@@ -50,6 +65,8 @@ static const struct {
       "fb8e26c8d35be95d16c9ccdbe85424f460f2fdfa" },
     { "NitrOS-9 3.3.0, Level 2, 6309, CoCo 3, 40 tracks double-sided, disk 1",
       "be62f9049024c91f0a61f3ed187895c8541bb922" },
+    { "NitrOS-9 3.3.0, Level 2, 6809, CoCo 3, 80 tracks double-sided",
+      "cb6f355eddf8e1736d4b4af8250da381bab3c630" },
 };
 
 static char s_path[DISK_COUNT][2048];
@@ -83,7 +100,25 @@ static video_frame_t s_frame;
 static host_disk_t s_d0, s_d1;
 static host_disk_t *s_drives[COCO3_DISK_DRIVES];
 
-static void serve_fields(guest3_t *gg) { host_disk_serve(&gg->m, s_drives); }
+/* The RS-232 pak's slot, 0 to 3, in a Multi-Pak with the controller in
+ * slot 4, or -1 for none; and its line: what the guest sent, and what
+ * waits to be sent to it. */
+static int      s_rs232_slot = -1;
+static char     s_tx[4096];
+static unsigned s_tx_n;
+static const char *s_rx;
+
+static void serve_fields(guest3_t *gg) {
+    host_disk_serve(&gg->m, s_drives);
+    int c;
+    while ((c = coco3_serial_get(&gg->m)) >= 0)
+        if (s_tx_n + 1u < sizeof s_tx) s_tx[s_tx_n++] = (char)c, s_tx[s_tx_n] = 0;
+    /* As many as the 6551's ring takes, which it receives at the line's
+     * rate, 9600 baud, sixteen a field: faster than Level 2's poll of its
+     * IRQ table on each clock interrupt can take them, so only the pak's
+     * own interrupt on the CART line keeps up. */
+    while (s_rx && *s_rx && coco3_serial_put(&gg->m, (uint8_t)*s_rx)) s_rx++;
+}
 
 /* ---- The screen, read from the frame ------------------------------------ */
 
@@ -224,7 +259,14 @@ static bool text_rows_agree(void);
 /* Disk BASIC, then DOS with s_d0 in drive 0 and an empty disk in drive 1,
  * as the Disks page makes one. True once the shell's prompt shows. */
 static bool boot(unsigned ram_k, coco3_cpu_t cpu, int max) {
-    guest3_build_disk(&g, ram_k, cpu, s_rom, s_disk_rom);
+    if (s_rs232_slot >= 0) {
+        cart_kind_t kinds[COCO3_MPI_SLOTS] = { CART_NONE, CART_NONE, CART_NONE, CART_RSDOS };
+        kinds[s_rs232_slot] = CART_RS232;
+        guest3_build_mpi(&g, ram_k, s_rom, s_disk_rom, kinds, 3u, NULL, NULL);   /* the MC6809E */
+        (void)cpu;
+    } else {
+        guest3_build_disk(&g, ram_k, cpu, s_rom, s_disk_rom);
+    }
     coco3_set_frame(&g.m, &s_frame);
     g.after_field = serve_fields;
     host_disk_free(&s_d1);
@@ -424,6 +466,101 @@ static int test_memory(disk_id_t id, coco3_cpu_t cpu, unsigned ram_k) {
     return 0;
 }
 
+/* A line typed at OS-9's shell, each '_' as OS-9's keyboard takes it,
+ * CLEAR and '-' (CC3IO's key table), so Ctrl and '-' on the PicoCalc,
+ * whose Ctrl is CLEAR; SHIFT and the up arrow, which Color BASIC takes
+ * for '_', is another code to OS-9. pico-coco's os9_type. */
+static void os9_type(const char *line) {
+    char seg[256];
+    while (*line) {
+        size_t n = strcspn(line, "_");
+        if (n) {
+            snprintf(seg, sizeof seg, "%.*s", (int)n, line);
+            guest3_type(&g, seg);
+            line += n;
+        }
+        if (*line == '_') {
+            keymatrix_event(&g.k, KEY_EV_PRESSED, PICOCALC_KEY_CTRL);
+            keymatrix_event(&g.k, KEY_EV_PRESSED, '-');
+            keymatrix_event(&g.k, KEY_EV_RELEASED, '-');
+            keymatrix_event(&g.k, KEY_EV_RELEASED, PICOCALC_KEY_CTRL);
+            guest3_fields(&g, 20);
+            line++;
+        }
+    }
+}
+
+/* A session on /T2: false if the modules do not load; *sent and *heard
+ * whether ECHO's line reached the host and LIST read the host's line.
+ *
+ * The pipe device is attached first, its storage holding RAM in the
+ * system map's top free slot. Without it NitrOS-9 3.3.0 refuses /T2's
+ * attach with error 207, as a CoCo 3 would: IOMan links the loaded
+ * modules' block into that slot, whose pages the system's page map
+ * still shows free (3.3.0's F$SRqMem no longer marks them from the DAT
+ * image: fsrqmem.asm's IFEQ 1), so the driver's storage, taken from the
+ * top down, lands there, and F$AllImg finds a module's block, not RAM,
+ * and fails (fallimg.asm). Seen in the system DAT image and block map at
+ * each call, 2026-12-06: slot 3 block $0C marked $03 when it failed, and
+ * with the pipe's storage in slot 3, the modules in slot 2 and the
+ * driver's storage in slot 4. The driver and descriptor are merged and
+ * loaded as one, one block; the shell types in lower case. */
+static bool rs232_session(bool *sent, bool *heard) {
+    s_tx_n = 0;
+    s_tx[0] = 0;
+    s_rx = NULL;
+    *sent = *heard = false;
+    if (!shell("iniz pipe\r", 30) || screen_has("ERROR")) return false;
+    os9_type("merge /d0/nitros9/6809l2/modules/scf/sc6551.dr "
+             "/d0/nitros9/6809l2/modules/scf/t2_sc6551.dd >/d0/rs232\r");
+    if (!prompt(60) || screen_has("ERROR")) {
+        printf("rs232: MERGE failed\n");
+        dump();
+        return false;
+    }
+    /* MERGE's file is not executable, which LOAD wants. */
+    if (!shell("attr /d0/rs232 e pe\r", 30) || !shell("load /d0/rs232\r", 30) ||
+        screen_has("ERROR")) {
+        printf("rs232: LOAD failed\n");
+        dump();
+        return false;
+    }
+    /* A line out. */
+    *sent = shell("echo hello from os9>/t2\r", 30) && strstr(s_tx, "hello from os9\r") != NULL;
+    if (!*sent) {
+        printf("rs232: the host got \"%s\"\n", s_tx);
+        dump();
+    }
+    /* A line in, and ESC, OS-9's end of file, for LIST: sent once /T2 is
+     * open, its DTR on; before, the 6551's receiver is off and the line
+     * lost (acia6551.h). */
+    guest3_type(&g, "list /t2\r");
+    for (int f = 0; f < 600 && !(coco3_serial(&g.m)->command & ACIA_CMD_DTR); f++)
+        guest3_fields(&g, 1);
+    s_rx = "PICOCALC SAYS HI\r\x1b";
+    *heard = prompt(20) && screen_has("PICOCALC SAYS HI");
+    return true;
+}
+
+static int test_rs232(void) {
+    bool sent, heard;
+    s_rs232_slot = 0;
+    CHECK(load(NOS9_6809_80D) && boot(512, COCO3_CPU_6809, 90),
+          "RS-232: the 80-track disk boots from a Multi-Pak");
+    CHECK(shell("tmode pau=0\r", 30), "RS-232: TMODE");
+    CHECK(rs232_session(&sent, &heard), "RS-232: the modules load");
+    CHECK(sent, "RS-232: ECHO >/T2 did not reach the host");
+    if (!heard) dump();
+    CHECK(heard, "RS-232: LIST /T2 did not read the host's line");
+    s_rs232_slot = 1;
+    CHECK(load(NOS9_6809_80D) && boot(512, COCO3_CPU_6809, 90), "RS-232 control: it boots");
+    CHECK(shell("tmode pau=0\r", 30), "RS-232 control: TMODE");
+    CHECK(rs232_session(&sent, &heard), "RS-232 control: the modules load");
+    CHECK(!heard, "RS-232 control: the pak in slot 2, its CART not passed, was heard");
+    s_rs232_slot = -1;
+    return 0;
+}
+
 int main(void) {
     const char *dir;
     s_rom = guest3_find_rom(&dir);
@@ -441,6 +578,11 @@ int main(void) {
                dir);
         return TEST_SKIP_CODE;
     }
+    /* OS9_ONLY_RS232 runs the RS-232 session alone, while working on it. */
+    if (getenv("OS9_ONLY_RS232")) {
+        if (test_rs232()) return 1;
+        TEST_DONE();
+    }
     if (test_boot()) return 1;
     CHECK(s_basic_agrees, "Disk BASIC's screen: coco3_text_row and the frame differ");
     CHECK(s_width40_agrees, "WIDTH 40 at 199 lines: coco3_text_row and the frame differ");
@@ -451,6 +593,7 @@ int main(void) {
     if (test_memory(NOS9_6309, COCO3_CPU_6309, 512)) return 1;
     if (test_memory(NOS9_6809, COCO3_CPU_6809, 2048)) return 1;
     if (test_memory(NOS9_6309, COCO3_CPU_6309, 2048)) return 1;
+    if (test_rs232()) return 1;
     host_disk_free(&s_d0);
     host_disk_free(&s_d1);
     TEST_DONE();

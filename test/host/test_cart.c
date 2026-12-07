@@ -17,6 +17,16 @@
  *     then a BASIC program reads the SmartWatch in slot 4, its SCS
  *     selected by $FF7F, the key sent by the addresses it PEEKs
  *     (smartwatch.h), as tools/board-m13.sh does on the board.
+ *   - The Orchestra-90 CC (design.md §6 M14; CoCo §12.10), its ROM
+ *     orch90.rom in roms/ (skipped without it): known by its SHA-1 and
+ *     fitted with its DACs, it starts to its title, and S, ENTER, P,
+ *     ENTER plays the William Tell Overture through them, heard beside
+ *     the multiplexer; the ROM with one byte changed is a plain
+ *     cartridge, whose port takes nothing at $FF7A; and a SmartWatch
+ *     beside it in a Multi-Pak takes none of its DACs' writes. Planted
+ *     in pico-coco, each failed (2026-11-24): the right DAC dropped from
+ *     the mix, the bus not updated after a DAC's write (test_audio), and
+ *     a slot of another kind taking the DACs' writes (here).
  */
 
 #include <stdio.h>
@@ -211,6 +221,82 @@ static int mpi_carts(void) {
     return 0;
 }
 
+static uint8_t orch_img[COCO3_CART_SIZE];
+static size_t  orch_len;
+
+/* Whether a field's samples, drained after it, ever vary. */
+static bool field_heard(void) {
+    static int16_t buf[4096];
+    bool moved = false;
+    size_t n;
+    while ((n = coco3_audio_drain(&g.m, buf, 4096)) > 0)
+        for (size_t i = 1; i < n; i++) moved |= buf[i] != buf[0];
+    return moved;
+}
+
+static bool s_no_orch90;   /* its part skipped: the test is a skip */
+
+static int orch90(void) {
+    const uint8_t *img = guest3_find_image(CART_IMG_ORCH90);
+    if (!img) {
+        printf("orchestra-90: skip, no orch90.rom in roms/\n");
+        s_no_orch90 = true;
+        return 0;
+    }
+    orch_len = cart_images[CART_IMG_ORCH90].size;
+    memcpy(orch_img, img, orch_len);
+
+    build_with_cart(orch_img, orch_len, true);
+    CHECK(g.m.port.slot[0].kind == CART_ORCH90 && g.m.port.slot[0].autostart,
+          "orch90.rom is not known as the Orchestra-90");
+    guest3_fields(&g, 200);
+    CHECK(on_screen("ORCHESTRA-90/CC (TM)"), "the Orchestra-90's title is not on the screen");
+    guest3_type(&g, " ");
+    guest3_fields(&g, 120);
+    CHECK(on_screen("/ WILLIAM TELL OVERTURE"), "no William Tell Overture after a key");
+    guest3_type(&g, "S\r");
+    guest3_fields(&g, 300);
+    guest3_type(&g, "P\r");
+    /* The player moves the DACs, and the multiplexer is not on the
+     * cartridge: what is heard is beside it. */
+    unsigned writes = 0, heard = 0;
+    uint8_t last_l = g.m.port.slot[0].u.orch.left;
+    (void)field_heard();
+    for (int i = 0; i < 300; i++) {
+        guest3_fields(&g, 1);
+        heard += field_heard();
+        writes += g.m.port.slot[0].u.orch.left != last_l;
+        last_l = g.m.port.slot[0].u.orch.left;
+    }
+    CHECK(writes > 50u, "the left DAC moved in only %u of 300 fields of playing", writes);
+    CHECK(heard > 50u, "the Orchestra-90 played and was heard in only %u of 300 fields", heard);
+    printf("orchestra-90: the overture moved the left DAC in %u of 300 fields, heard in %u\n",
+           writes, heard);
+
+    /* The control: one byte changed is a ROM, not an Orchestra-90, and
+     * its port takes nothing at $FF7A. */
+    orch_img[orch_len - 1] ^= 0x01u;
+    build_with_cart(orch_img, orch_len, true);
+    orch_img[orch_len - 1] ^= 0x01u;
+    CHECK(g.m.port.slot[0].kind == CART_ROM, "a changed image was still known as the Orchestra-90");
+    bus_write(&g.m, 0xFF7A, 0x80);
+    CHECK(g.m.port.slot[0].u.orch.left == 0 && cart_beside(&g.m) == 0, "a ROM cartridge took a DAC's write");
+
+    /* Nor does a SmartWatch beside an Orchestra-90 in a Multi-Pak. */
+    cart_kind_t kinds[COCO3_MPI_SLOTS] = { CART_NONE, CART_NONE, CART_NONE, CART_SMARTWATCH };
+    const uint8_t *imgs[COCO3_MPI_SLOTS] = { orch_img, NULL, NULL, NULL };
+    size_t lens[COCO3_MPI_SLOTS] = { orch_len, 0, 0, 0 };
+    guest3_build_mpi(&g, 512, s_rom, NULL, kinds, 0, imgs, lens);
+    smartwatch_t before = g.m.port.slot[3].u.clock;
+    bus_write(&g.m, 0xFF7A, 0x5A);
+    bus_write(&g.m, 0xFF7B, 0xA5);
+    CHECK(g.m.port.slot[0].kind == CART_ORCH90 && g.m.port.slot[0].u.orch.left == 0x5A &&
+          g.m.port.slot[0].u.orch.right == 0xA5, "the Orchestra-90 in slot 1 missed its DACs' writes");
+    CHECK(memcmp(&before, &g.m.port.slot[3].u.clock, sizeof before) == 0,
+          "the SmartWatch in slot 4 took the Orchestra-90's writes");
+    return 0;
+}
+
 int main(void) {
     const char *dir = NULL;
     s_rom = guest3_find_rom(&dir);
@@ -222,8 +308,13 @@ int main(void) {
     own_cart();
     cart_32k();
     mpi_carts();
+    orch90();
     if (!s_disk_rom && !test_failures) {
         printf("skip: no Disk BASIC 1.1, the Multi-Pak's disk part\n");
+        return TEST_SKIP_CODE;
+    }
+    if (s_no_orch90 && !test_failures) {
+        printf("skip: no orch90.rom, the Orchestra-90's part\n");
         return TEST_SKIP_CODE;
     }
     TEST_DONE();

@@ -3,10 +3,13 @@
 # (CoCo §15.2, EL §11.4, design.md §6 M2).
 #
 #   tools/trace/trace-coco3.sh [-ram 128|512|1024|2048] [-cpu 6309] [-fields N] [-synth]
-#                              [-cart rsdos | -cart-rom FILE] [-mpi SWITCH [-mpi-rsdos SLOT]]
+#                              [-cart rsdos|orch90 | -cart-rom FILE] [-mpi SWITCH [-mpi-rsdos SLOT]]
 #
 # -cart rsdos fits the RS-DOS controller in both, Disk BASIC 1.1 from
 # roms/ (XRoar finds it there as disk11), with no disk (design.md §6 M7).
+# -cart orch90 fits the Orchestra-90: XRoar's of that name, and here its
+# ROM, roms/orch90.rom, which the port knows by its SHA-1 (design.md §6
+# M14).
 # -mpi fits a Multi-Pak in both, its switch at SWITCH, 1 to 4 (XRoar's
 # -mpi-slot, 0 to 3), and -mpi-rsdos the controller in its slot SLOT
 # (design.md §6 M13).
@@ -77,7 +80,11 @@ fi
     -rompath "$roms" -ram-init clear -ui null -ao null -trace \
     -timeout "$secs" > "$out/$tag.xroar" 2>&1 || true
 set -- -ram "$ram" -cpu "$cpu" -fields "$fields"
-[ -z "$cart" ] || set -- "$@" -cart "$cart"
+if [ "$cart" = orch90 ]; then
+    set -- "$@" -cart-rom "$roms/orch90.rom"
+elif [ -n "$cart" ]; then
+    set -- "$@" -cart "$cart"
+fi
 [ -z "$pak" ] || set -- "$@" -cart-rom "$pak"
 [ -z "$mpi" ] || set -- "$@" -mpi "$mpi"
 [ -z "$mpi_rsdos" ] || set -- "$@" -mpi-rsdos "$mpi_rsdos"

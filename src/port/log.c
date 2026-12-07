@@ -10,10 +10,17 @@
 #include "pico/stdlib.h"
 
 #include "config.h"
+#include "piouart.h"
 
-/* The log's UART: stdio's. */
+/* The log's UART: stdio's, or the PIO one in the UART0 build, whose
+ * hardware UART0 is the RS-232 pak's (piouart.h). */
+#if PICO_COCO3_LOG_PIO
+#define LOG_WRITABLE() piouart_writable()
+#define LOG_PUTC(c)    piouart_putc(c)
+#else
 #define LOG_WRITABLE() uart_is_writable(uart_default)
 #define LOG_PUTC(c)    uart_putc_raw(uart_default, (c))
+#endif
 
 /* Power of two, so the indices can run free and wrap by mask. */
 #define LOG_RING COCO3_LOG_RING

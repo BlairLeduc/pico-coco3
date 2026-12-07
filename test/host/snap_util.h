@@ -262,6 +262,50 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
                   f->req.get != h->req.get || f->req.put != h->req.put, "the track in hand");
     }
 
+    /* M14's (design.md §6 M14): each Orchestra-90's DACs; the
+     * Speech/Sound Cartridge, its chips' registers, RAM and clocks; and
+     * the RS-232 pak's 6551 and its rings (acia6551.h). */
+    for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++)
+        if (pa->slot[s].kind == CART_ORCH90)
+            SNAP_DIFF(pa->slot[s].u.orch.left != pb->slot[s].u.orch.left ||
+                      pa->slot[s].u.orch.right != pb->slot[s].u.orch.right,
+                      "slot %u's Orchestra-90 DACs", s);
+    SNAP_DIFF(pa->ssc_slot != pb->ssc_slot || pa->ssc_roms != pb->ssc_roms,
+              "the Speech/Sound Cartridge: slot %d/%d", pa->ssc_slot, pb->ssc_slot);
+    if (cart_ssc_live(pa)) {
+        const ssc_t *p = &pa->ssc, *q = &pb->ssc;
+        SNAP_DIFF(p->cpu.pc != q->cpu.pc || p->cpu.sp != q->cpu.sp || p->cpu.st != q->cpu.st ||
+                  p->cpu.cycles != q->cpu.cycles || memcmp(p->cpu.rf, q->cpu.rf, sizeof p->cpu.rf) != 0,
+                  "the TMS7040: PC %04X/%04X", p->cpu.pc, q->cpu.pc);
+        SNAP_DIFF(memcmp(p->ram, q->ram, sizeof p->ram) != 0 || p->busy != q->busy ||
+                  p->cycle0 != q->cycle0 || p->sp_next != q->sp_next || p->level != q->level,
+                  "the SSC's board: level %u/%u", (unsigned)p->level, (unsigned)q->level);
+        SNAP_DIFF(memcmp(p->ay.reg, q->ay.reg, sizeof p->ay.reg) != 0 || p->ay.t != q->ay.t ||
+                  p->ay.rng != q->ay.rng, "the AY");
+        SNAP_DIFF(p->sp.pc != q->sp.pc || p->sp.lrq != q->sp.lrq || p->sp.sby != q->sp.sby ||
+                  p->sp.samples != q->sp.samples, "the SP0256: PC %X/%X", (unsigned)p->sp.pc,
+                  (unsigned)q->sp.pc);
+    }
+    SNAP_DIFF(pa->rs232_slot != pb->rs232_slot || pa->cart_low != pb->cart_low,
+              "the RS-232 pak: slot %d/%d, CART %d/%d", pa->rs232_slot, pb->rs232_slot,
+              pa->cart_low, pb->cart_low);
+    if (pa->rs232_slot >= 0) {
+        const acia_t *p = &pa->acia, *q = &pb->acia;
+        SNAP_DIFF(p->control != q->control || p->command != q->command || p->status != q->status ||
+                  p->tdr != q->tdr || p->rdr != q->rdr || p->irq_src != q->irq_src,
+                  "the 6551's registers: status %02X/%02X", p->status, q->status);
+        SNAP_DIFF(p->tx_busy != q->tx_busy || p->tx_shift != q->tx_shift || p->tx_end != q->tx_end ||
+                  p->tx_next != q->tx_next || p->rx_busy != q->rx_busy || p->rx_shift != q->rx_shift ||
+                  p->rx_end != q->rx_end || p->due != q->due || p->frame != q->frame,
+                  "the 6551's characters in hand");
+        const acia_ring_t *r[2][2] = { { &p->tx, &q->tx }, { &p->rx, &q->rx } };
+        for (unsigned i = 0; i < 2; i++)
+            SNAP_DIFF(r[i][0]->head != r[i][1]->head || r[i][0]->tail != r[i][1]->tail ||
+                      r[i][0]->lost != r[i][1]->lost ||
+                      memcmp(r[i][0]->buf, r[i][1]->buf, sizeof r[i][0]->buf) != 0,
+                      "the 6551's %s ring", i ? "receive" : "transmit");
+    }
+
     /* The page table, each pointer as a place in its own machine. */
     for (unsigned pg = 0; pg < COCO3_PAGE_COUNT; pg++) {
         SNAP_DIFF(snap_place(a, a->page[pg].read) != snap_place(b, b->page[pg].read) ||

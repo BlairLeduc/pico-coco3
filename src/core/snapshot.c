@@ -130,19 +130,24 @@ typedef struct {
     uint8_t  mpi_switch, cts, scs;
     uint64_t sw_offset[SNAP_SLOTS];
     uint32_t sw_sets[SNAP_SLOTS];
+
+    /* Version 3's: each Orchestra-90's DACs, zero in any other slot
+     * (CoCo §12.10). */
+    uint8_t  orch_l[SNAP_SLOTS], orch_r[SNAP_SLOTS];
 } st_t;
 
 typedef struct {
     uint8_t *b;
     unsigned at;
     bool     out;
+    unsigned len;            /* the section's                              */
 } walk_t;
 
 /* A walk past the section stops there, and leaves `at` past its end,
  * which test_snapshot checks never happens (snapshot_state_used). */
 static void w_bytes(walk_t *w, void *p, unsigned n) {
-    if (w->at + n > SNAP_STATE_LEN) {
-        w->at = SNAP_STATE_LEN + 1u;
+    if (w->at + n > w->len) {
+        w->at = w->len + 1u;
         return;
     }
     if (w->out) memcpy(w->b + w->at, p, n);
@@ -174,6 +179,22 @@ static void w_u64(walk_t *w, uint64_t *v) {
     if (w->out) put64(x, *v);
     w_bytes(w, x, 8);
     if (!w->out) *v = get64(x);
+}
+
+static void w_i16(walk_t *w, int16_t *v) {
+    uint16_t x = (uint16_t)*v;
+    w_u16(w, &x);
+    if (!w->out) *v = (int16_t)x;
+}
+static void w_i64(walk_t *w, int64_t *v) {
+    uint64_t x = (uint64_t)*v;
+    w_u64(w, &x);
+    if (!w->out) *v = (int64_t)x;
+}
+static void w_i8(walk_t *w, int8_t *v) {
+    uint8_t x = (uint8_t)*v;
+    w_u8(w, &x);
+    if (!w->out) *v = (int8_t)x;
 }
 
 static void port_walk(walk_t *w, mc6821_port_t *p) {
@@ -253,12 +274,17 @@ static void st_walk(walk_t *w, st_t *s) {
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         w_u64(w, &s->sw_offset[i]); w_u32(w, &s->sw_sets[i]);
     }
+
+    /* Version 3: what version 2 left reserved, zero there. */
+    for (unsigned i = 0; i < SNAP_SLOTS; i++) {
+        w_u8(w, &s->orch_l[i]); w_u8(w, &s->orch_r[i]);
+    }
 }
 
 unsigned snapshot_state_used(void) {
     static st_t t;
     static uint8_t b[SNAP_STATE_LEN];
-    walk_t w = { b, 0, true };
+    walk_t w = { b, 0, true , SNAP_STATE_LEN };
     st_walk(&w, &t);
     return w.at;
 }
@@ -333,6 +359,10 @@ static void st_from(const coco3_t *m, st_t *s) {
     s->scs = m->port.scs;
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         const cart_t *c = &m->port.slot[i];
+        if (c->kind == CART_ORCH90) {
+            s->orch_l[i] = c->u.orch.left;
+            s->orch_r[i] = c->u.orch.right;
+        }
         if (c->kind != CART_SMARTWATCH) continue;
         s->sw_offset[i] = (uint64_t)c->u.clock.offset;
         s->sw_sets[i] = c->u.clock.sets;
@@ -393,6 +423,10 @@ static void st_to(const st_t *s, coco3_t *m) {
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         cart_t *c = &p->slot[i];
         if (c->kind != CART_RSDOS) c->nmi = c->halt = false;
+        if (c->kind == CART_ORCH90) {
+            c->u.orch.left = s->orch_l[i];
+            c->u.orch.right = s->orch_r[i];
+        }
         if (c->kind != CART_SMARTWATCH) continue;
         uint32_t host = c->u.clock.host;
         smartwatch_init(&c->u.clock);
@@ -450,7 +484,8 @@ static unsigned media_len(void) {
 }
 
 static unsigned fixed_len(unsigned version) {
-    return SNAP_STATE_LEN + (version >= 2u ? SNAP_MEDIA_LEN : SNAP_MEDIA_LEN_1) + SNAP_MAP_LEN;
+    return SNAP_STATE_LEN + (version >= 3u ? SNAP_SSC_LEN + SNAP_RS232_LEN : 0u) +
+           (version >= 2u ? SNAP_MEDIA_LEN : SNAP_MEDIA_LEN_1) + SNAP_MAP_LEN;
 }
 
 static bool zero(const uint8_t *p, size_t n) {
@@ -544,21 +579,33 @@ static bool has_rsdos(const st_t *s) {
 static bool port_plausible(const st_t *s) {
     if (s->mpi_switch > 3u || s->cts > 3u || s->scs > 3u) return false;
     if (!s->mpi && (s->mpi_switch | s->cts | s->scs)) return false;
-    unsigned controllers = 0;
+    unsigned controllers = 0, sscs = 0, paks = 0;
     const int64_t reach = SMARTWATCH_LAST - SMARTWATCH_FIRST;
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         uint8_t k = s->slot_kind[i];
         bool rom = s->slot_rom[i];
         if (k >= CART_KINDS || k == CART_MPI) return false;
         if (!s->mpi && i > 0 && k != CART_NONE) return false;
-        if (rom != (k == CART_ROM) && !(k == CART_RSDOS && rom)) return false;
+        /* A ROM pak has its image; the controller, an Orchestra-90 and the
+         * RS-232 pak may have theirs or not (cart.h); the rest have none,
+         * the SSC's ROMs being off CTS. */
+        bool may = k == CART_ROM || k == CART_RSDOS || k == CART_ORCH90 || k == CART_RS232;
+        if ((k == CART_ROM && !rom) || (rom && !may)) return false;
         if (rom == zero(s->slot_hash[i], SHA1_DIGEST_LEN)) return false;
-        if (k == CART_RSDOS) controllers++;
+        controllers += k == CART_RSDOS;
+        sscs += k == CART_SSC;
+        paks += k == CART_RS232;
         int64_t off = (int64_t)s->sw_offset[i];
         if (k != CART_SMARTWATCH && (off || s->sw_sets[i])) return false;
         if (off < -reach || off > reach) return false;
+        if (k != CART_ORCH90 && (s->orch_l[i] | s->orch_r[i])) return false;
     }
-    if (controllers > 1u) return false;
+    if (controllers > 1u || sscs > 1u || paks > 1u) return false;
+    /* Version 2 knew the kinds before the Orchestra-90's (cart.h). */
+    if (s_version < 3u) {
+        for (unsigned i = 0; i < SNAP_SLOTS; i++)
+            if (s->slot_kind[i] > CART_SMARTWATCH) return false;
+    }
     /* Version 1 knew one cartridge, empty or the controller, and left the
      * rest of this reserved, zero. */
     if (s_version < 2u) {
@@ -670,13 +717,176 @@ static bool plausible(const st_t *s) {
     return true;
 }
 
+/* ---- the Speech/Sound Cartridge and the RS-232 pak (version 3) ---------- */
+
+/* Their sections, field by field, pico-coco's (CoCo §12.5): one walk that
+ * writes or reads each, so the two cannot part. Byte 0 is 1 with the
+ * cartridge: the SSC live, its ROMs present, or the pak's 6551 fitted;
+ * the rest zero without. */
+static void ssc_walk(walk_t *w, ssc_t *s) {
+    tms7000_t *c = &s->cpu;
+    w_u16(w, &c->pc); w_u8(w, &c->sp); w_u8(w, &c->st);
+    w_bytes(w, c->rf, sizeof c->rf);
+    w_u8(w, &c->iocnt0); w_u8(w, &c->t1_reload); w_u8(w, &c->t1_ctl); w_u8(w, &c->t1_dec);
+    w_u8(w, &c->t1_pre); w_u8(w, &c->t1_capture); w_u8(w, &c->t1_phase);
+    w_bytes(w, c->latch, sizeof c->latch);
+    w_bytes(w, c->ddr, sizeof c->ddr);
+    for (unsigned i = 0; i < 3u; i++) w_bool(w, &c->line[i]);
+    w_bool(w, &c->idle);
+    w_u64(w, &c->cycles); w_u64(w, &c->instructions); w_u32(w, &c->illegal);
+
+    w_bytes(w, s->ram, sizeof s->ram);
+    w_u8(w, &s->porta); w_u8(w, &s->portb); w_u8(w, &s->portc); w_u8(w, &s->portd);
+    w_bool(w, &s->busy); w_u8(w, &s->reset_line);
+    w_u64(w, &s->cycle0); w_u64(w, &s->sp_next); w_u32(w, &s->sp_frac);
+    w_u32(w, &s->ay_level); w_u32(w, &s->level); w_u32(w, &s->allophones);
+
+    ay8912_t *a = &s->ay;
+    w_bytes(w, a->reg, sizeof a->reg);
+    w_u8(w, &a->addr); w_bool(w, &a->selected); w_u8(w, &a->mode); w_bool(w, &a->driving);
+    w_u8(w, &a->bus_out); w_u8(w, &a->port_a_in); w_u32(w, &a->writes); w_u32(w, &a->env_starts);
+    w_u64(w, &a->t);
+    for (unsigned g = 0; g < AY_GEN_COUNT; g++) { w_i64(w, &a->next[g]); w_u32(w, &a->per[g]); }
+    w_u8(w, &a->tone_out); w_u8(w, &a->noise_pre); w_u32(w, &a->rng);
+    w_i8(w, &a->env_step); w_u8(w, &a->env_attack);
+    w_bool(w, &a->env_hold); w_bool(w, &a->env_alt); w_bool(w, &a->env_holding);
+    w_u8(w, &a->stepped); w_u8(w, &a->averaged); w_u16(w, &a->avg_tp); w_bool(w, &a->avg_off);
+    w_u32(w, &a->events);
+
+    sp0256_t *p = &s->sp;
+    w_u32(w, &p->pc); w_u32(w, &p->stack); w_u32(w, &p->page); w_u8(w, &p->mode);
+    w_bool(w, &p->halted); w_bool(w, &p->lrq); w_bool(w, &p->sby); w_u16(w, &p->ald);
+    w_bool(w, &p->silent);
+    w_i16(w, &p->rpt); w_i16(w, &p->cnt); w_u16(w, &p->per); w_u16(w, &p->rng);
+    w_i16(w, &p->amp); w_bool(w, &p->interp);
+    for (unsigned i = 0; i < 6u; i++) {
+        w_i16(w, &p->b_coef[i]); w_i16(w, &p->f_coef[i]);
+        w_i16(w, &p->z[i][0]); w_i16(w, &p->z[i][1]);
+    }
+    w_bytes(w, p->r, sizeof p->r);
+    w_i16(w, &p->out); w_u32(w, &p->samples); w_u32(w, &p->allophones);
+}
+
+static void ring_walk(walk_t *w, acia_ring_t *r) {
+    w_bytes(w, r->buf, sizeof r->buf);
+    w_u16(w, &r->head); w_u16(w, &r->tail); w_u32(w, &r->lost);
+}
+
+/* The 6551 and its two rings: the characters on their way to and from
+ * the line are the machine's. */
+static void acia_walk(walk_t *w, acia_t *a) {
+    w_u8(w, &a->control); w_u8(w, &a->command); w_u8(w, &a->status);
+    w_u8(w, &a->tdr); w_u8(w, &a->rdr); w_u8(w, &a->irq_src);
+    w_bool(w, &a->tx_busy); w_u8(w, &a->tx_shift); w_u64(w, &a->tx_end); w_u64(w, &a->tx_next);
+    w_bool(w, &a->rx_busy); w_u8(w, &a->rx_shift); w_u64(w, &a->rx_end);
+    w_u64(w, &a->due); w_u32(w, &a->frame);
+    ring_walk(w, &a->tx);
+    ring_walk(w, &a->rx);
+}
+
+unsigned snapshot_ssc_used(void) {
+    static ssc_t t;
+    static uint8_t b[SNAP_SSC_LEN];
+    walk_t w = { b, 1, true, SNAP_SSC_LEN };
+    ssc_walk(&w, &t);
+    return w.at;
+}
+
+unsigned snapshot_rs232_used(void) {
+    static acia_t t;
+    static uint8_t b[SNAP_RS232_LEN];
+    walk_t w = { b, 1, true, SNAP_RS232_LEN };
+    acia_walk(&w, &t);
+    return w.at;
+}
+
+static void ssc_encode(const coco3_t *m, uint8_t b[SNAP_SSC_LEN]) {
+    memset(b, 0, SNAP_SSC_LEN);
+    if (!cart_ssc_live(&m->port)) return;
+    b[0] = 1;
+    walk_t w = { b, 1, true, SNAP_SSC_LEN };
+    ssc_walk(&w, (ssc_t *)&m->port.ssc);
+}
+
+static void acia_encode(const coco3_t *m, uint8_t b[SNAP_RS232_LEN]) {
+    memset(b, 0, SNAP_RS232_LEN);
+    if (m->port.rs232_slot < 0) return;
+    b[0] = 1;
+    walk_t w = { b, 1, true, SNAP_RS232_LEN };
+    acia_walk(&w, (acia_t *)&m->port.acia);
+}
+
+/* A section walked again, writing, gives back the same bytes: every
+ * bool 0 or 1, and what the walk does not reach zero. */
+static bool walk_exact(const uint8_t *b, unsigned len, void (*walk)(walk_t *, void *), void *t) {
+    static uint8_t again[SNAP_SSC_LEN > SNAP_RS232_LEN ? SNAP_SSC_LEN : SNAP_RS232_LEN];
+    memset(again, 0, len);
+    again[0] = 1;
+    walk_t w = { again, 1, true, len };
+    walk(&w, t);
+    return w.at <= len && memcmp(again, b, len) == 0;
+}
+
+static void ssc_walk_v(walk_t *w, void *t) { ssc_walk(w, t); }
+static void acia_walk_v(walk_t *w, void *t) { acia_walk(w, t); }
+
+/* Could a running cartridge have had this at tick `now`? Its clocks near
+ * now, as ssc_run leaves them; the counts it indexes and divides by in
+ * range. The rest, a CPU's registers and RAM, any value will do. */
+static bool ssc_plausible(const uint8_t b[SNAP_SSC_LEN], uint64_t now) {
+    if (b[0] > 1u) return false;
+    if (!b[0]) return zero(b + 1, SNAP_SSC_LEN - 1u);
+    static ssc_t t;
+    memset(&t, 0, sizeof t);
+    walk_t w = { (uint8_t *)b, 1, false, SNAP_SSC_LEN };
+    ssc_walk(&w, &t);
+    if (!walk_exact(b, SNAP_SSC_LEN, ssc_walk_v, &t)) return false;
+    if (t.cpu.t1_phase >= 8u || t.sp_frac >= SSC_SP_TICKS_DEN) return false;
+    if (t.cycle0 > now) return false;
+    uint64_t cpu_at = t.cycle0 + t.cpu.cycles * SSC_TICKS_PER_CYCLE;
+    if (!near(cpu_at, now, 1024, 1024)) return false;
+    if (!near(t.sp_next, now, 0, (int64_t)(2u * SSC_SP_TICKS_NUM / SSC_SP_TICKS_DEN))) return false;
+    if (dist(t.cycle0 + t.ay.t * SSC_TICKS_PER_AY, now) > 64) return false;
+    for (unsigned g = 0; g < AY_GEN_COUNT; g++)
+        if (!t.ay.per[g]) return false;
+    if (t.sp.rpt < -1 || t.sp.cnt < -1) return false;
+    return true;
+}
+
+/* Could a running 6551 have had this at tick `now`? Every event it waits
+ * for within a character of now, as acia_run leaves it, its frame its
+ * registers', its rings no fuller than they hold, and its IRQ bit its
+ * sources'. */
+static bool acia_plausible(const uint8_t b[SNAP_RS232_LEN], uint64_t now) {
+    if (b[0] > 1u) return false;
+    if (!b[0]) return zero(b + 1, SNAP_RS232_LEN - 1u);
+    static acia_t t;
+    memset(&t, 0, sizeof t);
+    walk_t w = { (uint8_t *)b, 1, false, SNAP_RS232_LEN };
+    acia_walk(&w, &t);
+    if (!walk_exact(b, SNAP_RS232_LEN, acia_walk_v, &t)) return false;
+    if (t.frame != acia_frame_ticks(t.control, t.command)) return false;
+    if (t.irq_src & ~3u) return false;
+    if (((t.status & ACIA_SR_IRQ) != 0) != (t.irq_src != 0)) return false;
+    if (t.status & (ACIA_SR_DCD | ACIA_SR_DSR | ACIA_SR_PARITY | ACIA_SR_FRAMING)) return false;
+    if ((uint16_t)(t.tx.head - t.tx.tail) > COCO3_SERIAL_RING ||
+        (uint16_t)(t.rx.head - t.rx.tail) > COCO3_SERIAL_RING)
+        return false;
+    int64_t fr = (int64_t)t.frame;
+    if (t.tx_busy && !near(t.tx_end, now, -1, fr)) return false;
+    if (t.rx_busy && !near(t.rx_end, now, -1, fr)) return false;
+    if (dist(t.tx_next, now) > fr) return false;
+    if (t.due != UINT64_MAX && !near(t.due, now, -1, fr)) return false;
+    return true;
+}
+
 /* Every byte the walk read as a bool is 0 or 1: the walk is run again
  * over the section, writing, and must give back the same bytes; and the
  * reserved part is zero. */
 static bool section_exact(const uint8_t st[SNAP_STATE_LEN], const st_t *s) {
     static uint8_t again[SNAP_STATE_LEN];
     memset(again, 0, sizeof again);
-    walk_t w = { again, 0, true };
+    walk_t w = { again, 0, true , SNAP_STATE_LEN };
     st_walk(&w, (st_t *)s);
     return memcmp(again, st, SNAP_STATE_LEN) == 0;
 }
@@ -693,6 +903,8 @@ static bool same_field(const st_t *s) {
 /* ---- the stream -------------------------------------------------------- */
 
 static uint8_t s_st[SNAP_STATE_LEN];
+static uint8_t s_ssc[SNAP_SSC_LEN];
+static uint8_t s_acia[SNAP_RS232_LEN];
 static uint8_t s_media[SNAP_MEDIA_LEN];
 static uint8_t s_map[SNAP_MAP_LEN];
 static uint8_t s_piece[1024];
@@ -708,8 +920,10 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
 
     st_from(m, &s_state);
     memset(s_st, 0, sizeof s_st);
-    walk_t w = { s_st, 0, true };
+    walk_t w = { s_st, 0, true , SNAP_STATE_LEN };
     st_walk(&w, &s_state);
+    ssc_encode(m, s_ssc);
+    acia_encode(m, s_acia);
     media_encode(media, s_media);
     map_of(m, s_map);
     unsigned n = blocks_of(m->cfg.ram_k), count = popcount(s_map);
@@ -717,6 +931,8 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
     /* The CRC goes in the header, ahead of what it covers; the machine is
      * the buffer, and nothing changes it in between. */
     uint32_t crc = snapshot_crc32(0, s_st, SNAP_STATE_LEN);
+    crc = snapshot_crc32(crc, s_ssc, SNAP_SSC_LEN);
+    crc = snapshot_crc32(crc, s_acia, SNAP_RS232_LEN);
     crc = snapshot_crc32(crc, s_media, SNAP_MEDIA_LEN);
     crc = snapshot_crc32(crc, s_map, SNAP_MAP_LEN);
     for (unsigned b = 0; b < n; b++)
@@ -725,13 +941,16 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
     uint8_t hdr[SNAP_HEADER_LEN];
     memcpy(hdr, magic, sizeof magic);
     put16(hdr + 8, SNAP_VERSION);
-    _Static_assert(SNAP_FIXED_LEN == SNAP_STATE_LEN + SNAP_MEDIA_LEN + SNAP_MAP_LEN, "version 2's");
+    _Static_assert(SNAP_FIXED_LEN == SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_MEDIA_LEN +
+                   SNAP_MAP_LEN, "version 3's");
     put16(hdr + 10, SNAP_HEADER_LEN);
     put32(hdr + 12, SNAP_FIXED_LEN + count * COCO3_BANK_SIZE);
     put32(hdr + 16, crc);
 
     if (!write(ctx, hdr, sizeof hdr)) return SNAP_IO;
     if (!write(ctx, s_st, SNAP_STATE_LEN)) return SNAP_IO;
+    if (!write(ctx, s_ssc, SNAP_SSC_LEN)) return SNAP_IO;
+    if (!write(ctx, s_acia, SNAP_RS232_LEN)) return SNAP_IO;
     if (!write(ctx, s_media, SNAP_MEDIA_LEN)) return SNAP_IO;
     if (!write(ctx, s_map, SNAP_MAP_LEN)) return SNAP_IO;
     for (unsigned b = 0; b < n; b++) {
@@ -760,18 +979,26 @@ static snap_status_t read_header(snap_read_fn read, void *ctx, uint32_t *crc, un
     return SNAP_OK;
 }
 
-/* The state, the media and the map, the CRC run over them; and the state
- * walked into s_state. False on a short read. */
+/* The state, the SSC's and the pak's sections (zero before version 3),
+ * the media and the map, the CRC run over them; and the state walked
+ * into s_state. False on a short read. */
 static bool read_fixed(snap_read_fn read, void *ctx, uint32_t *crc) {
     memset(s_media, 0, sizeof s_media);
+    memset(s_ssc, 0, sizeof s_ssc);
+    memset(s_acia, 0, sizeof s_acia);
     if (!read(ctx, s_st, SNAP_STATE_LEN)) return false;
+    *crc = snapshot_crc32(0, s_st, SNAP_STATE_LEN);
+    if (s_version >= 3u) {
+        if (!read(ctx, s_ssc, SNAP_SSC_LEN) || !read(ctx, s_acia, SNAP_RS232_LEN)) return false;
+        *crc = snapshot_crc32(*crc, s_ssc, SNAP_SSC_LEN);
+        *crc = snapshot_crc32(*crc, s_acia, SNAP_RS232_LEN);
+    }
     if (!read(ctx, s_media, media_len())) return false;
     if (!read(ctx, s_map, SNAP_MAP_LEN)) return false;
-    *crc = snapshot_crc32(0, s_st, SNAP_STATE_LEN);
     *crc = snapshot_crc32(*crc, s_media, media_len());
     *crc = snapshot_crc32(*crc, s_map, SNAP_MAP_LEN);
     memset(&s_state, 0, sizeof s_state);
-    walk_t w = { s_st, 0, false };
+    walk_t w = { s_st, 0, false, SNAP_STATE_LEN };
     st_walk(&w, &s_state);
     return true;
 }
@@ -826,6 +1053,13 @@ static snap_status_t compatible(const coco3_t *m) {
         memcmp(s->slot_rom, s_mine.slot_rom, sizeof s->slot_rom) != 0 ||
         memcmp(s->slot_hash, s_mine.slot_hash, sizeof s->slot_hash) != 0)
         return SNAP_OTHER_MACHINE;
+    /* The Speech/Sound Cartridge, live in both or in neither, and the
+     * pak's 6551, fitted in both or neither (its kind says so already);
+     * then their clocks near the state's time. */
+    if ((s_ssc[0] != 0) != cart_ssc_live(&m->port)) return SNAP_OTHER_MACHINE;
+    if ((s_acia[0] != 0) != (m->port.rs232_slot >= 0)) return SNAP_NOT_SNAPSHOT;
+    uint64_t now = s->tick0 + (s->cpu.cycles - s->cyc0) * s->tpc;
+    if (!ssc_plausible(s_ssc, now) || !acia_plausible(s_acia, now)) return SNAP_NOT_SNAPSHOT;
     return SNAP_OK;
 }
 
@@ -836,7 +1070,7 @@ snap_status_t snapshot_peek(snap_read_fn read, void *ctx, snap_info_t *info) {
     if (r != SNAP_OK) return r;
     if (!read(ctx, s_st, SNAP_STATE_LEN)) return SNAP_IO;
     memset(&s_state, 0, sizeof s_state);
-    walk_t w = { s_st, 0, false };
+    walk_t w = { s_st, 0, false, SNAP_STATE_LEN };
     st_walk(&w, &s_state);
     memset(s_map, 0, sizeof s_map);
     info_of(&s_state, info);
@@ -892,6 +1126,16 @@ snap_status_t snapshot_load(coco3_t *m, snap_read_fn read, void *ctx) {
     }
     if (crc != want) return SNAP_TORN;
     st_to(&s_state, m);
+    cart_port_t *p = &m->port;
+    if (s_ssc[0]) {
+        walk_t w = { s_ssc, 1, false, SNAP_SSC_LEN };
+        ssc_walk(&w, &p->ssc);
+        p->ssc.attached = true;
+    }
+    if (s_acia[0]) {
+        walk_t w = { s_acia, 1, false, SNAP_RS232_LEN };
+        acia_walk(&w, &p->acia);
+    }
     coco3_restored(m);
     return SNAP_OK;
 }

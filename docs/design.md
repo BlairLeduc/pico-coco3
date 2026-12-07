@@ -677,6 +677,36 @@ controller in slot 3 or 4, on both CPUs and in 2 MB. NitrOS-9 Level 2's
 under it the SmartWatch must have the SCS slot to itself: it cannot share
 a Multi-Pak with the disk controller (read off the module, 2026-12-06).
 
+**M14, the sound and RS-232 paks** (2026-12-06; record in
+`docs/milestones.md`). pico-coco's M18 and M19 (CoCo §12.9-§12.11), its
+chips copied whole and its tests brought with them, as the master tick
+is the same: the 6551 (`acia6551.c`), the AY-3-8912, the SP0256 and the
+TMS7040 (`ay8912.c`, `sp0256.c`, `tms7000.c`) and the Speech/Sound
+Cartridge that joins them (`ssc.c`). Three kinds join the port's: the
+Orchestra-90, its two DACs at $FF7A and $FF7B beside the sound bus,
+mono, or each to its own ear once they part (`pcm.c`), and its jacks'
+network; the Speech/Sound Cartridge at $FF7D and $FF7E, heard through
+the multiplexer's cartridge input, its two ROMs in the pool beside the
+paks'; and the Deluxe RS-232 Program Pak, its 6551 at $FF68-$FF6B, its
+/IRQ the CART line, its ROM in the window where the card has it. The
+CoCo 3's CART reaches the GIME's EI0 as well as PIA1's CB1: the 6551's
+line is an edge to CB1 as it falls, and held on EI0 while it is low, so
+an IRQENR or FIRQENR write that enables EI0 then latches it at once (§7).
+NitrOS-9 3.3.0's Level 2 `sc6551` takes the GIME's path. Each kind is
+named in the settings and on Setup (`ssc`, `orch90`, `rs232`), its ROMs
+found in `/coco/roms/` by SHA-1 at boot and read in when a slot is given
+it; the Orchestra-90's and the pak's are known by SHA-1 in
+`/coco/carts/` too. On the board the pak's line is UART0 on GP0/GP1, the
+USB-C connector's, in every build, so the UART0 build's log moves to a
+PIO UART on GP2/GP3 (HW §1.1). `stereo = off` gives both ears the
+mono. Snapshots are version 3: the DACs in the state section, and a
+section each for the Speech/Sound Cartridge and the pak; version 2
+files still load. With the Orchestra-90 the trace parts from XRoar where
+M13's pak did, at instruction 48,369, and both start it. Checked on
+the owner's Plus 2 W on 2026-12-06: the owner heard the Orchestra-90's
+overture and the Speech/Sound Cartridge's I CAN TALK; the pak's line
+from the Mac was not driven there.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -720,3 +750,6 @@ the host harness) before it becomes a constant:
 | The GIME presents the cartridge's CTS with A14 inverted: a 32 KB pak's first half at $C000, its second at $8000 | XRoar 1.13's coco3.c, read 2026-12-06 and followed (M13); `test_cart` runs a 32 KB image's second half at $8000 after MC1 and MC0. No real 32 KB pak tried | Medium |
 | The Multi-Pak: $FF7F's bits 5-4 the CTS slot and 1-0 the SCS slot, read back as written, both set to the front switch by RESET; CART from the CTS slot, NMI and HALT from any | XRoar 1.13's mpi.c and pico-coco (CoCo §12.8), followed (M13); the boot agrees with XRoar with the switch at each slot, the controller in slot 3 or 4, 600 fields, 2026-12-06, though the boot does not write $FF7F. Not checked against Tandy's documentation | Medium |
 | RESET does not reach the extension: its MMUEN, task and bits stay as they were, so after a RESET with them set the GIME's $38-$3F gain bank 0's top bits until INIT0 is written | XRoar 1.13's model, whose DAT state no reset clears; followed (M11) so the trace agrees; power-on clears it here. Likely a property of the board, not settled | Low |
+| A cartridge's /IRQ on the CART line reaches the GIME's EI0 as a level, latched as it falls and again by an IRQENR or FIRQENR write that enables EI0 while it is low, as well as PIA1 CB1's edge | XRoar 1.13's coco3.c (CART to CB1 and EI0) and the GIME's level-sensitive latch as XRoar has it (§7's interrupts row), followed (M14). NitrOS-9 3.3.0's Level 2 `sc6551` receives at 9600 baud only through EI0 on the host (`test_os9`, the path planted out, 2026-12-06). Not seen on a real CoCo 3 | Medium |
+| The Deluxe RS-232 Program Pak's 6551 at $FF68-$FF6B, the Speech/Sound Cartridge at $FF7D-$FF7E, the Orchestra-90's DACs at $FF7A (left) and $FF7B (right), the same on the CoCo 3 as the CoCo 1/2 | pico-coco's (CoCo §12.9-§12.11), from MAME's `coco_rs232.cpp`, `coco_ssc.cpp` and `coco_orch90.cpp`; the pak's own program and the Orchestra-90's run on Super Extended BASIC on the host (M14). Not tried on a real CoCo 3 | Medium |
+| NitrOS-9 3.3.0 refuses a driver loaded after boot with error 207 when the system map's top free slot is empty: IOMan links the modules' block there, and the driver's storage, taken from the top, lands on it | Read off the system DAT image and block map at each call on the host, 2026-12-06, against 3.3.0's `fsrqmem.asm` (its re-marking `IFEQ 1`) and `fallimg.asm`; attaching the pipe device first, its storage in that slot, avoids it. A property of the guest, not checked on a real CoCo 3 | Medium |

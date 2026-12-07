@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fetch the NitrOS-9 disks test_os9 boots (design.md §6 M9): NitrOS-9
 # 3.3.0's Level 2 boot disks for the CoCo 3, the 6809's and the 6309's,
-# from its SourceForge release; after pico-coco's fetch-os9.sh. Not
+# and the 6809's 80-track disk, which carries sc6551 for the RS-232 pak
+# (§6 M14), from its SourceForge release; after pico-coco's fetch-os9.sh. Not
 # committed: the tests find each by SHA-1, as they find the ROMs (D10).
 #
 #   tools/fetch-os9.sh [dir]        # default: roms/, where test_os9 looks
@@ -37,6 +38,8 @@ want = {
         "fb8e26c8d35be95d16c9ccdbe85424f460f2fdfa",
     ("nos96309l2v030300coco3.zip", "nos96309l2v030300coco3_40d_1.dsk"):
         "be62f9049024c91f0a61f3ed187895c8541bb922",
+    ("nos96809l2v030300coco3.zip", "nos96809l2v030300coco3_80d.dsk"):
+        "cb6f355eddf8e1736d4b4af8250da381bab3c630",
 }
 bad = 0
 for (zname, member), sha in want.items():

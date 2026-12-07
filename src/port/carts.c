@@ -24,6 +24,9 @@ cart_kind_t carts_kind(const char *name) {
     if (!name[0]) return CART_NONE;
     if (strcasecmp(name, CARTS_RSDOS) == 0) return CART_RSDOS;
     if (strcasecmp(name, CARTS_SMARTWATCH) == 0) return CART_SMARTWATCH;
+    if (strcasecmp(name, CARTS_SSC) == 0) return CART_SSC;
+    if (strcasecmp(name, CARTS_ORCH90) == 0) return CART_ORCH90;
+    if (strcasecmp(name, CARTS_RS232) == 0) return CART_RS232;
     if (strcasecmp(name, CARTS_MPI) == 0) return CART_MPI;
     return CART_ROM;
 }
@@ -66,45 +69,74 @@ static const char *read_image(const char *name, uint8_t *dst, uint32_t max, uint
     return why;
 }
 
-/* Disk BASIC 1.1 from its file in /coco/roms/, checked again by its
- * SHA-1: the card may have changed since the boot looked. */
-static const char *read_disk_rom(const char *file, uint8_t *dst, uint32_t max, uint32_t *len) {
-    *len = 0;
-    if (!file || !file[0]) return "NO DISK BASIC";
-    if (max < COCO3_DISK_ROM_SIZE) return CARTS_NO_ROOM;
-    snprintf(s_path, sizeof s_path, "%s/%s", ROMS_DIR, file);
-    if (f_open(&s_f, s_path, FA_READ) != FR_OK) return "NO DISK BASIC";
+/* A cartridge image from its file in /coco/roms/, as the boot found it
+ * (r), into dst, checked again by its SHA-1: the card may have changed
+ * since the boot looked. NULL, or why not. */
+static const char *read_known(const roms_report_t *r, cart_img_t id, uint8_t *dst, uint32_t max) {
+    static char why[41];
+    const cart_img_info_t *im = &cart_images[id];
+    snprintf(why, sizeof why, "NO %.36s", im->file);
+    if (!r->img_found[id]) return why;
+    if (max < im->size) return CARTS_NO_ROOM;
+    snprintf(s_path, sizeof s_path, "%s/%s", ROMS_DIR, r->img_name[id]);
+    if (f_open(&s_f, s_path, FA_READ) != FR_OK) return why;
     UINT got = 0;
-    bool ok = f_read(&s_f, dst, COCO3_DISK_ROM_SIZE, &got) == FR_OK && got == COCO3_DISK_ROM_SIZE;
+    bool ok = f_read(&s_f, dst, im->size, &got) == FR_OK && got == im->size;
     f_close(&s_f);
     uint8_t d[SHA1_DIGEST_LEN];
-    if (ok) sha1(dst, COCO3_DISK_ROM_SIZE, d);
-    if (!ok || memcmp(d, coco3_disk_rom_sha1, sizeof d) != 0) return "NO DISK BASIC";
-    *len = COCO3_DISK_ROM_SIZE;
+    if (ok) sha1(dst, im->size, d);
+    if (!ok || memcmp(d, im->sha1, sizeof d) != 0) return why;
     return NULL;
 }
 
-const char *carts_load(port_media_t *pm, const char *disk_rom) {
+const char *carts_load(port_media_t *pm, const roms_report_t *r) {
     static char why[41];
     const char *first = NULL;
     uint32_t at = 0;
-    bool rsdos = false;
+    bool rsdos = false, ssc = false, rs232 = false;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         slot_media_t *sm = &pm->slot[s];
         sm->at = sm->len = 0;
         cart_kind_t k = carts_kind(sm->name);
-        if (k != CART_ROM && k != CART_RSDOS) continue;
+        if (k != CART_ROM && k != CART_RSDOS && k != CART_SSC && k != CART_ORCH90 && k != CART_RS232)
+            continue;
         const char *err;
-        uint32_t len = 0;
+        uint32_t len = 0, max = COCO3_CART_POOL - at;
         if (k == CART_RSDOS && rsdos) {
             err = "ONE DISK CONTROLLER";   /* cart.h */
         } else if (k == CART_RSDOS) {
-            err = read_disk_rom(disk_rom, g_cart_pool + at, COCO3_CART_POOL - at, &len);
+            err = read_known(r, CART_IMG_DISK, g_cart_pool + at, max);
+            len = COCO3_DISK_ROM_SIZE;
             rsdos = err == NULL;
+        } else if (k == CART_SSC && ssc) {
+            err = "ONE SPEECH/SOUND";      /* cart.h */
+        } else if (k == CART_SSC) {
+            err = read_known(r, CART_IMG_SSC_PIC, g_cart_pool + at, max);
+            if (!err) err = read_known(r, CART_IMG_SSC_AL2, g_cart_pool + at + TMS7000_ROM_SIZE,
+                                       max - TMS7000_ROM_SIZE);
+            len = CARTS_SSC_BYTES;
+            ssc = err == NULL;
+        } else if (k == CART_ORCH90) {
+            err = read_known(r, CART_IMG_ORCH90, g_cart_pool + at, max);
+            len = cart_images[CART_IMG_ORCH90].size;
+        } else if (k == CART_RS232 && rs232) {
+            err = "ONE RS-232 PAK";        /* cart.h */
+        } else if (k == CART_RS232) {
+            /* Without its ROM, its 6551 alone: nothing in the pool. */
+            rs232 = true;
+            if (!r->img_found[CART_IMG_RS232]) {
+                log_core1("  cart         : the RS-232 pak without %s: its 6551 alone\n",
+                          cart_images[CART_IMG_RS232].file);
+                continue;
+            }
+            err = read_known(r, CART_IMG_RS232, g_cart_pool + at, max);
+            len = cart_images[CART_IMG_RS232].size;
+            rs232 = err == NULL;
         } else {
-            err = read_image(sm->name, g_cart_pool + at, COCO3_CART_POOL - at, &len);
+            err = read_image(sm->name, g_cart_pool + at, max, &len);
         }
-        uint32_t room = err ? 0 : cart_room(len);
+        if (err) len = 0;
+        uint32_t room = err ? 0 : k == CART_SSC ? CARTS_SSC_BYTES : cart_room(len);
         if (err) {
             log_core1("  cart         : %s%u %s: %s; empty\n", pm->mpi ? "slot " : "",
                       pm->mpi ? s + 1u : 0u, sm->name, err);
@@ -117,7 +149,7 @@ const char *carts_load(port_media_t *pm, const char *disk_rom) {
             name_slot(sm, "");
             continue;
         }
-        cart_pool_finish(g_cart_pool + at, len);
+        if (k != CART_SSC) cart_pool_finish(g_cart_pool + at, len);
         sm->at = at;
         sm->len = len;
         at += room;
@@ -129,10 +161,10 @@ const char *carts_from_card(port_media_t *pm, const settings_t *st, const roms_r
     carts_from_settings(pm, st);
     /* The default fits the controller only where Disk BASIC is on the
      * card (settings.h): without it, quietly none. */
-    if (!r->disk_found && carts_drop_rsdos(pm))
+    if (!r->img_found[CART_IMG_DISK] && carts_drop_rsdos(pm))
         log_core1("  cart         : the RS-DOS controller taken out: no Disk BASIC 1.1 in %s\n",
                   ROMS_DIR);
-    return carts_load(pm, r->disk_found ? r->disk_name : "");
+    return carts_load(pm, r);
 }
 
 bool carts_list(dirlist_t *l) {
@@ -171,20 +203,22 @@ bool carts_drop_rsdos(port_media_t *pm) {
     return any;
 }
 
+/* A slot's kind, or none where a ROM it needs did not load; the
+ * SmartWatch has none to have loaded, nor the RS-232 pak's 6551. */
+static cart_kind_t loaded(const slot_media_t *sm) {
+    cart_kind_t k = carts_kind(sm->name);
+    bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90;
+    return needs && !sm->len ? CART_NONE : k;
+}
+
 void carts_config(const port_media_t *pm, coco3_config_t *cfg) {
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) cfg->slot[s] = CART_NONE;
     if (pm->mpi) {
         cfg->cart = CART_MPI;
         cfg->mpi_switch = pm->mpi_switch;
-        for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
-            cart_kind_t k = carts_kind(pm->slot[s].name);
-            /* A ROM that did not load leaves its slot empty. */
-            cfg->slot[s] = (k == CART_ROM || k == CART_RSDOS) && !pm->slot[s].len ? CART_NONE : k;
-        }
+        for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) cfg->slot[s] = loaded(&pm->slot[s]);
     } else {
-        /* As a slot: the SmartWatch has no ROM to have loaded. */
-        cart_kind_t k = carts_kind(pm->slot[0].name);
-        cfg->cart = (k == CART_ROM || k == CART_RSDOS) && !pm->slot[0].len ? CART_NONE : k;
+        cfg->cart = loaded(&pm->slot[0]);
     }
 }
 
@@ -192,7 +226,11 @@ bool carts_place(const port_media_t *pm, coco3_t *m) {
     bool ok = true;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         const slot_media_t *sm = &pm->slot[s];
-        if (sm->len) ok &= coco3_slot_rom_placed(m, s, sm->at, sm->len);
+        if (!sm->len) continue;
+        if (carts_kind(sm->name) == CART_SSC)
+            ok &= coco3_ssc_roms_placed(m, sm->at, sm->at + TMS7000_ROM_SIZE);
+        else
+            ok &= coco3_slot_rom_placed(m, s, sm->at, sm->len);
     }
     return ok;
 }
@@ -207,6 +245,9 @@ const char *carts_label(const char *name) {
     case CART_NONE:       return "None";
     case CART_RSDOS:      return "Disk controller";
     case CART_SMARTWATCH: return "XT-RTC clock";
+    case CART_SSC:        return "Speech/Sound";
+    case CART_ORCH90:     return "Orchestra-90";
+    case CART_RS232:      return "RS-232 pak";
     case CART_MPI:        return "Multi-Pak";
     default:              return base_of(name);
     }

@@ -30,6 +30,7 @@
 #include "handoff.h"
 #include "keymatrix.h"
 #include "log.h"
+#include "piouart.h"
 #include "pico_coco3_version.h"
 #include "roms.h"
 #include "rtc.h"
@@ -50,12 +51,17 @@ int main(void) {
      * clock that stays. */
     bool clocks_ok = board_init_clocks();
     stdio_init_all();
+#if PICO_COCO3_LOG_PIO
+    /* UART0 is the RS-232 pak's: the log on PIO, on the same pins
+     * (piouart.h, design.md §6 M14). */
+    piouart_init(PICO_COCO3_LOG_TX, PICO_COCO3_LOG_RX, 115200u);
+#endif
     board_temp_init();
     board_identify(&g_board);
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M13)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M14)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);
@@ -129,12 +135,16 @@ int main(void) {
     carts_describe(&g_boot.port, port, sizeof port);
     log_printf("  cartridge    : %s; %u KB of the pool used\n", port,
                (unsigned)(g_coco.port.pool_used / 1024u));
-    if (r->disk_found)
-        log_printf("  disks        : Disk BASIC 1.1 from %s, %u disk%s in (%s)%s\n", r->disk_name,
+    if (r->img_found[CART_IMG_DISK])
+        log_printf("  disks        : Disk BASIC 1.1 from %s, %u disk%s in (%s)%s\n", r->img_name[CART_IMG_DISK],
                    g_boot.disks_in, g_boot.disks_in == 1 ? "" : "s", SETTINGSIO_PATH,
                    cart_rsdos(&g_coco) ? "" : "; no controller fitted");
     else
         log_printf("  disks        : none; Disk BASIC 1.1 is not in %s\n", ROMS_DIR);
+    /* M14's images, for the kinds that name them (carts.h). */
+    for (unsigned i = CART_IMG_DISK + 1u; i < CART_IMGS; i++)
+        log_printf("  cart rom     : %s %s%s\n", cart_images[i].file,
+                   r->img_found[i] ? "from " : "not in " ROMS_DIR, r->img_found[i] ? r->img_name[i] : "");
     log_printf("  clock        : %s, %lu s from 2000\n",
                g_clock.source == RTC_DS3231 ? "the DS3231" : "none, from 2000-01-01",
                (unsigned long)g_clock.secs);

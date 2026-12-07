@@ -36,6 +36,11 @@ const uint8_t *guest3_find_rom(const char **dir);
  * same place, or NULL. */
 const uint8_t *guest3_find_disk_rom(void);
 
+/* A cartridge's ROM the port knows (cart.h's cart_images), found by its
+ * SHA-1 in the same place, or NULL: the Orchestra-90's, the RS-232
+ * pak's, the Speech/Sound Cartridge's two (design.md §6 M14). */
+const uint8_t *guest3_find_image(cart_img_t id);
+
 /* A CoCo 3 with `ram_k` of RAM and `cpu`, the ROM loaded, powered on. */
 void guest3_build(guest3_t *g, unsigned ram_k, coco3_cpu_t cpu, const uint8_t *rom);
 
@@ -65,6 +70,10 @@ void guest3_fields(guest3_t *g, int n);
  * pico-coco's guest_type: each character held until the matrix is idle,
  * then ten fields. */
 void guest3_type(guest3_t *g, const char *s);
+
+/* A PicoCalc key pressed and let go, with SHIFT if asked, then held
+ * until the matrix is idle: ESC is BREAK (keymap_picocalc.c). */
+void guest3_press(guest3_t *g, uint8_t code, bool shift);
 
 /* The first row from `from` whose text starts with s, or -1. */
 int guest3_find_row(const coco3_t *m, const char *s, int from);

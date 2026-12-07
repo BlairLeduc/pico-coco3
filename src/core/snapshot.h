@@ -10,9 +10,10 @@
  *
  *   header  20 bytes: "COCO3SNP" (8), version (2), header length (2),
  *           payload length (4), CRC-32 of the payload (4)
- *   payload the state (SNAP_STATE_LEN), the media (SNAP_MEDIA_LEN), the
- *           block map (SNAP_MAP_LEN), then the blocks it names, each
- *           8 KB, in order
+ *   payload the state (SNAP_STATE_LEN), the Speech/Sound Cartridge
+ *           (SNAP_SSC_LEN), the RS-232 pak (SNAP_RS232_LEN), the media
+ *           (SNAP_MEDIA_LEN), the block map (SNAP_MAP_LEN), then the
+ *           blocks it names, each 8 KB, in order
  *
  * The RAM is up to 2 MB, and the card writes at about a quarter of a
  * megabyte a second (hardware-notes.md §9), so an 8 KB block that is all
@@ -48,6 +49,14 @@
  * file reads them as zero, a port with no Multi-Pak, and loads. Its
  * media have one cartridge's path; version 2's have each slot's.
  *
+ * Version 3 (design.md §6 M14) adds the kinds after the Multi-Pak's:
+ * each Orchestra-90's two DACs go in the state section's reserved bytes,
+ * and two sections follow the state, pico-coco's (CoCo §12.5): the
+ * Speech/Sound Cartridge's, its TMS7040, RAM, AY and SP0256, and the
+ * Deluxe RS-232 Program Pak's, its 6551 and the characters in its two
+ * rings, each zero without. A version 2 file has neither section, and
+ * one whose slots name a kind it did not know is refused.
+ *
  * The media are the disks in the four drives, by name, not contents,
  * which stay on the card; and each slot's ROM image by name, "" for a
  * slot whose kind says what it is. The core carries them and never
@@ -76,9 +85,11 @@
 
 #include "coco3.h"
 
-#define SNAP_VERSION     2u
+#define SNAP_VERSION     3u
 #define SNAP_HEADER_LEN  20u
 #define SNAP_STATE_LEN   1024u
+#define SNAP_SSC_LEN     3072u  /* version 3's: the Speech/Sound Cartridge */
+#define SNAP_RS232_LEN   640u   /* version 3's: the RS-232 pak's 6551     */
 /* The four drives' paths and the four slots', each COCO3_PATH_MAX bytes
  * NUL-padded, then 16 reserved; version 1 had one slot's. */
 #define SNAP_DRIVES      COCO3_DISK_DRIVES
@@ -86,7 +97,7 @@
 #define SNAP_MEDIA_LEN   ((SNAP_DRIVES + SNAP_SLOTS) * COCO3_PATH_MAX + 16u)
 #define SNAP_MEDIA_LEN_1 ((SNAP_DRIVES + 1u) * COCO3_PATH_MAX + 16u)
 #define SNAP_MAP_LEN     (COCO3_BLOCKS / 8u)
-#define SNAP_FIXED_LEN   (SNAP_STATE_LEN + SNAP_MEDIA_LEN + SNAP_MAP_LEN)
+#define SNAP_FIXED_LEN   (SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_MEDIA_LEN + SNAP_MAP_LEN)
 /* The longest a file can be: 2 MB, every block in it. */
 #define SNAP_FILE_MAX    (SNAP_HEADER_LEN + SNAP_FIXED_LEN + COCO3_RAM_MAX)
 
@@ -173,6 +184,10 @@ const char *snapshot_status_str(snap_status_t st);
 /* The bytes of the state section the walk fills, for the test that holds
  * it within SNAP_STATE_LEN: past it, the walk has outgrown the section. */
 unsigned snapshot_state_used(void);
+/* The same for the Speech/Sound Cartridge's and the RS-232 pak's
+ * sections, byte 0 included. */
+unsigned snapshot_ssc_used(void);
+unsigned snapshot_rs232_used(void);
 
 /* CRC-32 (IEEE 802.3, reflected, as zlib computes it), exposed for the
  * test that pins it against a known value. */
