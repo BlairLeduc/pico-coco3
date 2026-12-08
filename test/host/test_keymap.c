@@ -107,7 +107,7 @@ int main(void) {
         static const uint8_t alts[] = {
             PICOCALC_KEY_INSERT, PICOCALC_KEY_BREAK, PICOCALC_KEY_HOME,
             PICOCALC_KEY_END, PICOCALC_KEY_PAGE_UP, PICOCALC_KEY_PAGE_DOWN,
-            PICOCALC_KEY_F6, PICOCALC_KEY_F10,
+            PICOCALC_KEY_F6 + 2u, PICOCALC_KEY_F6 + 3u, PICOCALC_KEY_F10,
         };
         for (unsigned i = 0; i < sizeof alts; i++)
             CHECK(entry_for(alts[i], false) != NULL, "Shift alternate 0x%02X has no entry",
@@ -670,8 +670,9 @@ int main(void) {
               "Alt+V asks for the next view");
 
         /* F1 and F2 are the CoCo 3's (6,5) and (6,6), with or without Alt
-         * held (design.md §6 M5); F3-F5 open CoCo §14's pages; F6, Shift+F1,
-         * is a screenshot; F10 is About. */
+         * held (design.md §6 M5); F3-F5 open Disks, Setup and Machine; F8,
+         * Shift+F3, Snapshots; F9, Shift+F4, is a screenshot; F10 is About
+         * (docs/menus.md). F6 and F7 ask for nothing. */
         for (unsigned alt = 0; alt < 2; alt++) {
             for (unsigned f = 0; f < 2; f++) {
                 fresh();
@@ -683,7 +684,7 @@ int main(void) {
             }
         }
         static const uint8_t pages[5] = {
-            0, 0, KM_PAGE_DISC, KM_PAGE_SNAPSHOT, KM_PAGE_MACHINE,
+            0, 0, KM_PAGE_DISC, KM_PAGE_SETUP, KM_PAGE_MACHINE,
         };
         for (unsigned alt = 0; alt < 2; alt++) {
             for (unsigned f = 2; f < 5; f++) {
@@ -700,35 +701,50 @@ int main(void) {
             fresh();
             if (alt) press(PICOCALC_KEY_ALT);
             press(PICOCALC_KEY_SHIFT_L);
-            press(PICOCALC_KEY_F6);
+            press(PICOCALC_KEY_F6 + 3u);
             fields(2);
-            CHECK(k.shot_request, "%sF6 requests a screenshot", alt ? "Alt+" : "");
+            CHECK(k.shot_request, "%sF9 requests a screenshot", alt ? "Alt+" : "");
             CHECK(!k.menu_request && !k.pause_request && !k.reset_request,
-                  "%sF6 requests only a screenshot", alt ? "Alt+" : "");
+                  "%sF9 requests only a screenshot", alt ? "Alt+" : "");
             /* The host's Shift is the CoCo's SHIFT, held as it is. */
-            CHECK(cells_down() == 0, "%sF6 reached the matrix", alt ? "Alt+" : "");
+            CHECK(cells_down() == 0, "%sF9 reached the matrix", alt ? "Alt+" : "");
         }
-
-        /* F6 is Shift+F1, so a Shift let go first turns its release into
-         * F1's (hardware-notes.md §6.2). That release must let go of F6,
-         * or the next F6 is taken for its auto-repeat and asks nothing. */
-        CHECK(keymap_picocalc_canonical(PICOCALC_KEY_F6) == PICOCALC_KEY_F1 &&
-              keymap_picocalc_canonical(PICOCALC_KEY_F10) == PICOCALC_KEY_F1 + 4u,
-              "F6 and F10 are F1's and F5's keys");
+        for (unsigned f = 6; f <= 7; f++) {
+            fresh();
+            press(PICOCALC_KEY_SHIFT_L);
+            press((uint8_t)(PICOCALC_KEY_F6 + (f - 6u)));
+            fields(2);
+            CHECK(!k.menu_request && !k.pause_request && !k.reset_request && !k.shot_request &&
+                      cells_down() == 0,
+                  "F%u asks for nothing", f);
+        }
         fresh();
         press(PICOCALC_KEY_SHIFT_L);
-        press(PICOCALC_KEY_F6);
+        press(PICOCALC_KEY_F6 + 2u);
+        fields(2);
+        CHECK(k.menu_request && k.menu_page == KM_PAGE_SNAPSHOT && cells_down() == 0,
+              "F8 opens Snapshots");
+
+        /* F9 is Shift+F4, so a Shift let go first turns its release into
+         * F4's (hardware-notes.md §6.2). That release must let go of F9,
+         * or the next F9 is taken for its auto-repeat and asks nothing. */
+        CHECK(keymap_picocalc_canonical(PICOCALC_KEY_F6 + 3u) == PICOCALC_KEY_F1 + 3u &&
+                  keymap_picocalc_canonical(PICOCALC_KEY_F10) == PICOCALC_KEY_F1 + 4u,
+              "F9 and F10 are F4's and F5's keys");
+        fresh();
+        press(PICOCALC_KEY_SHIFT_L);
+        press(PICOCALC_KEY_F6 + 3u);
         fields(COCO3_KEY_MIN_FIELDS + 1);
-        CHECK(k.shot_request, "F6 requests a screenshot");
+        CHECK(k.shot_request, "F9 requests a screenshot");
         k.shot_request = false;
         release(PICOCALC_KEY_SHIFT_L);
-        release(PICOCALC_KEY_F1);
+        release(PICOCALC_KEY_F1 + 3u);
         fields(COCO3_KEY_GAP_FIELDS + 2);
-        CHECK(k.n == 0, "F1's release left %u key(s) held", k.n);
+        CHECK(k.n == 0, "F4's release left %u key(s) held", k.n);
         press(PICOCALC_KEY_SHIFT_L);
-        press(PICOCALC_KEY_F6);
+        press(PICOCALC_KEY_F6 + 3u);
         fields(2);
-        CHECK(k.shot_request, "a second F6 requests another");
+        CHECK(k.shot_request, "a second F9 requests another");
         fresh();
         press(PICOCALC_KEY_SHIFT_L);
         press(PICOCALC_KEY_F10);

@@ -1,5 +1,5 @@
 /* snapio.h — our save states on the card, /coco/snaps3/SLOTn.SAV
- * (design.md §6 M12), pico-coco's snapio (CoCo §12.5) with this
+ * (design.md §6 M12; eight slots since M15), pico-coco's snapio (CoCo §12.5) with this
  * machine's media: the four drives and the port's slots (M13).
  *
  * Core 1 only, with the guest parked for the menu and the card mounted
@@ -33,7 +33,8 @@
 #include "coco3.h"
 #include "snapshot.h"
 
-#define SNAPIO_SLOTS 4u
+/* Eight, the owner's (docs/menus.md, design.md §6 M15). */
+#define SNAPIO_SLOTS 8u
 /* Not pico-coco's /coco/snaps: the two share a card, and their states
  * are not each other's (design.md §6 M12). */
 #define SNAPIO_DIR   "/coco/snaps3"
@@ -70,8 +71,9 @@ const char   *snapio_said(void);
 
 /* Whether the slot holds a state, its .SAV or a .NEW left by a save cut
  * off, and if so its machine and blocks into *info (snapshot_peek), or
- * info->ram_k 0 when the file cannot be read as one. */
-bool          snapio_exists(unsigned slot, snap_info_t *info);
+ * info->ram_k 0 when the file cannot be read as one; and the day it was
+ * written into *date, as FAT packs it, 0 for none known. */
+bool          snapio_exists(unsigned slot, snap_info_t *info, uint16_t *date);
 bool          snapio_delete(unsigned slot);
 
 #endif /* PICO_COCO3_SNAPIO_H */

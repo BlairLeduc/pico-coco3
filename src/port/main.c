@@ -58,6 +58,7 @@ int main(void) {
 #endif
     board_temp_init();
     board_identify(&g_board);
+    g_boot.board = g_board;
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);

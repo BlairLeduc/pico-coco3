@@ -323,6 +323,44 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
     return NULL;
 }
 
+void dskio_next_name(const char *dir, char out[COCO3_MEDIA_NAME_MAX + 1]) {
+    char p[COCO3_PATH_MAX];
+    static FILINFO fi;
+    out[0] = 0;
+    for (unsigned n = 1; n <= 99u; n++) {
+        char name[16];
+        snprintf(name, sizeof name, "DISK%02u.dsk", n);
+        if (!dirlist_join(p, sizeof p, dir, name)) return;
+        FRESULT fr = f_stat(p, &fi);
+        if (fr == FR_OK) continue;
+        if (fr == FR_NO_FILE) snprintf(out, COCO3_MEDIA_NAME_MAX + 1, "DISK%02u", n);
+        return;
+    }
+}
+
+const char *dskio_new(coco3_t *m, unsigned drive, const char *dir, const char *name) {
+    if (drive >= COCO3_DISK_DRIVES) return "NO SUCH DRIVE";
+    if (!dirlist_within(dir, DSKIO_DIR)) return "NOT IN " DSKIO_DIR;
+    char p[COCO3_PATH_MAX], file[COCO3_MEDIA_NAME_MAX + 8];
+    static FILINFO fi;
+    (void)f_mkdir("/coco");
+    (void)f_mkdir(DSKIO_DIR);
+    snprintf(file, sizeof file, "%.*s.dsk", (int)COCO3_MEDIA_NAME_MAX, name);
+    if (!dirlist_join(p, sizeof p, dir, file)) return "NAME TOO LONG";
+    FRESULT fr = f_stat(p, &fi);
+    if (fr == FR_OK) return "ALREADY THERE";
+    if (fr != FR_NO_FILE) return "CARD ERROR";
+    /* Empty, so nothing to write through a .new: the file is whole the
+     * moment it exists. */
+    if (f_open(&s_file, p, FA_WRITE | FA_CREATE_NEW) != FR_OK) return "CANNOT CREATE";
+    if (f_close(&s_file) != FR_OK) {
+        (void)f_unlink(p);
+        return "CARD ERROR";
+    }
+    log_core1("  disk         : %s made, empty, for DSKINI\n", p);
+    return dskio_insert(m, drive, p);
+}
+
 void dskio_flush(coco3_t *m) {
     coco3_disk_flush(m);
     if (coco3_disk_request(m)) {

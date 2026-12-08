@@ -5,6 +5,7 @@
 
 #include "pico/stdlib.h"
 #include "smartwatch.h"
+#include "ff.h"
 
 #if PICO_COCO3_DS3231
 #include "hardware/gpio.h"
@@ -103,4 +104,17 @@ void rtc_poll(void) {
     }
 #endif
     publish(now);
+}
+
+/* FatFs's clock (ffconf.h), pico-coco's: the DS3231's UTC running on,
+ * worked out afresh since the menu does not poll; without it,
+ * RTC_FAT_UNSET. Core 1, as all card work. */
+DWORD get_fattime(void) {
+    if (g_clock.source != RTC_DS3231) return RTC_FAT_UNSET;
+    uint32_t secs = s_base + (uint32_t)((time_us_64() - s_base_us) / 1000000u);
+    smartwatch_time_t t;
+    smartwatch_civil(secs, &t);
+    if (t.year < 1980u) return RTC_FAT_UNSET;
+    return (DWORD)(t.year - 1980u) << 25 | (DWORD)t.month << 21 | (DWORD)t.day << 16 |
+           (DWORD)t.hour << 11 | (DWORD)t.minute << 5 | (DWORD)(t.second / 2u);
 }

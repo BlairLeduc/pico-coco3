@@ -212,6 +212,7 @@
 /* The card's folder of images, shared with pico-coco (design.md §6 M7). */
 #define COCO3_DISK_DIR    "/coco/disks"
 #define COCO3_PATH_MAX     128u  /* a path on the card, with its NUL    */
+#define COCO3_MEDIA_NAME_MAX 16u /* a new disk's name, typed in (§6 M15) */
 /* The Disks page's list of one folder (dirlist.h): its entries, folders
  * and images, their names in one pool, pico-coco's sizes. The CoCo SDC
  * image's largest folder holds 306 of 8.3 names, 4 KB of them (CoCo

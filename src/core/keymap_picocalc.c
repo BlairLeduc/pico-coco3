@@ -193,15 +193,16 @@ const keymap_t keymap_picocalc[] = {
     { 'O', 1, 0,            KM_ALT | KM_RESET },   /* off and on (§13.3) */
 
     /* F1 and F2 are the CoCo 3's (design.md §6 M5). The others open the
-     * menu at a page (CoCo §14): F3 the disks', which was F2's in
-     * pico-coco (design.md §6 M8); F4 the snapshots', which was F3's
-     * there (§6 M12); F5 Setup. F6, Shift+F1, takes a screenshot. */
+     * menu at a page, the owner's keys (docs/menus.md, design.md §6 M15):
+     * F3 Disks, F4 Setup, F5 Machine; Shift makes F8 Snapshots, F9 a
+     * screenshot, F10 About. F6 and F7 are nothing. */
     { PICOCALC_KEY_F1 + 0, CK_F1, 0 },
     { PICOCALC_KEY_F1 + 1, CK_F2, 0 },
     { PICOCALC_KEY_F1 + 2, KM_PAGE_DISC,     0, KM_MENU },
-    { PICOCALC_KEY_F1 + 3, KM_PAGE_SNAPSHOT, 0, KM_MENU },
+    { PICOCALC_KEY_F1 + 3, KM_PAGE_SETUP,    0, KM_MENU },
     { PICOCALC_KEY_F1 + 4, KM_PAGE_MACHINE,  0, KM_MENU },
-    { PICOCALC_KEY_F6,     NOCELL,              KM_SHOT },
+    { PICOCALC_KEY_F6 + 2, KM_PAGE_SNAPSHOT, 0, KM_MENU },
+    { PICOCALC_KEY_F6 + 3, NOCELL,              KM_SHOT },
     { PICOCALC_KEY_F10,    KM_PAGE_ABOUT,    0, KM_MENU },
 };
 

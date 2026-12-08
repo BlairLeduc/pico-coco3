@@ -282,15 +282,17 @@ snap_status_t snapio_load(coco3_t *m, bool *changed) {
     return st;
 }
 
-bool snapio_exists(unsigned slot, snap_info_t *info) {
+bool snapio_exists(unsigned slot, snap_info_t *info, uint16_t *date) {
     char p[40];
     static FILINFO fi;
     memset(info, 0, sizeof *info);
+    *date = 0;
     path(p, sizeof p, slot, "SAV");
     if (f_stat(p, &fi) != FR_OK) {
         path(p, sizeof p, slot, "NEW");
         if (f_stat(p, &fi) != FR_OK) return false;
     }
+    *date = fi.fdate;
     if (f_open(&s_file, p, FA_READ) == FR_OK) {
         if (snapshot_peek(fread_cb, &s_file, info) != SNAP_OK) memset(info, 0, sizeof *info);
         f_close(&s_file);

@@ -97,6 +97,16 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path);
 const char *dskio_inserted(unsigned drive);   /* "" when none           */
 bool        dskio_protected(unsigned drive);
 
+/* A new disk for a drive, name.dsk in `dir` (DSKIO_DIR or a folder in
+ * it): empty, no tracks at all, for DSKINI to format, as a new floppy
+ * is; then put in that drive (pico-coco's; design.md §6 M15). name is
+ * the menu's, up to COCO3_MEDIA_NAME_MAX characters; a disk of that name
+ * already there is refused. The card must be mounted, and core 0
+ * parked. NULL, or why not. dskio_next_name gives the menu its first
+ * offer for `dir`, DISKnn, the first number free; "" if none is. */
+const char *dskio_new(coco3_t *m, unsigned drive, const char *dir, const char *name);
+void        dskio_next_name(const char *dir, char out[COCO3_MEDIA_NAME_MAX + 1]);
+
 /* The drives into a machine just powered on. */
 void dskio_attach(coco3_t *m);
 

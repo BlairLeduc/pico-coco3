@@ -101,6 +101,10 @@ static int test_jvc(void) {
     CHECK(jvc_parse(NULL, 0, 161280u, &g) == NULL && g.header == 0 && g.sides == 1 &&
           g.lay.count == 18 && g.lay.n == 1 && g.lay.first == 1 && g.tracks == 35, "a DSK");
     CHECK(jvc_offset(&g, 2, 0) == 2u * 4608u, "a DSK's offsets");
+    /* The menu's new disk: no bytes, no tracks, a DSK for DSKINI to grow
+     * (dskio_new, design.md §6 M15). */
+    CHECK(jvc_parse(NULL, 0, 0u, &g) == NULL && g.header == 0 && g.sides == 1 &&
+          g.lay.count == 18 && g.tracks == 0, "an empty image");
     /* A short last track counts once a sector of it is there. */
     CHECK(jvc_parse(NULL, 0, 161280u + 256u, &g) == NULL && g.tracks == 36, "short by 17");
     CHECK(jvc_parse(NULL, 0, 4608u * 40u, &g) == NULL && g.tracks == 40, "40 tracks");

@@ -1,0 +1,334 @@
+# Menus
+
+The menus should navigate how the menus in
+pico-coco do, SHIFT-UP/DOWN are move a page
+at time in a list, TAB moves between
+groups/buttons, Esc returns, <- Back moves
+to the parent directory in a file list,
+and so forth. The function keys work
+differently, since the CoCo 3 has F1 and
+F2 keys:
+
+```
+F3 - DISKS             F8 - SNAPSHOTS
+F4 - SETUP             F9 - Screenshot
+F5 - MACHINE           F10 - ABOUT
+```
+
+Other emulator control keys:
+
+```
+Alt-K - Soft Reset     Alt-O - Hard Reset
+Alt-V - Avg/Sub-pixel  Alt-P - Pause
+Alt-H - Key Mappings   Alt-M - Menu
+```
+
+Note: Alt-B, Alt-<, Alt->, Alt-SPACE are
+consumed by the firmware and the emulator
+cannot see them. Also, SHIFT-LEFT/RIGHT
+are ignored by the firmware.
+
+## Menu Structure
+
+The following guidance provides the menus.
+`|` on the edges of the lines show normal
+text. `%` represent a line is reverse text.
+
+```
+% PICO-COCO3                     BAT 90% %
+|                                        |
+| Disks...                               |
+| Snapshots...                           |
+| Setup...                               |
+| Machine...                             |
+| About...                               |
+|                                        |
+| Soft Reset                             |
+| Hard Reset                             |
+|                                        |
+| Save Settings                          |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: DISKS              BAT 90% %
+|                                        |
+| Drive < 3 >  (empty)                   |
+|                                        |
+% DEMO/RSEBDEMO                 IN  RO   %
+| .. /DEMO                               |
+% RSDEMO.DSK                     3       %
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Eject]  [New Disk]                    |
+|                                        |
+| Drive 3: RSDEMO.DSK                    |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+
+```
+% PICO-COCO3: SHAPSHOTS          BAT 90% %
+|                                        |
+| SLOT  DESCRIPTION                 DATE |
+%   1   512 KB MC6809 +DISK, 5  26/12/06 %
+|   2   (empty)                 --/--/-- |
+|   3   (empty)                 --/--/-- |
+|   4   (empty)                 --/--/-- |
+|   5   (empty)                 --/--/-- |
+|   6   (empty)                 --/--/-- |
+|   7   (empty)                 --/--/-- |
+|   8   (empty)                 --/--/-- |
+|                                        |
+|   [Save]  [Load]  [Delete]             |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+% Up Down slot  < > button  Enter  Esc   %
+```
+
+
+```
+% PICO-COCO3: SETUP              BAT 90% %
+|                                        |
+| Arrows         < Keys >                | - L Analog, L Digital, Keys, R Digital, R Analog
+|                                        |
+| Video          < RGB >                 | - RGB, Composite
+| 640px          < Average >             | - Average, Sub-pixel
+| Backlight      < 2 >                   | - 1 to 15	
+|                                        |
+| Volume         < 8 >                   | - 0 to 8
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: MACHINE            BAT 90% %
+|                                        |
+| CPU            < MC6809E >             | - MC6809E, HD6309E
+| RAM            < 512 KB >              | - 128 KB, 512 KB, 1024 KB, 2048 KB
+|                                        |
+| Cartridge Slot < Single >              | - Single, Multi-Pak
+| Cartridge      < ROM >                 | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   ROM            < DOODLE BUG.ccc >    | - files in /coco/carts
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Apply and Hard Reset]                 |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: MACHINE            BAT 90% %
+|                                        |
+| CPU            < HD6309E >             | - MC6809E, HD6309E
+| RAM            < 1024 KB >             | - 128 KB, 512 KB, 1024 KB, 2048 KB
+|                                        |
+| Cartridge Slot < Single >              | - Single, Multi-Pak
+| Cartridge      < Orchestra-90 >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   Stereo         < On >                | - On, Off
+|   Filter         < On >                | - On, Off
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Apply and Hard Reset]                 |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: MACHINE            BAT 90% %
+|                                        |
+| CPU            < MC6809E >             | - MC6809E, HD6309E
+| RAM            < 2048 KB >             | - 128 KB, 512 KB, 1024 KB, 2048 KB
+|                                        |
+| Cartridge Slot < Multi-Pak >           | - Single, Multi-Pak
+| Switch         < 4 >                   | - 1 to 4
+| Slots                                  |
+|   1            < Orchestra-90 >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+%   4            < Disk Controller >     % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|                                        |
+|   ROM            < RS-DOS >            | - RS-DOS
+|   Sounds         < On >                | - On, Off
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Apply and Hard Reset]                 |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: MACHINE            BAT 90% %
+|                                        |
+| CPU            < MC6809E >             | - MC6809E, HD6309E
+| RAM            < 128 KB >              | - 128 KB, 512 KB, 1024 KB, 2048 KB
+|                                        |
+| Cartridge Slot < Multi-Pak >           | - Single, Multi-Pak
+| Switch         < 4 >                   | - 1 to 4
+| Slots                                  |
+%   1            < Orchestra-90 >        % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   4            < Disk Controller >     | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|                                        |
+|   Stereo         < On >                | - On, Off
+|   Filter         < On >                | - On, Off
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Apply and Hard Reset]                 |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: MACHINE            BAT 90% %
+|                                        |
+| CPU            < MC6809E >             | - MC6809E, HD6309E
+| RAM            < 512 KB >              | - 128 KB, 512 KB, 1024 KB, 2048 KB
+|                                        |
+| Cartridge Slot < Multi-Pak >           | - Single, Multi-Pak
+| Switch         < 4 >                   | - 1 to 4
+| Slots                                  |
+%   1            < Orchestra-90 >        % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   4            < Disk Controller >     | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|                                        |
+|   Stereo         < On >                | - On, Off
+|   Filter         < On >                | - On, Off
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Apply and Hard Reset]                 |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: ABOUT              BAT 90% %
+|                                        |
+| Pico-Coco3 V1.0                        |
+|                                        |
+| RP2350B 300 MHZ SB 00 24C              |
+|                                        |
+| /coco/roms:                            |
+|   CoCo 3 ROM                     FOUND |
+|   Disk BASIC ROM                 FOUND |
+|   Speech/Sound PIC ROM           FOUND |
+|   Speech/Sound Language ROM      FOUND |
+|   Orchestra-90 ROM               FOUND |
+|   RS-232 Pak ROM                 FOUND |
+|                                        |
+| ROMs identified by SHA-1               |
+|                                        |
+| /coco/coco3.ini:                       |
+|   Read                                 | - Read, Missing, errors
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+% Esc back                               %
+```
+
