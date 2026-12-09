@@ -96,7 +96,7 @@ text. `%` represent a line is reverse text.
 
 
 ```
-% PICO-COCO3: SHAPSHOTS          BAT 90% %
+% PICO-COCO3: SNAPSHOTS          BAT 90% %
 |                                        |
 | SLOT  DESCRIPTION                 DATE |
 %   1   512 KB MC6809 +DISK, 5  26/12/06 %
