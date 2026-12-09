@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "board.h"
 #include "carts.h"
 #include "config.h"
 #include "roms.h"
@@ -71,6 +72,9 @@ typedef struct {
      * core 1's at boot and while the guest is parked, core 0's power-on
      * registers them (design.md §6 M13). */
     port_media_t  port;
+    /* The board as main found it, for the menu's About (design.md §6
+     * M15): set before core 1 starts, never changed. */
+    board_info_t  board;
 } boot_report_t;
 
 extern boot_report_t g_boot;

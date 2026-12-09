@@ -496,6 +496,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         /* In stereo only once the ears have parted (pcm.h): an
          * Orchestra-90's DACs apart, and the setting on. */
         lr = g_ui.set.stereo && m->pcm.side_on;
+        /* Through its jacks' network or raw (pcm.h), each field, as a
+         * power-on's pcm_init turns it back on. */
+        m->pcm.net_on = g_ui.set.orch90_filter;
         size_t n = lr ? coco3_audio_drain_stereo(m, pcm, COCO3_AUDIO_BUF_LEN)
                       : coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN);
 #endif

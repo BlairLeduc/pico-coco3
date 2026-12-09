@@ -33,6 +33,8 @@
  *   mpi_switch  = 1-4              its front switch: the slot it starts
  *   stereo      = on | off         an Orchestra-90's DACs each to its
  *                                  own ear, or the mono to both
+ *   orch90_filter = on | off       an Orchestra-90 through its jacks'
+ *                                  network (pcm.h), or raw
  *
  * The keys, the values and the file's name are pico-coco's where the
  * machines share them, so the two emulators read a card alike; a file
@@ -79,6 +81,7 @@ typedef struct {
     char        slot[COCO3_MPI_SLOTS][COCO3_PATH_MAX];
     unsigned    mpi_switch;  /* 1-4                                       */
     bool        stereo;      /* an Orchestra-90 in stereo (pcm.h)         */
+    bool        orch90_filter;   /* through its jacks' network (pcm.h)    */
 } settings_t;
 
 void settings_default(settings_t *s);

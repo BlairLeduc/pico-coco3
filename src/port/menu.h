@@ -13,8 +13,8 @@
  * The menu is a page of text drawn on the panel in the GIME's own font,
  * 40 cells by 26 rows of 8 by 12 pixels, white on blue, as the
  * missing-ROM page is: the CoCo 3's WIDTH 40, where pico-coco's is the
- * VDG's 32 in capitals. Its pages are pico-coco's cut to this machine:
- * Disks, Setup, the commands, About and Help.
+ * VDG's 32 in capitals. Its pages are the owner's docs/menus.md (design.md
+ * §6 M15): Disks, Snapshots, Setup, Machine, About and the keys.
  */
 #ifndef PICO_COCO3_MENU_H
 #define PICO_COCO3_MENU_H

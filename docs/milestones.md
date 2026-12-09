@@ -4,6 +4,46 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M15: the menus
+
+On branch `claude/m15-menus`, 2026-12-08 (`design.md` §6 M15).
+**Checked on the host, and by the owner on the panel.**
+
+- `src/port/menu.c` rewritten to the owner's `docs/menus.md`: the main
+  page, Disks, Snapshots, Setup, Machine, About and the keys, navigated
+  as pico-coco's (Tab and Shift+Tab, Shift+Up and Shift+Down,
+  Backspace up a folder, Esc back).
+- `src/core/keymap_picocalc.c`: F3 Disks, F4 Setup, F5 Machine, F8
+  Snapshots, F9 the screenshot request (still logged as not in this
+  firmware), F10 About; F6 and F7 bind nothing.
+- `src/core/settings.c`: `orch90_filter`, on by default, as pico-coco's;
+  core 0 sets the PCM's network from it each field.
+- `src/port/dskio.c`: `dskio_new` and `dskio_next_name`, pico-coco's.
+- `src/port/snapio.c`: eight slots, and each one's FAT date;
+  `src/port/rtc.c` gives FatFs the DS3231's time (`get_fattime`,
+  pico-coco's), `FF_FS_NORTC` 0.
+- `src/port/handoff.h`: the board's identity in `g_boot`, for About.
+- `tools/board-m15.sh`: each page dumped, a Multi-Pak staged and left,
+  the CPU applied both ways, slot 8 saved and deleted.
+
+**Checked on the host, 2026-12-07**, on the owner's Mac: all
+thirty-nine tests pass, none skipped. `test_keymap` holds the new
+function keys (F8 Snapshots, F9 the screenshot and its release after
+Shift, F6 and F7 nothing); `test_settings` the new key; `test_disk` an
+empty image parsed as a DSK of no tracks, the file New Disk makes. The
+firmware builds under `-Werror` with the UART, without it, and as the
+UART0 build.
+
+**Checked by the owner, 2026-12-08**, on the owner's PicoCalc: the
+release build (`81f6416-dirty`, without the UART) started from the
+card's `bin/coco3.uf2` by UF2 Loader, the menus looked over on the
+panel and approved.
+
+**Not checked:** `tools/board-m15.sh` has not run, so no page dump is
+in a log, and New Disk, the dates and Apply's power-on are checked only
+as far as the owner's look went. The board scripts of M8 and
+M11 to M14 drive the old menu and no longer reach their rows.
+
 ## M14: the sound and RS-232 paks
 
 On branch `claude/m14-sound-rs232`, 2026-12-06 (`design.md` §6 M14).

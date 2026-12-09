@@ -31,6 +31,7 @@ int main(void) {
         CHECK(d.view == PANEL_AVERAGE, "averaged, the owner's choice (design.md §6 M5)");
         CHECK(d.disk_sounds && !d.layout[0], "the drives heard, the standard keys");
         CHECK(d.stereo, "an Orchestra-90 in stereo, as pico-coco");
+        CHECK(d.orch90_filter, "an Orchestra-90 through its jacks' network, as pico-coco");
         for (unsigned i = 0; i < COCO3_DISK_DRIVES; i++)
             CHECK(!d.boot_disk[i][0], "drive %u empty", i);
         CHECK(!strcmp(d.cart, "rsdos") && d.mpi_switch == 4u && !d.slot[0][0] && !d.slot[3][0],
@@ -55,6 +56,7 @@ int main(void) {
             "VIEW      = SubPixel\r\n"
             "disk_sounds = Off\r\n"
             "stereo    = OFF\r\n"
+            "orch90_filter = off\r\n"
             "boot_disk = games.dsk\r\n"
             "boot_disk1 = OS9/NOS9_6309_L2.dsk\r\n"
             "boot_disk3 = /coco/disks/data.dsk\r\n";
@@ -66,6 +68,7 @@ int main(void) {
         CHECK(s.view == PANEL_SUB_RGB, "view = subpixel");
         CHECK(!s.disk_sounds, "disk_sounds = off");
         CHECK(!s.stereo, "stereo = off");
+        CHECK(!s.orch90_filter, "orch90_filter = off");
         CHECK(strcmp(s.boot_disk[0], "games.dsk") == 0, "boot_disk: %s", s.boot_disk[0]);
         CHECK(strcmp(s.boot_disk[1], "OS9/NOS9_6309_L2.dsk") == 0, "boot_disk1: %s",
               s.boot_disk[1]);
@@ -123,6 +126,7 @@ int main(void) {
             { "layout = A NAME LONGER THAN 16\n", SET_TOO_LONG },
             { "disk_sounds = loud\n",  SET_BAD_VALUE },
             { "stereo = left\n",       SET_BAD_VALUE },
+            { "orch90_filter = raw\n", SET_BAD_VALUE },
             { "disc_sounds = on\n",    SET_UNKNOWN },     /* the CoCo's word is disk */
             { "basic = extended\n",    SET_UNKNOWN },     /* pico-coco's keys */
             { "vdg = 6847t1\n",        SET_UNKNOWN },

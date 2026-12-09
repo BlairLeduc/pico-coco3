@@ -11,6 +11,8 @@
  *   FF_FS_REENTRANT 0, LOCK 0    the card belongs to core 1 alone (CoCo §6)
  *   FF_USE_FIND 0, STRFUNC 0     not needed yet
  *   FF_USE_LFN 1                 long names, static buffer, not reentrant
+ *   FF_FS_NORTC 0                files stamped by the DS3231 (rtc.c,
+ *                                get_fattime), else the date below
  */
 /*----------------------------------------------------------------------------/
 /  FatFs - Generic FAT Filesystem Module  R0.15 w/patch1                      /
@@ -271,7 +273,9 @@
 /  Note that enabling exFAT discards ANSI C (C89) compatibility. */
 
 
-#define FF_FS_NORTC		1
+/* The board's clock stamps files (rtc.c, get_fattime); without one,
+ * the date below (design.md §6 M15). */
+#define FF_FS_NORTC		0
 #define FF_NORTC_MON	1
 #define FF_NORTC_MDAY	1
 #define FF_NORTC_YEAR	2026

@@ -707,6 +707,37 @@ the owner's Plus 2 W on 2026-12-06: the owner heard the Orchestra-90's
 overture and the Speech/Sound Cartridge's I CAN TALK; the pak's line
 from the Mac was not driven there.
 
+**M15, the menus** (2026-12-07; record in `docs/milestones.md`). The
+owner's `docs/menus.md` (2026-12-07): the pages drawn as it draws them,
+navigated as pico-coco's are. The main page is Disks, Snapshots, Setup,
+Machine and About, then Soft Reset and Hard Reset, then Save Settings.
+The function keys are F3 Disks, F4 Setup, F5 Machine, F8 Snapshots, F9
+the screenshot (still only logged, the owner's choice) and F10 About;
+F6 and F7 are nothing. Disks is pico-coco's: a folder of `/coco/disks/`,
+".." and Backspace up, Shift+Up and Shift+Down a screen, Tab along the
+list and its buttons, and New Disk, an empty `name.dsk` made in the
+folder and put in the drive for DSKINI (`dskio_new`). Snapshots has
+eight slots, each with its machine and the day it was saved: FatFs
+stamps files from the DS3231 where the build has one (`get_fattime`),
+and a file stamped without a clock shows no date. Setup keeps what
+changes at once: the arrows, Video, the 640-wide view, the backlight
+and the volume. Video offers RGB alone, as the composite monitor's
+colours are not modelled (M4; the owner, 2026-12-07). Machine stages
+the CPU, the RAM and the port, one cartridge or a Multi-Pak's four
+slots, the SmartWatch among a slot's choices as pico-coco's (the owner,
+2026-12-07), and applies them by Apply and Hard Reset, which reads the
+cartridges into the pool first and leaves the machine as it was if one
+will not load; Esc leaves them unapplied. Under the cartridge, or the
+slot last chosen, its own settings, which take effect at once: the
+controller's drive sounds, the Orchestra-90's stereo and, new here,
+its filter (`orch90_filter`, pico-coco's key), the jacks' network on or
+off. About names the firmware, the chip, its clock, the southbridge and
+the die's temperature, each ROM the boot found by SHA-1, and how the
+settings file read. The board scripts of M8 and M11 to M14 drive the
+old layout and are left as their milestones' records; `tools/board-m15.sh`
+drives this one. The owner looked the menus over on the panel, in the
+release build, on 2026-12-08.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
