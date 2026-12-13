@@ -74,6 +74,8 @@
  * of its own, which OS-9 Level 2 reads. */
 #define CK_ROW_CTRL   6u
 #define CK_COL_CTRL   4u
+#define CK_ROW_ALT    6u
+#define CK_COL_ALT    3u
 
 typedef struct {
     uint8_t code;         /* host key code, as translated by the MCU      */
@@ -231,6 +233,7 @@ typedef struct {
 typedef struct {
     uint8_t state, code;
     uint8_t canon;        /* the physical key, decided as the event arrived */
+    bool native;          /* a physical event from PKB2 */
 } keymatrix_event_t;
 
 /* An axis of the analog keyboard joystick on the move (§11.4): its
@@ -255,6 +258,9 @@ typedef struct {
      * key down for ever. */
     uint8_t open[COCO3_KEY_EVENT_QUEUE];
     uint8_t n_open;
+    uint8_t native_mods;  /* Shift L/R, Ctrl, Alt as native events arrive */
+    uint8_t native_blocked;
+    bool native_sampled;
 
     /* In the order they went down: the latest that says anything about
      * the guest's SHIFT decides it (keymatrix_field). */
@@ -270,6 +276,8 @@ typedef struct {
     /* Fields Ctrl has been down: it is the CoCo 3's CTRL, held as long
      * as a key, as Shift is SHIFT (CoCo §11.3). */
     uint8_t ctrl_fields;
+    bool guest_alt;
+    uint8_t alt_fields;
 
     /* Alt as the events arrive, ahead of the replay: it decides which
      * key an Insert is (keymatrix_event). */
@@ -316,6 +324,11 @@ unsigned keymatrix_run_places(unsigned fields);
  * (hardware-notes.md §6.3): with Alt down it is the I key, so a release
  * that arrives as 'i' after Alt has gone up still finds its press. */
 void keymatrix_event(keymatrix_t *k, uint8_t state, uint8_t code);
+void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code);
+
+/* Reconcile a drained PKB2 FIFO with the bitmap. Active-high bits are
+ * Shift L, Shift R, Ctrl, Alt, Right, Up, Down and Left. */
+void keymatrix_sync_native(keymatrix_t *k, uint8_t down);
 
 /* Once a field, before the guest runs: replay queued events, drive the
  * matrix and the joysticks from the held set, and age it.

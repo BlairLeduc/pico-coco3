@@ -153,7 +153,10 @@ void core1_main(void) {
      *    about (hardware-notes.md §10). */
     g_c1.i2c_hz = sb_init();
     uint8_t r[2];
-    if (sb_read(SB_REG_VER, r) == SB_OK) g_c1.sb_version = r[1];
+    if (sb_read(SB_REG_VER, r) == SB_OK) {
+        g_c1.sb_version = r[1];
+        if (kbd_probe_pkb2(r[1])) log_core1("  keyboard     : PKB2 native guest input\n");
+    }
 
     /* 2. The LCD. lcd_init busy-waits through the panel's reset rather
      *    than sleeping, as nothing on core 1 sleeps (hardware-notes.md
@@ -228,7 +231,7 @@ void core1_main(void) {
         uint32_t now = time_us_32();
         if ((int32_t)(now - next_poll) >= 0) {
             next_poll = now + KBD_POLL_US;
-            g_c1.key_events += kbd_poll();
+            g_c1.key_events += g_boot.report.state == ROMS_FOUND ? kbd_poll_guest() : kbd_poll();
             uint32_t us = time_us_32() - now;
             if (us > g_c1.poll_max_us) g_c1.poll_max_us = us;
             g_c1.polls++;

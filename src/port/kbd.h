@@ -10,11 +10,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Core 1, from its loop at 30 Hz (CoCo §11.1; hardware-notes.md §6.1): drain the whole FIFO, up to its
- * 31 entries, into the ring. Returns the events read. */
-unsigned kbd_poll(void);
+#include "keymatrix.h"
 
-/* Core 0: take one event, if there is one. */
+/* Core 1 probes only after reading the southbridge's version. */
+bool kbd_probe_pkb2(uint8_t version);
+bool kbd_has_pkb2(void);
+
+/* Core 1, at 30 Hz. The menu drains cooked FIFO events. The guest uses
+ * raw PKB2 events and the bitmap when supported. Returns events read. */
+unsigned kbd_poll(void);
+unsigned kbd_poll_guest(void);
+
+/* Core 0 feeds the guest. The menu takes cooked events with kbd_pop. */
+void kbd_feed_guest(keymatrix_t *keys);
+
 bool kbd_pop(uint8_t *state, uint8_t *code);
 
 /* The UART's keys while the menu or pause has the keyboard (park.h):

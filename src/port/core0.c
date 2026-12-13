@@ -393,8 +393,7 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         /* Keys first, so the matrix the guest scans this field is the
          * one the events describe (CoCo §11.1). */
         uart_keys(k, m);
-        uint8_t state, code;
-        while (kbd_pop(&state, &code)) keymatrix_event(k, state, code);
+        kbd_feed_guest(k);
         keymatrix_field(k, m);
         unsigned page = k->menu_page;
         bool alt = k->alt;

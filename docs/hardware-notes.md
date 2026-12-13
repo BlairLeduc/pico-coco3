@@ -1786,6 +1786,19 @@ play, not logged.**
 
 ---
 
+### 6.4 PKB2 guest input
+
+After verifying the PKB2 signature, the emulator uses raw FIFO events
+for the guest and reconciles both Shift keys, Ctrl, Alt and the arrows
+with the bitmap. It restores cooked input for the menu and pause
+screen. Stock firmware continues to use the legacy FIFO.
+
+On a PicoCalc with a Pico Plus 2 W and PKB2, physical Shift+Left worked
+and the other keys behaved as expected. On a Pico Plus 2 with the
+original firmware, the legacy keys worked and Shift+Left was
+suppressed. The BASIC ROM tests also verified that native Tab clears
+the screen and native Esc stops a running program.
+
 ## 7. Storage
 
 ### 7.1 SD card
