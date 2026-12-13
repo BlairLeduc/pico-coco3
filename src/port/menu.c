@@ -1317,7 +1317,7 @@ static void draw_about(void) {
 }
 
 static void draw_help(void) {
-    static const char *const keys[][2] = {
+    static const char *const keys[][4] = {
         { "F1 F2",  "The CoCo 3's F1 and F2" },
         { "F3",     "Disks" },
         { "F4",     "Setup" },
@@ -1326,23 +1326,26 @@ static void draw_help(void) {
         { "F9",     "Screenshot (not yet)" },
         { "F10",    "About" },
         { "", "" },
-        { "Alt+M",  "Menu" },
-        { "Alt+H",  "These keys" },
-        { "Alt+P",  "Pause" },
-        { "Alt+K",  "Soft Reset" },
-        { "Alt+O",  "Hard Reset" },
-        { "Alt+V",  "640px: Average, Sub-pixel" },
+        { "Alt+M",  "Menu", "Ctrl+F3" },
+        { "Alt+H",  "These keys", "Ctrl+Shift+F3" },
+        { "Alt+P",  "Pause", "Ctrl+F4" },
+        { "Alt+K",  "Soft Reset", "Menu" },
+        { "Alt+O",  "Hard Reset", "Menu" },
+        { "Alt+V",  "640px: Average, Sub-pixel", "Ctrl+F5" },
         { "", "" },
         { "Esc",    "BREAK" },
         { "Tab",    "CLEAR" },
         { "Bksp",   "Left arrow" },
         { "Ctrl",   "CTRL" },
-        { "Alt+",   "arrows, 0, @: SHIFT with them" },
+        { "Alt+",   "arrows, 0, @: guest SHIFT", "Alt", "ALT" },
     };
     _Static_assert(sizeof keys / sizeof keys[0] <= ROW_STATUS - ROW_TOP, "the keys fit");
     char l[COLS + 1];
+    bool native = kbd_has_pkb2();
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
-        snprintf(l, sizeof l, " %-9s %s", keys[i][0], keys[i][1]);
+        const char *key = native && keys[i][2] ? keys[i][2] : keys[i][0];
+        const char *action = native && keys[i][3] ? keys[i][3] : keys[i][1];
+        snprintf(l, sizeof l, " %-*s %s", native ? 13 : 9, key, action);
         line(ROW_TOP + (int)i, keys[i][0][0] ? l : "", false);
     }
 }

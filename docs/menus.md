@@ -15,7 +15,7 @@ F4 - SETUP             F9 - Screenshot
 F5 - MACHINE           F10 - ABOUT
 ```
 
-Other emulator control keys:
+Other emulator control keys on stock keyboard firmware:
 
 ```
 Alt-K - Soft Reset     Alt-O - Hard Reset

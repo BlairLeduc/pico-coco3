@@ -22,6 +22,21 @@ static int boot_one(const uint8_t *rom, unsigned ram_k, coco3_cpu_t cpu) {
     return 0;
 }
 
+static int native_editing(const uint8_t *rom) {
+    if (boot_one(rom, 128, COCO3_CPU_6809)) return 1;
+    keymatrix_native_event(&g.k, KEY_EV_PRESSED, PICOCALC_KEY_TAB);
+    keymatrix_native_event(&g.k, KEY_EV_RELEASED, PICOCALC_KEY_TAB);
+    guest3_fields(&g, 15);
+    CHECK(guest3_find_row(&g.m, "OK", 0) < 0, "native Tab clears the BASIC screen");
+
+    guest3_type(&g, "10 GOTO 10\nRUN\n");
+    keymatrix_native_event(&g.k, KEY_EV_PRESSED, PICOCALC_KEY_ESC);
+    keymatrix_native_event(&g.k, KEY_EV_RELEASED, PICOCALC_KEY_ESC);
+    guest3_fields(&g, 15);
+    CHECK(guest3_find_row(&g.m, "BREAK", 0) >= 0, "native Esc breaks a running BASIC program");
+    return 0;
+}
+
 int main(void) {
     const char *dir;
     const uint8_t *rom = guest3_find_rom(&dir);
@@ -29,7 +44,7 @@ int main(void) {
         printf("SKIP: no Super Extended Color BASIC (CRC-32 %08x) in %s\n", GUEST3_ROM_CRC, dir);
         return 77;
     }
-    if (boot_one(rom, 128, COCO3_CPU_6809)) return 1;
+    if (native_editing(rom)) return 1;
     if (boot_one(rom, 512, COCO3_CPU_6809)) return 1;
     if (boot_one(rom, 512, COCO3_CPU_6309)) return 1;
     TEST_DONE();

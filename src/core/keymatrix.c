@@ -48,9 +48,9 @@ static void analog_axis(keymatrix_t *k, coco3_t *m, unsigned s, unsigned axis, i
     if (r->fields < UINT16_MAX) r->fields++;
 }
 
-static void enqueue(keymatrix_t *k, uint8_t state, uint8_t code, uint8_t canon) {
+static void enqueue(keymatrix_t *k, keymatrix_event_t event) {
     unsigned tail = (k->q_head + k->q_len) % COCO3_KEY_EVENT_QUEUE;
-    k->queue[tail] = (keymatrix_event_t){ state, code, canon };
+    k->queue[tail] = event;
     k->q_len++;
 }
 
@@ -62,10 +62,8 @@ static int find_open(const keymatrix_t *k, uint8_t canon) {
     return -1;
 }
 
-void keymatrix_event(keymatrix_t *k, uint8_t state, uint8_t code) {
-    if (code == PICOCALC_KEY_ALT) k->ev_alt = state != KEY_EV_RELEASED;
-    uint8_t canon = (code == PICOCALC_KEY_INSERT && k->ev_alt)
-                        ? (uint8_t)'i' : keymap_picocalc_canonical(code);
+static void queue_event(keymatrix_t *k, keymatrix_event_t event) {
+    uint8_t state = event.state, canon = event.canon;
     int o = find_open(k, canon);
 
     if (state == KEY_EV_RELEASED) {
@@ -73,7 +71,7 @@ void keymatrix_event(keymatrix_t *k, uint8_t state, uint8_t code) {
          * keymatrix_init, has nothing to undo. */
         if (o < 0) return;
         k->open[o] = k->open[--k->n_open];
-        enqueue(k, state, code, canon);   /* its slot was kept (below) */
+        enqueue(k, event);   /* its slot was kept (below) */
         return;
     }
     if (state != KEY_EV_PRESSED && state != KEY_EV_HELD) return;
@@ -86,7 +84,75 @@ void keymatrix_event(keymatrix_t *k, uint8_t state, uint8_t code) {
         return;
     }
     k->open[k->n_open++] = canon;
-    enqueue(k, state, code, canon);
+    enqueue(k, event);
+}
+
+void keymatrix_event(keymatrix_t *k, uint8_t state, uint8_t code) {
+    if (code == PICOCALC_KEY_ALT) k->ev_alt = state != KEY_EV_RELEASED;
+    uint8_t canon = (code == PICOCALC_KEY_INSERT && k->ev_alt)
+                        ? (uint8_t)'i' : keymap_picocalc_canonical(code);
+    queue_event(k, (keymatrix_event_t){state, code, canon, false});
+}
+
+enum {
+    NATIVE_MENU = 0xE0, NATIVE_HELP, NATIVE_PAUSE, NATIVE_VIEW
+};
+
+static const uint8_t native_codes[] = {
+    PICOCALC_KEY_SHIFT_L, PICOCALC_KEY_SHIFT_R, PICOCALC_KEY_CTRL, PICOCALC_KEY_ALT,
+    PICOCALC_KEY_RIGHT, PICOCALC_KEY_UP, PICOCALC_KEY_DOWN, PICOCALC_KEY_LEFT,
+};
+
+static uint8_t native_translation(uint8_t code, uint8_t mods) {
+    bool shift = (mods & 0x03u) != 0;
+    bool ctrl = (mods & 0x04u) != 0;
+    if (code >= PICOCALC_KEY_F1 + 2u && code <= PICOCALC_KEY_F1 + 4u) {
+        if (ctrl) {
+            if (code == PICOCALC_KEY_F1 + 2u) return shift ? NATIVE_HELP : NATIVE_MENU;
+            return code == PICOCALC_KEY_F1 + 3u ? NATIVE_PAUSE : NATIVE_VIEW;
+        }
+        if (shift) return code == PICOCALC_KEY_F1 + 4u ? PICOCALC_KEY_F10 : code + 5u;
+    }
+    if (shift && !(mods & 0x0Cu)) {
+        /* Keep the PicoCalc's shifted symbols for typing. Ctrl and Alt
+         * chords use the base key with the guest's real modifiers. */
+        static const char base[] = "`1234567890-=\\/;'.[],";
+        static const char shifted[] = "~!@#$%^&*()_+|?:\">{}<";
+        _Static_assert(sizeof base == sizeof shifted, "shifted symbol map");
+        for (unsigned i = 0; i + 1 < sizeof base; i++) {
+            if ((uint8_t)base[i] == code) return (uint8_t)shifted[i];
+        }
+    }
+    return code;
+}
+
+void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code) {
+    for (unsigned i = 0; i < 4; i++) {
+        if (code != native_codes[i]) continue;
+        uint8_t bit = (uint8_t)(1u << i);
+        if (state == KEY_EV_RELEASED) k->native_mods &= (uint8_t)~bit;
+        else k->native_mods |= bit;
+        break;
+    }
+    queue_event(k, (keymatrix_event_t){
+        state, native_translation(code, k->native_mods),
+        keymap_picocalc_canonical(code), true
+    });
+}
+
+void keymatrix_sync_native(keymatrix_t *k, uint8_t down) {
+    /* Don't synthesize presses for keys already held at the menu handoff. */
+    if (!k->native_sampled) {
+        k->native_blocked = down;
+        k->native_sampled = true;
+    }
+    k->native_blocked &= down;
+    for (unsigned i = 0; i < sizeof native_codes; i++) {
+        uint8_t bit = (uint8_t)(1u << i);
+        if (!(down & bit)) keymatrix_native_event(k, KEY_EV_RELEASED, native_codes[i]);
+        else if (!(k->native_blocked & bit))
+            keymatrix_native_event(k, KEY_EV_PRESSED, native_codes[i]);
+    }
 }
 
 static int find_held(const keymatrix_t *k, uint8_t canon) {
@@ -111,16 +177,26 @@ static const keymap_t *find(uint8_t code, uint8_t layer) {
  * pause or reset away. Otherwise the game layout first, by physical key,
  * then the standard map (§11.3); Ctrl, which is CTRL, changes nothing
  * here. */
-static const keymap_t *lookup(const keymatrix_t *k, uint8_t code) {
+static const keymap_t *lookup(const keymatrix_t *k, keymatrix_event_t ev) {
+    uint8_t code = ev.code;
+    if (ev.native) {
+        static const keymap_t commands[] = {
+            { NATIVE_MENU, KM_PAGE_MAIN, 0, KM_MENU },
+            { NATIVE_HELP, KM_PAGE_HELP, 0, KM_MENU },
+            { NATIVE_PAUSE, 0, 0, KM_PAUSE },
+            { NATIVE_VIEW, KM_PAGE_VIEW, 0, KM_MENU },
+        };
+        if (code >= NATIVE_MENU && code <= NATIVE_VIEW) return &commands[code - NATIVE_MENU];
+    }
     /* A function key pressed with Alt still held arrives as itself
      * (hardware-notes.md §6.2), so it is matched whatever the modifiers. */
     bool fkey = code >= PICOCALC_KEY_F1 && code <= PICOCALC_KEY_F10;
-    if (k->alt) {
+    if (k->alt && !ev.native) {
         const keymap_t *e = find(code, KM_ALT);
         return e || !fkey ? e : find(code, 0);
     }
     if (k->layout) {
-        uint8_t canon = keymap_picocalc_canonical(code);
+        uint8_t canon = ev.canon;
         for (unsigned i = 0; i < k->layout->n; i++)
             if (k->layout->bind[i].code == canon) return &k->layout->bind[i];
     }
@@ -153,7 +229,7 @@ static bool apply_head(keymatrix_t *k) {
          * §6.2). Either Shift is the CoCo's SHIFT, which games read on
          * its own; it is held as long as a key, and a key pressed with it
          * waits a field behind it (EL §7.1). Ctrl is the CoCo 3's CTRL,
-         * held so too (§11.3). Alt reaches no cell. */
+         * held so too (§11.3). Native Alt drives its own switch. */
         if (ev.code == PICOCALC_KEY_SHIFT_L || ev.code == PICOCALC_KEY_SHIFT_R) {
             uint8_t bit = ev.code == PICOCALC_KEY_SHIFT_L ? 1u : 2u;
             bool was = k->shift != 0;
@@ -165,7 +241,18 @@ static bool apply_head(keymatrix_t *k) {
             if (!now && was && k->shift_fields < COCO3_KEY_MIN_FIELDS) return false;
             k->shift = now;
         }
-        if (ev.code == PICOCALC_KEY_ALT)  k->alt  = down;
+        if (ev.code == PICOCALC_KEY_ALT) {
+            if (ev.native) {
+                if (down && !k->guest_alt) {
+                    k->alt_fields = 0;
+                    if (k->gap < 1) k->gap = 1;
+                }
+                if (!down && k->guest_alt && k->alt_fields < COCO3_KEY_MIN_FIELDS) return false;
+                k->guest_alt = down;
+            } else {
+                k->alt = down;
+            }
+        }
         if (ev.code == PICOCALC_KEY_CTRL) {
             if (down && !k->ctrl) {
                 k->ctrl_fields = 0;
@@ -196,7 +283,7 @@ static bool apply_head(keymatrix_t *k) {
     if (h >= 0) return true;
     if (k->gap > 0) return false;
 
-    const keymap_t *e = lookup(k, ev.code);
+    const keymap_t *e = lookup(k, ev);
     if (!e) return true;
     if (e->flags & KM_MENU) { k->menu_request = true; k->menu_page = e->row; }
     if (e->flags & KM_PAUSE) k->pause_request = true;
@@ -252,6 +339,10 @@ void keymatrix_field(keymatrix_t *k, coco3_t *m) {
     if (k->ctrl) {
         if (k->ctrl_fields < UINT8_MAX) k->ctrl_fields++;
         keys[CK_COL_CTRL] |= 1u << CK_ROW_CTRL;
+    }
+    if (k->guest_alt) {
+        if (k->alt_fields < UINT8_MAX) k->alt_fields++;
+        keys[CK_COL_ALT] |= 1u << CK_ROW_ALT;
     }
     /* Through the machine, which brings the keyboard's interrupt up to
      * date (the buttons' too). */

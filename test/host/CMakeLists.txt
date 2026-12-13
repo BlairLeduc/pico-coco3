@@ -74,6 +74,12 @@ target_compile_definitions(test_snapshot_rom PRIVATE PICO_COCO3_SOURCE_DIR="${PR
 add_test(NAME test_snapshot_rom COMMAND test_snapshot_rom)
 set_tests_properties(test_snapshot_rom PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(test_pkb2 test_pkb2.c ${PROJECT_SOURCE_DIR}/src/port/kbd.c)
+target_link_libraries(test_pkb2 PRIVATE pico_coco3_core)
+target_include_directories(test_pkb2 PRIVATE sdk_sim ${PROJECT_SOURCE_DIR}/src/port)
+target_compile_options(test_pkb2 PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_pkb2 COMMAND test_pkb2)
+
 # SHA-1 and the digest the board looks for (design.md §6 M5): runs
 # everywhere, and checks the owner's image too where guest3.c finds it.
 add_executable(test_sha1 test_sha1.c guest3.c)

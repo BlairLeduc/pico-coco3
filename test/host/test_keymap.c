@@ -1211,5 +1211,77 @@ int main(void) {
               "the seventeenth binding is one too many");
     }
 
+    /* PKB2 exposes the CoCo 3's three modifier switches. Both physical
+     * Shifts share one switch, while Alt and Ctrl are independent. */
+    fresh();
+    keymatrix_sync_native(&k, 0);
+    keymatrix_sync_native(&k, 0x0Fu);
+    fields(5);
+    CHECK(shift() && cell_down(CK_ROW_CTRL, CK_COL_CTRL) && cell_down(CK_ROW_ALT, CK_COL_ALT),
+          "both Shifts, Ctrl and Alt reach their guest switches");
+    keymatrix_sync_native(&k, 0x0Eu);
+    fields(5);
+    CHECK(k.shift == 2u && shift(), "releasing left Shift leaves right Shift down");
+    keymatrix_sync_native(&k, 0x08u);
+    fields(5);
+    CHECK(!shift() && !cell_down(CK_ROW_CTRL, CK_COL_CTRL) && cell_down(CK_ROW_ALT, CK_COL_ALT),
+          "releasing Shift and Ctrl leaves Alt down");
+    keymatrix_sync_native(&k, 0);
+    fields(5);
+    CHECK(matrix_empty(), "releasing Alt leaves the matrix clear");
+
+    static const uint8_t alt_chords[] = {'B', 'I', 'M', ' ', ',', '.'};
+    for (unsigned i = 0; i < sizeof alt_chords; i++) {
+        fresh();
+        uint8_t code = alt_chords[i];
+        const keymap_t *e = entry_for(code, false);
+        CHECK(e != NULL, "mapped native Alt chord key");
+        keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_ALT);
+        keymatrix_native_event(&k, KEY_EV_PRESSED, code);
+        fields(5);
+        CHECK(cell_down(CK_ROW_ALT, CK_COL_ALT) && cell_down(e->row, e->col) && !k.menu_request,
+              "native Alt+%c reaches the guest", code);
+        keymatrix_native_event(&k, KEY_EV_RELEASED, PICOCALC_KEY_ALT);
+        keymatrix_native_event(&k, KEY_EV_RELEASED, code);
+        fields(7);
+        CHECK(matrix_empty(), "native Alt+%c clears after release in either order", code);
+    }
+
+    static const uint8_t native_specials[] = {
+        PICOCALC_KEY_TAB, PICOCALC_KEY_ESC, PICOCALC_KEY_LEFT, PICOCALC_KEY_F1,
+    };
+    for (unsigned i = 0; i < sizeof native_specials; i++) {
+        fresh();
+        uint8_t code = native_specials[i];
+        const keymap_t *e = entry_for(code, false);
+        CHECK(e != NULL, "mapped native special key");
+        keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_SHIFT_L);
+        keymatrix_native_event(&k, KEY_EV_PRESSED, code);
+        fields(5);
+        CHECK(shift() && cell_down(e->row, e->col) && !k.menu_request,
+              "native Shift plus %02x reaches the physical key", code);
+    }
+
+    fresh();
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_CTRL);
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_F1 + 2u);
+    fields(5);
+    CHECK(k.menu_request && k.menu_page == KM_PAGE_MAIN, "native Ctrl+F3 opens the menu");
+
+    fresh();
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_SHIFT_R);
+    keymatrix_native_event(&k, KEY_EV_PRESSED, '2');
+    fields(5);
+    CHECK(cell_down(0, 0) && !shift(), "Shift+2 types the PicoCalc's @ in the guest");
+
+    fresh();
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_SHIFT_R);
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_CTRL);
+    keymatrix_native_event(&k, KEY_EV_PRESSED, '2');
+    fields(5);
+    const keymap_t *two = entry_for('2', false);
+    CHECK(two && cell_down(two->row, two->col) && shift() && cell_down(CK_ROW_CTRL, CK_COL_CTRL),
+          "native Ctrl+Shift+2 uses the physical guest chord");
+
     TEST_DONE();
 }
