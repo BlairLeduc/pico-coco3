@@ -1361,9 +1361,21 @@ int main(void) {
     /* A key held since the menu stays out of the guest until it goes up. */
     const uint8_t enter = PICOCALC_KEY_ENTER;
     fresh();
-    for (unsigned i = 0; i < 4u; i++) sync1(&enter, 1);
-    CHECK(k.n_open == 0, "Enter held from the menu is not pressed in the guest");
-    sync1(NULL, 0);
+    for (unsigned i = 0; i < 4u; i++) {
+        sync1(&enter, 1);
+        /* Its auto-repeat, which the MCU sends as presses, or as holds. */
+        keymatrix_native_event(&k, i & 1u ? KEY_EV_HELD : KEY_EV_PRESSED, enter);
+    }
+    CHECK(k.n_open == 0 && k.q_len == 0, "Enter held from the menu is not pressed in the guest");
+    keymatrix_native_event(&k, KEY_EV_RELEASED, enter);
+    keymatrix_native_event(&k, KEY_EV_PRESSED, enter);
+    CHECK(k.n_open == 1, "let go and pressed again between samples, it is a key");
+    fresh();
+    sync1(&enter, 1);
+    sync1(NULL, 0);                          /* its release event lost */
+    keymatrix_native_event(&k, KEY_EV_PRESSED, enter);
+    CHECK(k.n_open == 1, "a sample that shows it up frees it too");
+    keymatrix_native_event(&k, KEY_EV_RELEASED, enter);
     sync2(&enter, 1);
     CHECK(k.n_open == 1, "once up, it is a key again");
 

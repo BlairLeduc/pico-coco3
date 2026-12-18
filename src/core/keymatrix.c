@@ -154,9 +154,18 @@ void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code) {
         break;
     }
     /* The key has been heard from: the last sample says nothing of it. */
-    for (unsigned b = 0; b < KM_NATIVE_BYTES; b++)
-        for (unsigned r = 0; r < 8u; r++)
-            if (native_codes[b][r] == code) k->native_suspect[b] &= (uint8_t)~(1u << r);
+    for (unsigned b = 0; b < KM_NATIVE_BYTES; b++) {
+        for (unsigned r = 0; r < 8u; r++) {
+            if (native_codes[b][r] != code) continue;
+            uint8_t bit = (uint8_t)(1u << r);
+            k->native_suspect[b] &= (uint8_t)~bit;
+            /* Held since the handoff, it is not the guest's until it goes
+             * up, and its auto-repeat arrives as more presses
+             * (hardware-notes.md §6.2). */
+            if (state == KEY_EV_RELEASED) k->native_blocked[b] &= (uint8_t)~bit;
+            else if (k->native_blocked[b] & bit) return;
+        }
+    }
     queue_event(k, (keymatrix_event_t){
         state, native_translation(code, k->native_mods),
         keymap_picocalc_canonical(code), true
@@ -170,10 +179,13 @@ void keymatrix_sync_native(keymatrix_t *k, const uint8_t image[KM_NATIVE_BYTES])
      * two fields after a reset and no later (design.md §7). */
     for (unsigned b = 0; b < KM_NATIVE_BYTES; b++) {
         uint8_t down = (uint8_t)~image[b];
-        if (k->native_sampled) k->native_blocked[b] &= down;
-        else k->native_blocked[b] = down;
-        if (k->native_sampled || !(down & 0x80u) || !is_modifier(native_codes[b][7])) continue;
-        keymatrix_native_event(k, KEY_EV_PRESSED, native_codes[b][7]);
+        if (k->native_sampled) {
+            k->native_blocked[b] &= down;
+            continue;
+        }
+        bool mod = (down & 0x80u) && is_modifier(native_codes[b][7]);
+        k->native_blocked[b] = mod ? down & 0x7Fu : down;
+        if (mod) keymatrix_native_event(k, KEY_EV_PRESSED, native_codes[b][7]);
     }
     k->native_sampled = true;
 

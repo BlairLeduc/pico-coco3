@@ -4,6 +4,16 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## Keys held since the menu
+
+On branch `claude/held-keys`, 2026-12-18. **Checked on the host, and
+by the owner on the PicoCalc.** With PKB2, a key held at a power-on or on leaving
+the menu, such as the Enter that chose Hard Reset, reached the guest by
+its auto-repeat. `keymatrix_native_event` now drops its events until it
+goes up; Shift, Ctrl and Alt pass as before. `test_keymap` holds it, and
+failed with the check taken out. Stock firmware gives no bitmap to tell a
+held key by, and is as before.
+
 ## The PKB2 polls
 
 On branch `claude/pkb2-poll`, 2026-12-18. **Checked on the host and
