@@ -1801,8 +1801,16 @@ columns (bits 0-6 the rows, bit 7 a side button), the arrows, both active
 low, and the modifiers. At 10 kHz it is dear. A byte and its ACK are
 0.9 ms, so an empty FIFO read (5 bytes with the addresses) is about 4.5 ms
 and the bitmap (14 bytes) about 12.6 ms more (calculated, 2026-12-17).
-Read after every poll at 30 Hz, the two take about half of the polling
-core's time, idle or not.
+Measured over SWD on an RP2350 board, 2026-12-18, twice with the same
+result to a frame a second, no failed transaction in either:
+
+| | Both, every poll at 30 Hz | FIFO at 60 Hz, bitmap one in 15 |
+|---|---|---|
+| Mean poll | 17.9 ms | 5.7 ms |
+| Polling core's time, idle | 53 % | 33 % |
+| Frames dropped a second, the whole text screen changing | 16 | 6 |
+| Frames dropped a second, 80 columns scrolling | 8 | 1 |
+| Polls a second, idle / whole screen changing | 30 / 23 | 57 / 48 |
 
 **So poll the raw FIFO, and read the bitmap seldom.** The events already
 carry every press and release; the bitmap is needed only for an event a

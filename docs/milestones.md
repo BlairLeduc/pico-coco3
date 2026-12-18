@@ -6,8 +6,8 @@ file keeps the record (EL §14.3).
 
 ## The PKB2 polls
 
-On branch `claude/pkb2-poll`, 2026-12-17. **Checked on the host; not
-measured or tried on the board.**
+On branch `claude/pkb2-poll`, 2026-12-18. **Checked on the host and
+measured on the board; not yet tried by hand on the keyboard.**
 
 - `src/port/kbd.c`: with PKB2 the guest's FIFO is polled at 60 Hz, not
   30, and the bitmap read every fifteenth poll, not every one
@@ -16,7 +16,8 @@ measured or tried on the board.**
   modifiers and arrows alone, and puts a key right only when two samples
   disagree with its events and none came between.
 - The heartbeat has a `keyboard` line: the polls, their mean time and
-  their share of core 1. `tools/board-kbd.sh` compares two images by it.
+  their share of core 1. `tools/board-kbd.py` compares two images by the
+  same counters over SWD, and types its programs the same way.
 
 **Checked on the host, 2026-12-17**, on the owner's Mac: thirty-nine of
 the forty tests pass and `test_trace_synth` skips. `test_keymap` loses
@@ -24,6 +25,16 @@ each key's press and release in turn, and holds the events that arrive
 after the sample that showed them; `test_pkb2` holds the cadence. Two bugs
 planted in the two-sample rule each failed a test. The firmware builds
 under `-Werror` as the UART0 build and without the UART.
+
+**Measured on the board, 2026-12-18**, over SWD, the branch against
+`main` with only the counters added, in turn and twice: a poll 17.9 ms
+before and 5.7 ms after, core 1's polls 53 % of it idle and 33 %, and
+frames dropped 16 a second and 6 with the whole text screen changing, 8
+and 1 with 80 columns scrolling. The table is in hardware-notes.md §6.4.
+
+**Not checked:** which of the owner's boards this was, the keys by hand,
+a lost event on real hardware, and stock keyboard firmware with this
+build. The UART log was silent on both UARTs, so nothing was read from it.
 
 ## M15: the menus
 
