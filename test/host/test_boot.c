@@ -37,6 +37,27 @@ static int native_editing(const uint8_t *rom) {
     return 0;
 }
 
+/* Ctrl and Alt held through a reset show the ROM's authors, a picture the
+ * ROM draws and then waits at $41ED under (looked at through coco3-shot's
+ * code, 2026-12-18). It looks at the keys in the first two fields only, so
+ * they come as the port gives them: PKB2's bitmap before the first field. */
+static int authors(const uint8_t *rom, bool held, bool power) {
+    uint8_t image[KM_NATIVE_BYTES];
+    memset(image, 0xFF, sizeof image);
+    guest3_build(&g, 512, COCO3_CPU_6809, rom);
+    if (!power) {
+        CHECK(guest3_boot(&g, 600), "BASIC before the reset button");
+        coco3_reset(&g.m);
+    }
+    if (held) image[0] = image[1] = 0x7Fu;
+    keymatrix_sync_native(&g.k, image);
+    guest3_fields(&g, 180);
+    bool shown = g.m.cpu.pc >= 0x4000u && g.m.cpu.pc < 0x4400u;
+    CHECK(shown == held, "%s, Ctrl+Alt %s: pc %04x", power ? "power-on" : "reset",
+          held ? "held" : "up", g.m.cpu.pc);
+    return 0;
+}
+
 int main(void) {
     const char *dir;
     const uint8_t *rom = guest3_find_rom(&dir);
@@ -45,6 +66,8 @@ int main(void) {
         return 77;
     }
     if (native_editing(rom)) return 1;
+    for (int i = 0; i < 4; i++)
+        if (authors(rom, i & 1, i & 2)) return 1;
     if (boot_one(rom, 512, COCO3_CPU_6809)) return 1;
     if (boot_one(rom, 512, COCO3_CPU_6309)) return 1;
     TEST_DONE();

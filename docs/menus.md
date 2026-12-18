@@ -33,6 +33,10 @@ Ctrl+F3 - Menu              Ctrl+Shift+F3 - Key mappings
 Ctrl+F4 - Pause             Ctrl+F5 - Average/Sub-pixel
 ```
 
+Hold Ctrl and Alt while the PicoCalc powers on, or while choosing Soft
+Reset or Hard Reset, for the picture of the ROM's authors. Soft Reset
+without them returns to BASIC.
+
 Soft Reset and Hard Reset are in the main menu. While a menu or pause
 has the keyboard, the firmware's cooked mode restores the PicoCalc
 Alt shortcuts for the backlights and battery lamp. If you reset or

@@ -15,6 +15,11 @@ measured on the board; not yet tried by hand on the keyboard.**
 - `src/core/keymatrix.c`: the bitmap covers all 67 keys, not the
   modifiers and arrows alone, and puts a key right only when two samples
   disagree with its events and none came between.
+- Shift, Ctrl and Alt held at a power-on or on leaving the menu reach the
+  guest's first field (`kbd_handoff`), so Ctrl+Alt shows the picture of
+  the ROM's authors, which the owner found did not display
+  (`design.md` §7). `test_boot` runs it on the ROM, with the keys up as
+  the control; not yet seen on the panel.
 - The heartbeat has a `keyboard` line: the polls, their mean time and
   their share of core 1. `tools/board-kbd.py` compares two images by the
   same counters over SWD, and types its programs the same way.

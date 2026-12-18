@@ -425,6 +425,10 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                 power_on_us = time_us_32();
                 coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
             }
+            /* The keys held now, before the field that starts a reset
+             * (kbd_handoff); a power-on has just let go the machine's. */
+            kbd_feed_guest(k);
+            keymatrix_field(k, m);
             if (why != PARK_NONE)
                 log_printf("  park         : %s, %lu us\n", why == PARK_MENU    ? "the menu"
                                                          : why == PARK_POWER ? "the cartridges read"

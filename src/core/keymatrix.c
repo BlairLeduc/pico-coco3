@@ -137,6 +137,11 @@ static uint8_t native_translation(uint8_t code, uint8_t mods) {
     return code;
 }
 
+static bool is_modifier(uint8_t code) {
+    return code == PICOCALC_KEY_ALT || code == PICOCALC_KEY_CTRL ||
+           code == PICOCALC_KEY_SHIFT_L || code == PICOCALC_KEY_SHIFT_R;
+}
+
 void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code) {
     static const uint8_t mods[] = {
         PICOCALC_KEY_SHIFT_L, PICOCALC_KEY_SHIFT_R, PICOCALC_KEY_CTRL, PICOCALC_KEY_ALT,
@@ -159,11 +164,16 @@ void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code) {
 }
 
 void keymatrix_sync_native(keymatrix_t *k, const uint8_t image[KM_NATIVE_BYTES]) {
-    /* Don't synthesize presses for keys already held at the menu handoff. */
+    /* Don't synthesize presses for keys already held at the handoff: the
+     * Enter that chose something in the menu is not the guest's. Shift,
+     * Ctrl and Alt are, at once: the ROM looks for Ctrl+Alt in the first
+     * two fields after a reset and no later (design.md §7). */
     for (unsigned b = 0; b < KM_NATIVE_BYTES; b++) {
         uint8_t down = (uint8_t)~image[b];
         if (k->native_sampled) k->native_blocked[b] &= down;
         else k->native_blocked[b] = down;
+        if (k->native_sampled || !(down & 0x80u) || !is_modifier(native_codes[b][7])) continue;
+        keymatrix_native_event(k, KEY_EV_PRESSED, native_codes[b][7]);
     }
     k->native_sampled = true;
 
@@ -231,11 +241,6 @@ static const keymap_t *lookup(const keymatrix_t *k, keymatrix_event_t ev) {
             if (k->layout->bind[i].code == canon) return &k->layout->bind[i];
     }
     return find(code, 0);
-}
-
-static bool is_modifier(uint8_t code) {
-    return code == PICOCALC_KEY_ALT || code == PICOCALC_KEY_CTRL ||
-           code == PICOCALC_KEY_SHIFT_L || code == PICOCALC_KEY_SHIFT_R;
 }
 
 /* The guest's SHIFT the held set asks for: the latest key down whose

@@ -138,6 +138,7 @@ static void serve_park(void) {
         if (page >= 0) menu_run(m, (unsigned)page, alt);
     }
     panel_invalidate(&s_panel);
+    kbd_handoff();
     __dmb();
     g_park.why = PARK_NONE;
 }
@@ -185,6 +186,9 @@ void core1_main(void) {
 
     /* 4. The time, for a SmartWatch (rtc.h). */
     (void)rtc_init();
+
+    /* 5. The keys held through the power-on, for the guest's first field. */
+    if (g_boot.report.state == ROMS_FOUND) kbd_handoff();
 
     g_boot.ready_us = time_us_32();
     __dmb();

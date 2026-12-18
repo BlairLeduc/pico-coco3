@@ -141,6 +141,22 @@ int main(void) {
     CHECK(kbd_poll_guest() == 0 && matrix_reads == was + 1u, "the sample due is taken once empty");
     kbd_feed_guest(&keys);
 
+    /* The handoff to a guest that a reset starts: the keys held are in the
+     * ring before the first field, whether from the menu or not. */
+    kbd_poll();
+    memset(cols, 0xFF, sizeof cols);
+    arrows = 0xFF;
+    cols[0] = 0x7Fu;                     /* Alt */
+    cols[1] = 0x7Fu;                     /* Ctrl */
+    for (int again = 0; again < 2; again++) {
+        keymatrix_init(&keys);
+        was = matrix_reads;
+        kbd_handoff();
+        kbd_feed_guest(&keys);
+        CHECK(matrix_reads == was + 1u && keys.native_mods == 0x0Cu && keys.q_len == 2,
+              "Ctrl and Alt held reach the guest at the handoff");
+    }
+
     queue(KEY_EV_PRESSED, 'C');
     CHECK(kbd_poll_guest() == 1, "raw event left in the ring when opening menu");
     queue(KEY_EV_PRESSED, 'D');

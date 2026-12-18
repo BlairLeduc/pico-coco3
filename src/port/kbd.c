@@ -134,6 +134,14 @@ unsigned kbd_poll_guest(void) {
     return n;
 }
 
+void kbd_handoff(void) {
+    if (!s_pkb2) return;
+    s_since_sample = SAMPLE_POLLS;
+    /* Events first, so more than one poll where they are waiting. */
+    for (unsigned i = 0; i <= SB_FIFO_DEPTH / PKB2_FIFO_READS && s_since_sample; i++)
+        kbd_poll_guest();
+}
+
 static bool pop(uint8_t *state, uint8_t *code) {
     uint32_t tail = s_tail;
     if (tail == s_head) return false;

@@ -24,6 +24,11 @@ uint32_t kbd_guest_poll_us(void);
 unsigned kbd_poll(void);
 unsigned kbd_poll_guest(void);
 
+/* Core 1, before it gives the guest to core 0, at power-on and after the
+ * menu: with PKB2, the keys held now into the ring, so that a reset's
+ * first field has them (keymatrix_sync_native). */
+void kbd_handoff(void);
+
 /* Core 0 feeds the guest. The menu takes cooked events with kbd_pop. */
 void kbd_feed_guest(keymatrix_t *keys);
 

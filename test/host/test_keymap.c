@@ -1367,6 +1367,17 @@ int main(void) {
     sync2(&enter, 1);
     CHECK(k.n_open == 1, "once up, it is a key again");
 
+    /* But Shift, Ctrl and Alt held then are the guest's in its first field. */
+    const uint8_t held[] = { 0xA5, 0xA1, PICOCALC_KEY_ENTER };
+    fresh();
+    sync1(held, 3);
+    fields(1);
+    CHECK(cell_down(CK_ROW_CTRL, CK_COL_CTRL) && cell_down(CK_ROW_ALT, CK_COL_ALT) &&
+          !shift() && k.n == 0, "Ctrl and Alt held at the handoff reach the first field, Enter not");
+    sync2(NULL, 0);
+    fields(5);
+    CHECK(matrix_empty(), "and come up when let go");
+
     /* A Shift and a key lost together: the Shift applies to the key. */
     const uint8_t pair[] = { 0xA3, '1' };
     fresh();

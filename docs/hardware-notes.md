@@ -1824,6 +1824,12 @@ that shows it. Act on a disagreement only when two samples running show it
 and no event for that key came between them; a lost press or release is
 then put right within about half a second, and a tap is never doubled.
 
+**Read the bitmap before a guest starts.** Keys held through a power-on
+have no press left to send, and a guest may look for them in its first
+field, so the first sample must be taken before it runs. Give it the
+modifiers held then, but not the other keys: the Enter that chose a reset
+in a menu is still down.
+
 On a PicoCalc with a Pico Plus 2 W and PKB2, physical Shift+Left worked
 and the other keys behaved as expected. On a Pico Plus 2 with the
 original firmware, the legacy keys worked and Shift+Left was
