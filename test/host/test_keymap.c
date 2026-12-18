@@ -62,6 +62,40 @@ static bool no_coco_key(unsigned c) {
     return c == '{' || c == '}' || c == '|' || c == '`' || c == '~';
 }
 
+/* PKB2's bitmap with `n` keys down, by the table in its PROTOCOL.md: rows
+ * of eight columns, the side buttons, the arrows. Written out again here,
+ * as the document lays it out, to hold keymatrix.c's table to it. */
+static const uint8_t pkb2_rows[8][8] = {
+    { 0x85, 0x84, 0x83, 0x82, 0x81, '`', '3', '2' },
+    { 0x08, 0xD4, 0xC1, 0x09, 0xB1, '4', 'E', 'W' },
+    { 'P', '=', '-', '\\', '/', 'R', 'S', '1' },
+    { 0x0A, '8', '7', '6', '5', 'F', 'X', 'Q' },
+    { '.', 'I', 'U', 'Y', 'T', 'V', ';', 'A' },
+    { 'L', 'K', 'J', 'H', 'G', 'C', '\'', 'Z' },
+    { 'O', ',', 'M', 'N', 'B', 'D', ' ', 0 },
+    { 0xA1, 0xA5, 0xA2, 0xA3, '0', '9', ']', '[' },
+};
+static const uint8_t pkb2_arrows[4] = { 0xB7, 0xB5, 0xB6, 0xB4 };
+static const uint8_t MODS[4] = { 0xA2, 0xA3, 0xA5, 0xA1 };
+
+static void sync1(const uint8_t *codes, unsigned n) {
+    uint8_t image[KM_NATIVE_BYTES];
+    memset(image, 0xFF, sizeof image);
+    for (unsigned i = 0; i < n; i++) {
+        for (unsigned r = 0; r < 8u; r++)
+            for (unsigned c = 0; c < 8u; c++)
+                if (pkb2_rows[r][c] == codes[i]) image[c] &= (uint8_t)~(1u << r);
+        for (unsigned a = 0; a < 4u; a++)
+            if (pkb2_arrows[a] == codes[i]) image[8] &= (uint8_t)~(1u << a);
+    }
+    keymatrix_sync_native(&k, image);
+}
+
+static void sync2(const uint8_t *codes, unsigned n) {
+    sync1(codes, n);
+    sync1(codes, n);
+}
+
 int main(void) {
     /* ---- table invariants (§11.3) ------------------------------------- */
     for (size_t i = 0; i < keymap_picocalc_len; i++) {
@@ -1214,19 +1248,19 @@ int main(void) {
     /* PKB2 exposes the CoCo 3's three modifier switches. Both physical
      * Shifts share one switch, while Alt and Ctrl are independent. */
     fresh();
-    keymatrix_sync_native(&k, 0);
-    keymatrix_sync_native(&k, 0x0Fu);
+    sync2(NULL, 0);
+    sync2(MODS, 4);
     fields(5);
     CHECK(shift() && cell_down(CK_ROW_CTRL, CK_COL_CTRL) && cell_down(CK_ROW_ALT, CK_COL_ALT),
           "both Shifts, Ctrl and Alt reach their guest switches");
-    keymatrix_sync_native(&k, 0x0Eu);
+    sync2(MODS + 1, 3);
     fields(5);
     CHECK(k.shift == 2u && shift(), "releasing left Shift leaves right Shift down");
-    keymatrix_sync_native(&k, 0x08u);
+    sync2(MODS + 3, 1);
     fields(5);
     CHECK(!shift() && !cell_down(CK_ROW_CTRL, CK_COL_CTRL) && cell_down(CK_ROW_ALT, CK_COL_ALT),
           "releasing Shift and Ctrl leaves Alt down");
-    keymatrix_sync_native(&k, 0);
+    sync2(NULL, 0);
     fields(5);
     CHECK(matrix_empty(), "releasing Alt leaves the matrix clear");
 
@@ -1282,6 +1316,65 @@ int main(void) {
     const keymap_t *two = entry_for('2', false);
     CHECK(two && cell_down(two->row, two->col) && shift() && cell_down(CK_ROW_CTRL, CK_COL_CTRL),
           "native Ctrl+Shift+2 uses the physical guest chord");
+
+    /* Every key's lost release and lost press is put right, by the second
+     * sample that disagrees and not the first. */
+    unsigned nkeys = 0;
+    for (unsigned i = 0; i < 68u; i++) {
+        uint8_t code = i < 64u ? pkb2_rows[i / 8u][i % 8u] : pkb2_arrows[i - 64u];
+        if (!code) continue;
+        nkeys++;
+        fresh();
+        sync1(NULL, 0);
+        keymatrix_native_event(&k, KEY_EV_PRESSED, code);
+        sync1(&code, 1);
+        sync1(NULL, 0);
+        CHECK(k.n_open == 1, "one sample does not release %02x", code);
+        sync1(NULL, 0);
+        fields(8);
+        CHECK(k.n_open == 0 && k.n == 0 && matrix_empty(), "%02x's lost release put right", code);
+        sync1(&code, 1);
+        CHECK(k.n_open == 0, "one sample does not press %02x", code);
+        sync1(&code, 1);
+        CHECK(k.n_open == 1 && k.open[0] == keymap_picocalc_canonical(code),
+              "%02x's lost press put right", code);
+    }
+    CHECK(nkeys == 67u, "the PicoCalc's 67 keys, not %u", nkeys);
+
+    /* Events still in the MCU when the bitmap was read. */
+    const uint8_t a_key = 'A';
+    fresh();
+    sync1(NULL, 0);
+    sync1(&a_key, 1);                        /* pressed after the FIFO emptied */
+    keymatrix_native_event(&k, KEY_EV_PRESSED, 'A');
+    keymatrix_native_event(&k, KEY_EV_RELEASED, 'A');
+    sync1(&a_key, 1);                        /* and pressed again, the same way */
+    CHECK(k.n_open == 0 && k.q_len == 2, "a tap across two samples is one key, not two");
+    keymatrix_native_event(&k, KEY_EV_PRESSED, 'A');
+    sync1(NULL, 0);                          /* a repeat and the release to come */
+    keymatrix_native_event(&k, KEY_EV_PRESSED, 'A');
+    sync1(NULL, 0);
+    CHECK(k.n_open == 1 && k.q_len == 3, "an event between two samples starts the count again");
+    keymatrix_native_event(&k, KEY_EV_RELEASED, 'A');
+    CHECK(k.n_open == 0 && k.q_len == 4, "and the release closes the key once");
+
+    /* A key held since the menu stays out of the guest until it goes up. */
+    const uint8_t enter = PICOCALC_KEY_ENTER;
+    fresh();
+    for (unsigned i = 0; i < 4u; i++) sync1(&enter, 1);
+    CHECK(k.n_open == 0, "Enter held from the menu is not pressed in the guest");
+    sync1(NULL, 0);
+    sync2(&enter, 1);
+    CHECK(k.n_open == 1, "once up, it is a key again");
+
+    /* A Shift and a key lost together: the Shift applies to the key. */
+    const uint8_t pair[] = { 0xA3, '1' };
+    fresh();
+    sync1(NULL, 0);
+    sync2(pair, 2);
+    const keymap_t *bang = entry_for('!', false);
+    fields(5);
+    CHECK(bang && cell_down(bang->row, bang->col) && shift(), "lost Shift+1 comes back as !");
 
     TEST_DONE();
 }

@@ -13,54 +13,9 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M14, the sound and RS-232 paks, 2026-12-06**
-(`docs/design.md` §6, `docs/milestones.md`): on M1's CPU (the MC6809E and
-the HD6309 from one source, each held to XRoar by its oracle),
-`src/core/gime.c` is the GIME's MMU and interrupt registers and
-`src/core/coco3.c` the machine, with the GIME's lines, field, timer and
-interrupts timed lazily. Super Extended BASIC boots to OK on the host and
-agrees with XRoar 1.13's coco3 instruction for instruction
-(`tools/trace/trace-coco3.sh`), and a stand-in ROM holds the interrupts
-the same way. The picture is caught a line at a time into a frame and
-drawn by `src/core/video.c`, held to XRoar's GIME tick for tick by
-`test_video_oracle`; `tools/coco3-shot.c` writes a field as an image.
-On the board (M5), core 1 finds the ROM in `/coco/roms/` on the card by
-SHA-1 and presents each field's changed rows through `src/core/panel.c`
-(640 ticks averaged to 320 and centred, or by the panel's RGB stripes, Alt+V), while
-core 0 runs the guest at 0.89 or 1.79 MHz from PSRAM (M6), under the
-60 % goal (headroom for later work, watched but not a hard limit). M7
-added the RS-DOS controller and disks served from the card; M8 the sound
-bus on the speaker (core 0 paced on the audio queue), `/coco/coco3.ini`
-and the menu (Alt+M), which chooses the RAM, the CPU and the disks.
-M9 boots NitrOS-9 3.3.0's Level 2 disks on both CPUs, with no change to
-the machine (`test_os9`; `tools/fetch-os9.sh` fetches the disks), core 0
-at most 51 % busy on the board. M10 holds each disk image whole in the
-PSRAM past the cache (`src/core/dskimg.c`), core 0 serving the tracks
-itself and core 1 putting the changes back on the card once the drives
-are quiet. M11 gives the guest 128 KB, 512 KB, 1 MB or 2 MB, all in
-PSRAM, with XRoar's memory extension adding two bits to the GIME's bank
-registers past 512 KB; each 8 KB block is reached through a table of
-its places. M12 saves the machine to four slots on the card and loads
-it back (`src/core/snapshot.c`, `src/port/snapio.c`; the menu's
-Snapshots page, F4), into another RAM or CPU by powering on as the
-state first. M13 adds the cartridge port: ROM paks from `/coco/carts/`
-started by the CART line on the Q clock, the Multi-Pak and the
-SmartWatch (`src/core/cart.c`, `src/port/carts.c`), chosen from Setup's
-last rows or the settings' `cart`, `slot1`-`slot4` and `mpi_switch`, and
-read in at a hard reset; checked on the board on 2026-12-06. M14 adds
-pico-coco's sound and RS-232 paks: the Orchestra-90 (stereo, `stereo`),
-the Speech/Sound Cartridge and the Deluxe RS-232 Program Pak, its 6551's
-/IRQ on CART to CB1 and the GIME's EI0, its line UART0 on GP0/GP1 with
-the UART0 build's log on PIO (`src/port/serial.c`, `piouart.c`); their
-ROMs from `/coco/roms/` by SHA-1, snapshots version 3; checked on the
-host, and on the board on 2026-12-06 (`tools/board-m14.sh`), heard by
-the owner. Guest facts
-in `design.md` are from memory until §7 says how they were settled.
-
-**The PSRAM bench ran on 2026-12-03** (`docs/design.md` §4): 512 KB in
-PSRAM meets the 60 % goal with core 1 idle, and is well over it at 1.79 MHz with core
-1 contending for the XIP cache. With the real presenter (M6) it costs
-core 0 under a point, or 6 points drawing on HSCREEN 2.
+**Status: M14 done, 2026-12-06** (`docs/milestones.md` is the log,
+newest first; `docs/design.md` §6 the plan). Guest facts in `design.md`
+are from memory until §7 says how they were settled.
 
 ## The documents
 
@@ -157,24 +112,9 @@ build/host/coco3-shot -card 2 out/card2.ppm              # a test card, no ROM
 tools/build.sh                                            # build/pico/pico-coco3.uf2
 tools/build.sh -DPICO_COCO3_UART=OFF build/pico-release   # the build that ships
 tools/build.sh -DPICO_COCO3_UART_PORT=0 build/uart0       # the owner's Plus 2 W, with its DS3231
-
-# hardware: the Debug Probe's SWD and UART, the Mac's display kept awake
-tools/board-run.sh                   # build, flash and log the skeleton, 60 s
-tools/board-run.sh bench 120         # the bench image, 120 s; out/board/*.log
-tools/board-m5.sh                    # core 0's load, the presenter on and off
-tools/board-view.sh                  # the panel's views, WIDTH 80 left on screen
-tools/board-m6.sh                    # core 0: 512 KB PSRAM, 128 KB SRAM, presenter off
-tools/board-m8.sh                    # the menu over the UART (RS opens it), a SOUND, the HD6309
-tools/board-m9.sh                    # NitrOS-9 on both CPUs, core 0's load under its workloads
-tools/board-m11.sh                   # the same in 2 MB, set from Setup
-tools/board-m12.sh                   # snapshots: save and load in 512 KB and 2 MB, across machines
-tools/board-m13.sh                   # the port from Setup: a Multi-Pak, the SmartWatch, a test pak
-tools/board-m14.sh                   # the RS-232 pak (RS232_PORT=/dev/cu.usbserial-*), Orchestra-90, SSC
-tools/build.sh -DPICO_COCO3_PRESENT=OFF build/control   # core 1 draws nothing
-# or by hand:
-tools/uart-log.sh 60 out/m0/run.log &
-tools/flash.sh build/uart0/pico-coco3.elf
 ```
+
+On the board (the Debug Probe, `tools/board-*.sh`): the `board-runs` skill.
 
 Both targets build under `-Wall -Wextra -Werror`, and CI builds both on
 every push, with and without the UART, and fails if an oracle skips.

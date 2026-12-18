@@ -52,6 +52,7 @@ typedef struct {
     uint32_t polls;
     uint32_t key_events;
     uint32_t poll_max_us;
+    uint32_t poll_us;        /* in keyboard polls, since boot; wraps      */
     uint32_t lcd_us;         /* lcd_init                                  */
     uint32_t start_us;       /* core 1 started, since boot                */
 } core1_stats_t;

@@ -98,9 +98,20 @@ enum {
     NATIVE_MENU = 0xE0, NATIVE_HELP, NATIVE_PAUSE, NATIVE_VIEW
 };
 
-static const uint8_t native_codes[] = {
-    PICOCALC_KEY_SHIFT_L, PICOCALC_KEY_SHIFT_R, PICOCALC_KEY_CTRL, PICOCALC_KEY_ALT,
-    PICOCALC_KEY_RIGHT, PICOCALC_KEY_UP, PICOCALC_KEY_DOWN, PICOCALC_KEY_LEFT,
+/* The key at each bit of PKB2's bitmap, by its raw code
+ * (hardware-notes.md §6.4): a column's seven rows and then its side
+ * button, and the arrows. 0 is no key. */
+static const uint8_t native_codes[KM_NATIVE_BYTES][8] = {
+    { PICOCALC_KEY_F1 + 4u, PICOCALC_KEY_BACKSPACE, 'P', PICOCALC_KEY_ENTER,
+      '.', 'L', 'O', PICOCALC_KEY_ALT },
+    { PICOCALC_KEY_F1 + 3u, PICOCALC_KEY_DEL, '=', '8', 'I', 'K', ',', PICOCALC_KEY_CTRL },
+    { PICOCALC_KEY_F1 + 2u, PICOCALC_KEY_CAPS, '-', '7', 'U', 'J', 'M', PICOCALC_KEY_SHIFT_L },
+    { PICOCALC_KEY_F1 + 1u, PICOCALC_KEY_TAB, '\\', '6', 'Y', 'H', 'N', PICOCALC_KEY_SHIFT_R },
+    { PICOCALC_KEY_F1, PICOCALC_KEY_ESC, '/', '5', 'T', 'G', 'B', '0' },
+    { '`', '4', 'R', 'F', 'V', 'C', 'D', '9' },
+    { '3', 'E', 'S', 'X', ';', '\'', ' ', ']' },
+    { '2', 'W', '1', 'Q', 'A', 'Z', 0, '[' },
+    { PICOCALC_KEY_RIGHT, PICOCALC_KEY_UP, PICOCALC_KEY_DOWN, PICOCALC_KEY_LEFT, 0, 0, 0, 0 },
 };
 
 static uint8_t native_translation(uint8_t code, uint8_t mods) {
@@ -127,31 +138,50 @@ static uint8_t native_translation(uint8_t code, uint8_t mods) {
 }
 
 void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code) {
-    for (unsigned i = 0; i < 4; i++) {
-        if (code != native_codes[i]) continue;
+    static const uint8_t mods[] = {
+        PICOCALC_KEY_SHIFT_L, PICOCALC_KEY_SHIFT_R, PICOCALC_KEY_CTRL, PICOCALC_KEY_ALT,
+    };
+    for (unsigned i = 0; i < sizeof mods; i++) {
+        if (code != mods[i]) continue;
         uint8_t bit = (uint8_t)(1u << i);
         if (state == KEY_EV_RELEASED) k->native_mods &= (uint8_t)~bit;
         else k->native_mods |= bit;
         break;
     }
+    /* The key has been heard from: the last sample says nothing of it. */
+    for (unsigned b = 0; b < KM_NATIVE_BYTES; b++)
+        for (unsigned r = 0; r < 8u; r++)
+            if (native_codes[b][r] == code) k->native_suspect[b] &= (uint8_t)~(1u << r);
     queue_event(k, (keymatrix_event_t){
         state, native_translation(code, k->native_mods),
         keymap_picocalc_canonical(code), true
     });
 }
 
-void keymatrix_sync_native(keymatrix_t *k, uint8_t down) {
+void keymatrix_sync_native(keymatrix_t *k, const uint8_t image[KM_NATIVE_BYTES]) {
     /* Don't synthesize presses for keys already held at the menu handoff. */
-    if (!k->native_sampled) {
-        k->native_blocked = down;
-        k->native_sampled = true;
+    for (unsigned b = 0; b < KM_NATIVE_BYTES; b++) {
+        uint8_t down = (uint8_t)~image[b];
+        if (k->native_sampled) k->native_blocked[b] &= down;
+        else k->native_blocked[b] = down;
     }
-    k->native_blocked &= down;
-    for (unsigned i = 0; i < sizeof native_codes; i++) {
-        uint8_t bit = (uint8_t)(1u << i);
-        if (!(down & bit)) keymatrix_native_event(k, KEY_EV_RELEASED, native_codes[i]);
-        else if (!(k->native_blocked & bit))
-            keymatrix_native_event(k, KEY_EV_PRESSED, native_codes[i]);
+    k->native_sampled = true;
+
+    /* The side buttons first, so a Shift put right applies to the keys
+     * put right with it. */
+    for (unsigned r = 8u; r-- > 0;) {
+        uint8_t bit = (uint8_t)(1u << r);
+        for (unsigned b = 0; b < KM_NATIVE_BYTES; b++) {
+            uint8_t code = native_codes[b][r];
+            if (!code) continue;
+            bool down = !(image[b] & bit);
+            bool open = find_open(k, keymap_picocalc_canonical(code)) >= 0;
+            bool wrong = down ? !open && !(k->native_blocked[b] & bit) : open;
+            if (wrong && (k->native_suspect[b] & bit))
+                keymatrix_native_event(k, down ? KEY_EV_PRESSED : KEY_EV_RELEASED, code);
+            else if (wrong) k->native_suspect[b] |= bit;
+            else k->native_suspect[b] &= (uint8_t)~bit;
+        }
     }
 }
 

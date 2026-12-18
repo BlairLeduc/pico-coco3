@@ -326,7 +326,7 @@ static void log_gap(void) {
 
 typedef struct {
     uint64_t us, ticks, cycles, insns;
-    uint32_t fields, late, presents, rows, present_us, dropped, key_events;
+    uint32_t fields, late, presents, rows, present_us, dropped, key_events, polls, poll_us;
     uint64_t run_us, busy_us, slow_ticks;
     uint32_t serves, disk_us;
 } window_t;
@@ -344,6 +344,8 @@ static void window_start(window_t *w, const coco3_t *m, uint32_t late) {
     w->present_us = g_c1.busy_us;
     w->dropped = g_pool.dropped;
     w->key_events = g_c1.key_events;
+    w->polls = g_c1.polls;
+    w->poll_us = g_c1.poll_us;
 }
 
 void core0_run(coco3_t *m, keymatrix_t *k) {
@@ -559,6 +561,12 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                        (unsigned long)(presents ? rows / presents : 0u), c1_s,
                        (unsigned long)g_c1.last_us, (unsigned long)g_c1.max_us,
                        (unsigned long)(g_pool.dropped - hb.dropped));
+            char poll_s[12];
+            uint32_t polls = g_c1.polls - hb.polls, poll_us = g_c1.poll_us - hb.poll_us;
+            permille(poll_s, sizeof poll_s, (uint32_t)((uint64_t)poll_us * 1000u / wall));
+            log_printf("  keyboard     : %lu polls in %lu ms, mean %lu us, %s%% of core 1\n",
+                       (unsigned long)polls, (unsigned long)(wall / 1000u),
+                       (unsigned long)(polls ? poll_us / polls : 0u), poll_s);
 #if PICO_COCO3_AUDIO
             log_audio(m, &au_last, wall, m->sound_edges - hb_edges);
             audio_stats(&au_last, false);

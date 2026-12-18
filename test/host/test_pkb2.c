@@ -9,8 +9,9 @@
 static uint8_t cfg = 0xD2;
 static uint8_t fifo[2];
 static unsigned sig_reads, cfg_writes, discarded, matrix_reads;
+static bool busy;   /* the FIFO always has another event */
 static bool fail_write, good_signature = true;
-static uint8_t mods, arrows = 0xFF;
+static uint8_t cols[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, arrows = 0xFF;
 static keymatrix_t keys;
 
 sb_status_t sb_read(uint8_t reg, uint8_t reply[2]) {
@@ -19,6 +20,10 @@ sb_status_t sb_read(uint8_t reg, uint8_t reply[2]) {
         reply[1] = cfg;
     } else if (reg == SB_REG_FIF) {
         memcpy(reply, fifo, 2);
+        if (busy) {
+            reply[0] = KEY_EV_HELD;
+            reply[1] = PICOCALC_KEY_SHIFT_L;
+        }
         memset(fifo, 0, 2);
     } else {
         return SB_REFUSED;
@@ -40,8 +45,9 @@ sb_status_t sb_read_bytes(uint8_t reg, uint8_t *reply, size_t len) {
         matrix_reads++;
         memset(reply, 0xFF, len);
         reply[0] = SB_REG_MTX;
+        memcpy(&reply[1], cols, sizeof cols);
         reply[9] = arrows;
-        reply[10] = mods;
+        reply[10] = 0;
     } else {
         return SB_REFUSED;
     }
@@ -63,10 +69,22 @@ static void queue(uint8_t state, uint8_t code) {
     fifo[1] = code;
 }
 
+/* Guest polls up to and including the next one that reads the bitmap. */
+static unsigned polls_to_sample(void) {
+    unsigned n = 0, was = matrix_reads;
+    while (matrix_reads == was && n < 100u) {
+        kbd_poll_guest();
+        n++;
+    }
+    kbd_feed_guest(&keys);
+    return n;
+}
+
 int main(void) {
     uint8_t state, code;
 
     CHECK(!kbd_probe_pkb2(0), "stock version uses legacy FIFO");
+    CHECK(kbd_guest_poll_us() > 30000u, "stock firmware is polled at 30 Hz");
     CHECK(sig_reads == 0, "stock firmware gets no long reads");
     good_signature = false;
     CHECK(!kbd_probe_pkb2(0x20), "version alone does not enable PKB2");
@@ -96,15 +114,32 @@ int main(void) {
     CHECK(keys.q_len == 1 && keys.queue[keys.q_head].native && keys.queue[keys.q_head].code == 'B',
           "guest receives a tagged raw event");
 
+    CHECK(kbd_guest_poll_us() < 20000u, "PKB2 is polled at 60 Hz");
     keymatrix_init(&keys);
-    CHECK(kbd_poll_guest() == 0, "released starting sample");
-    kbd_feed_guest(&keys);
-    mods = 0x0Bu;
+    CHECK(polls_to_sample() <= 15u, "released starting sample");
+    CHECK(polls_to_sample() == 15u, "one poll in fifteen reads the bitmap");
+    cols[0] = 0x7Fu;                     /* Alt, both Shifts, A and Left */
+    cols[2] = 0x7Fu;
+    cols[3] = 0x7Fu;
+    cols[7] = 0xEFu;
     arrows = 0xF7u;
-    CHECK(kbd_poll_guest() == 0, "bitmap can recover missing FIFO presses");
+    polls_to_sample();
+    CHECK(keys.q_len == 0, "one sample is not enough");
+    polls_to_sample();
+    CHECK(keys.q_len == 5 && keys.native_mods == 0x0Bu,
+          "both Shifts, Alt, A and Left recovered from the bitmap");
+
+    unsigned was = matrix_reads;
+    for (unsigned i = 0; i < 40u; i++) {
+        /* Three events a poll: the FIFO is never seen empty. */
+        busy = true;
+        kbd_poll_guest();
+        kbd_feed_guest(&keys);
+    }
+    busy = false;
+    CHECK(matrix_reads == was, "no sample while events wait");
+    CHECK(kbd_poll_guest() == 0 && matrix_reads == was + 1u, "the sample due is taken once empty");
     kbd_feed_guest(&keys);
-    CHECK(keys.q_len == 4 && keys.native_mods == 0x0Bu,
-          "both Shifts, Alt and Left recovered from the bitmap");
 
     queue(KEY_EV_PRESSED, 'C');
     CHECK(kbd_poll_guest() == 1, "raw event left in the ring when opening menu");

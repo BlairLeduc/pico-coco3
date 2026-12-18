@@ -16,8 +16,11 @@
 bool kbd_probe_pkb2(uint8_t version);
 bool kbd_has_pkb2(void);
 
-/* Core 1, at 30 Hz. The menu drains cooked FIFO events. The guest uses
- * raw PKB2 events and the bitmap when supported. Returns events read. */
+/* Core 1, every kbd_guest_poll_us() for the guest and at 30 Hz for the
+ * menu. The menu drains cooked FIFO events. With PKB2 the guest takes raw
+ * events, and the bitmap four times a second to put lost ones right.
+ * Returns events read. */
+uint32_t kbd_guest_poll_us(void);
 unsigned kbd_poll(void);
 unsigned kbd_poll_guest(void);
 
