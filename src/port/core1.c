@@ -31,10 +31,6 @@
 #include "southbridge.h"
 #include "storage.h"
 
-/* Keyboard polls (hardware-notes.md §6.1; CoCo §11.1); the poll also
- * feeds the MCU's 2.5 s bus watchdog. */
-#define KBD_POLL_US 33333u
-
 extern const uint8_t gime_font[1536];
 
 static panel_t  s_panel;
@@ -142,6 +138,7 @@ static void serve_park(void) {
         if (page >= 0) menu_run(m, (unsigned)page, alt);
     }
     panel_invalidate(&s_panel);
+    kbd_handoff();
     __dmb();
     g_park.why = PARK_NONE;
 }
@@ -190,6 +187,9 @@ void core1_main(void) {
     /* 4. The time, for a SmartWatch (rtc.h). */
     (void)rtc_init();
 
+    /* 5. The keys held through the power-on, for the guest's first field. */
+    if (g_boot.report.state == ROMS_FOUND) kbd_handoff();
+
     g_boot.ready_us = time_us_32();
     __dmb();
     g_c1.ready = true;
@@ -227,13 +227,15 @@ void core1_main(void) {
         serial_pump();
 
         /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md
-         * §6.1). */
+         * §6.1; CoCo §11.1); it also feeds the stock MCU's 2.5 s bus
+         * watchdog. */
         uint32_t now = time_us_32();
         if ((int32_t)(now - next_poll) >= 0) {
-            next_poll = now + KBD_POLL_US;
+            next_poll = now + kbd_guest_poll_us();
             g_c1.key_events += g_boot.report.state == ROMS_FOUND ? kbd_poll_guest() : kbd_poll();
             uint32_t us = time_us_32() - now;
             if (us > g_c1.poll_max_us) g_c1.poll_max_us = us;
+            g_c1.poll_us += us;
             g_c1.polls++;
         }
 

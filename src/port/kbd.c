@@ -12,7 +12,15 @@
 #define SB_FIFO_DEPTH 31u   /* hardware-notes.md §6.1 */
 #define PKB2_FIFO_READS 3u
 #define KBD_NATIVE 0x10u   /* ring tag on a raw FIFO event */
-#define KBD_SAMPLE 0x80u   /* ring tag on a bitmap sample */
+#define KBD_SAMPLE 0x80u   /* ring tag on a byte of the bitmap, OR its index */
+
+/* An empty FIFO read is 4.9 ms of core 1 and the bitmap 12.6 ms more
+ * (hardware-notes.md §6.4). The raw events carry every press and release,
+ * so the polls go to them, and the bitmap, which only puts right what a
+ * failed read lost, has one poll in SAMPLE_POLLS. */
+#define POLL_US        33333u
+#define PKB2_POLL_US   16667u
+#define SAMPLE_POLLS   15u
 
 /* Power of two, so the indices can run free and wrap by mask. */
 #define RING COCO3_KEY_RING
@@ -25,6 +33,7 @@ static volatile uint32_t s_tail;       /* written by core 0 only */
 static volatile uint32_t s_overflows;
 static bool s_pkb2;
 static uint8_t s_cooked_cfg;
+static unsigned s_since_sample;   /* guest polls since the bitmap, core 1 */
 static enum { MODE_UNKNOWN, MODE_COOKED, MODE_NATIVE } s_mode;
 
 bool kbd_probe_pkb2(uint8_t version) {
@@ -40,6 +49,10 @@ bool kbd_probe_pkb2(uint8_t version) {
 
 bool kbd_has_pkb2(void) {
     return s_pkb2;
+}
+
+uint32_t kbd_guest_poll_us(void) {
+    return s_pkb2 ? PKB2_POLL_US : POLL_US;
 }
 
 static bool set_mode(bool native) {
@@ -58,6 +71,7 @@ static bool set_mode(bool native) {
         if (sb_read_bytes(SB_REG_EVT, batch, sizeof batch) != SB_OK) return false;
         if (batch[0] < SB_EVT_MAX) {
             s_mode = native ? MODE_NATIVE : MODE_COOKED;
+            s_since_sample = SAMPLE_POLLS;   /* due at once: what is held now */
             return true;
         }
         if (batch[0] > SB_EVT_MAX) return false;
@@ -72,6 +86,13 @@ static bool push(uint8_t state, uint8_t code) {
     __dmb();                    /* the entry lands before the index moves */
     s_head = head + 1u;
     return true;
+}
+
+/* The bitmap's columns and arrows, whole or not at all. Its place in the
+ * ring is after every event read before it. */
+static void push_sample(const uint8_t image[KM_NATIVE_BYTES]) {
+    if (RING - (s_head - s_tail) < KM_NATIVE_BYTES) return;
+    for (unsigned i = 0; i < KM_NATIVE_BYTES; i++) push((uint8_t)(KBD_SAMPLE | i), image[i]);
 }
 
 static unsigned poll_fifo(unsigned limit, uint8_t tag, bool *empty) {
@@ -101,15 +122,24 @@ unsigned kbd_poll_guest(void) {
 
     bool empty;
     unsigned n = poll_fifo(PKB2_FIFO_READS, KBD_NATIVE, &empty);
-    if (empty) {
-        /* Only sample after the FIFO empties, as in pico-coco. */
+    if (s_since_sample < SAMPLE_POLLS) s_since_sample++;
+    /* Only sample after the FIFO empties, as in pico-coco. */
+    if (empty && s_since_sample >= SAMPLE_POLLS) {
         uint8_t r[SB_MTX_LEN];
         if (sb_read_bytes(SB_REG_MTX, r, sizeof r) == SB_OK && r[0] == SB_REG_MTX) {
-            uint8_t arrows = (uint8_t)(r[9] ^ 0xFFu);
-            push(KBD_SAMPLE, (uint8_t)((arrows << 4) | (r[10] & 0x0Fu)));
+            push_sample(&r[1]);
+            s_since_sample = 0;
         }
     }
     return n;
+}
+
+void kbd_handoff(void) {
+    if (!s_pkb2) return;
+    s_since_sample = SAMPLE_POLLS;
+    /* Events first, so more than one poll where they are waiting. */
+    for (unsigned i = 0; i <= SB_FIFO_DEPTH / PKB2_FIFO_READS && s_since_sample; i++)
+        kbd_poll_guest();
 }
 
 static bool pop(uint8_t *state, uint8_t *code) {
@@ -131,9 +161,16 @@ bool kbd_pop(uint8_t *state, uint8_t *code) {
 }
 
 void kbd_feed_guest(keymatrix_t *keys) {
+    /* A sample can be still arriving when the ring runs dry, so what has
+     * come of it is kept for the next field. */
+    static uint8_t image[KM_NATIVE_BYTES];
     uint8_t state, code;
     while (pop(&state, &code)) {
-        if (state == KBD_SAMPLE) keymatrix_sync_native(keys, code);
+        if (state & KBD_SAMPLE) {
+            unsigned i = state & ~KBD_SAMPLE;
+            image[i] = code;
+            if (i == KM_NATIVE_BYTES - 1u) keymatrix_sync_native(keys, image);
+        }
         else if (state & KBD_NATIVE) keymatrix_native_event(keys, state & ~KBD_NATIVE, code);
         else if (!s_pkb2) keymatrix_event(keys, state, code);
     }

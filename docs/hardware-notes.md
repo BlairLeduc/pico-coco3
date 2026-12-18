@@ -1788,10 +1788,47 @@ play, not logged.**
 
 ### 6.4 PKB2 guest input
 
-After verifying the PKB2 signature, the emulator uses raw FIFO events
-for the guest and reconciles both Shift keys, Ctrl, Alt and the arrows
-with the bitmap. It restores cooked input for the menu and pause
-screen. Stock firmware continues to use the legacy FIFO.
+PKB2 (github.com/BlairLeduc/picocalc-pkb2) is a replacement for the
+keyboard MCU's firmware. Version `0x20` and the four bytes `PKB2` at
+register `0x12` identify it. With `CFG_USE_MODS` (bit 7 of register
+`0x02`) clear, the FIFO carries each key's own code, unshifted, and the
+modifiers as keys. After verifying the signature, the emulator uses raw
+FIFO events for the guest and restores cooked input for the menu and
+pause screen. Stock firmware continues to use the legacy FIFO.
+
+Register `0x10` is a bitmap of every key, 11 bytes: `0x10`, the eight
+columns (bits 0-6 the rows, bit 7 a side button), the arrows, both active
+low, and the modifiers. At 10 kHz it is dear. A byte and its ACK are
+0.9 ms, so an empty FIFO read (5 bytes with the addresses) is about 4.5 ms
+and the bitmap (14 bytes) about 12.6 ms more (calculated, 2026-12-17).
+Measured over SWD on an RP2350 board, 2026-12-18, twice with the same
+result to a frame a second, no failed transaction in either:
+
+| | Both, every poll at 30 Hz | FIFO at 60 Hz, bitmap one in 15 |
+|---|---|---|
+| Mean poll | 17.9 ms | 5.7 ms |
+| Polling core's time, idle | 53 % | 33 % |
+| Frames dropped a second, the whole text screen changing | 16 | 6 |
+| Frames dropped a second, 80 columns scrolling | 8 | 1 |
+| Polls a second, idle / whole screen changing | 30 / 23 | 57 / 48 |
+
+**So poll the raw FIFO, and read the bitmap seldom.** The events already
+carry every press and release; the bitmap is needed only for an event a
+failed read lost, since the MCU takes an event off the FIFO when the
+register is selected. The emulator polls the FIFO at 60 Hz and reads the
+bitmap every fifteenth poll, when the FIFO has been seen empty.
+
+**A sample is not in order with the events.** A key can move between the
+empty FIFO read and the bitmap's, and its event comes after the sample
+that shows it. Act on a disagreement only when two samples running show it
+and no event for that key came between them; a lost press or release is
+then put right within about half a second, and a tap is never doubled.
+
+**Read the bitmap before a guest starts.** Keys held through a power-on
+have no press left to send, and a guest may look for them in its first
+field, so the first sample must be taken before it runs. Give it the
+modifiers held then, but not the other keys: the Enter that chose a reset
+in a menu is still down.
 
 On a PicoCalc with a Pico Plus 2 W and PKB2, physical Shift+Left worked
 and the other keys behaved as expected. On a Pico Plus 2 with the

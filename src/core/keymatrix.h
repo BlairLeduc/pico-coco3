@@ -31,6 +31,8 @@
 #include "coco3.h"
 #include "config.h"
 
+#define KM_NATIVE_BYTES 9u   /* PKB2's bitmap: eight columns, the arrows   */
+
 /* ---- the keymap: data (§11.3) ---------------------------------------- */
 
 #define KM_SHIFT   0x01u   /* the guest's SHIFT down with this cell        */
@@ -259,7 +261,11 @@ typedef struct {
     uint8_t open[COCO3_KEY_EVENT_QUEUE];
     uint8_t n_open;
     uint8_t native_mods;  /* Shift L/R, Ctrl, Alt as native events arrive */
-    uint8_t native_blocked;
+    /* PKB2's bitmap (keymatrix_sync_native), a bit a key, 1 down: the keys
+     * down since before the first sample, which stay out of the guest, and
+     * the ones the last sample and the events disagreed about. */
+    uint8_t native_blocked[KM_NATIVE_BYTES];
+    uint8_t native_suspect[KM_NATIVE_BYTES];
     bool native_sampled;
 
     /* In the order they went down: the latest that says anything about
@@ -326,9 +332,13 @@ unsigned keymatrix_run_places(unsigned fields);
 void keymatrix_event(keymatrix_t *k, uint8_t state, uint8_t code);
 void keymatrix_native_event(keymatrix_t *k, uint8_t state, uint8_t code);
 
-/* Reconcile a drained PKB2 FIFO with the bitmap. Active-high bits are
- * Shift L, Shift R, Ctrl, Alt, Right, Up, Down and Left. */
-void keymatrix_sync_native(keymatrix_t *k, uint8_t down);
+/* Put right what lost events left wrong, from PKB2's bitmap of every key
+ * (hardware-notes.md §6.4): `image` is its eight columns and its arrows,
+ * active low as the MCU sends them, read after the FIFO was seen empty. A
+ * key is pressed or released here only when two samples running disagree
+ * with its events and none came for it between them, so an event still on
+ * its way when the bitmap was read is never doubled or overtaken. */
+void keymatrix_sync_native(keymatrix_t *k, const uint8_t image[KM_NATIVE_BYTES]);
 
 /* Once a field, before the guest runs: replay queued events, drive the
  * matrix and the joysticks from the held set, and age it.

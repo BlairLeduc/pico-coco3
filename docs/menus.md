@@ -23,10 +23,29 @@ Alt-V - Avg/Sub-pixel  Alt-P - Pause
 Alt-H - Key Mappings   Alt-M - Menu
 ```
 
-Note: Alt-B, Alt-<, Alt->, Alt-SPACE are
-consumed by the firmware and the emulator
-cannot see them. Also, SHIFT-LEFT/RIGHT
-are ignored by the firmware.
+With PKB2 keyboard firmware, the guest gets its own Alt and Ctrl
+switches. Either physical Shift closes the guest's shared Shift switch,
+and both can be held and released independently. Tab is Clear and
+Esc is the guest's Esc/Break key, including when Shift is held.
+
+```
+Ctrl+F3 - Menu              Ctrl+Shift+F3 - Key mappings
+Ctrl+F4 - Pause             Ctrl+F5 - Average/Sub-pixel
+```
+
+Hold Ctrl and Alt while the PicoCalc powers on, or while choosing Soft
+Reset or Hard Reset, for the picture of the ROM's authors. Soft Reset
+without them returns to BASIC.
+
+Soft Reset and Hard Reset are in the main menu. While a menu or pause
+has the keyboard, the firmware's cooked mode restores the PicoCalc
+Alt shortcuts for the backlights and battery lamp. If you reset or
+replace the Pico application from outside the emulator, power-cycle
+the PicoCalc to return the keyboard firmware to its default mode.
+
+On stock keyboard firmware, Alt uses the existing emulator shortcuts.
+The firmware consumes the backlight and battery chords and suppresses
+Shift+Left and Shift+Right.
 
 ## Menu Structure
 
