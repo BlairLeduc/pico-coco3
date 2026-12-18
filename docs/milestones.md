@@ -7,7 +7,7 @@ file keeps the record (EL §14.3).
 ## The PKB2 polls
 
 On branch `claude/pkb2-poll`, 2026-12-18. **Checked on the host and
-measured on the board; not yet tried by hand on the keyboard.**
+measured on the board; Ctrl+Alt at a reset checked by the owner.**
 
 - `src/port/kbd.c`: with PKB2 the guest's FIFO is polled at 60 Hz, not
   30, and the bitmap read every fifteenth poll, not every one
@@ -19,7 +19,7 @@ measured on the board; not yet tried by hand on the keyboard.**
   guest's first field (`kbd_handoff`), so Ctrl+Alt shows the picture of
   the ROM's authors, which the owner found did not display
   (`design.md` §7). `test_boot` runs it on the ROM, with the keys up as
-  the control; not yet seen on the panel.
+  the control, and the owner saw it on the PicoCalc, 2026-12-18.
 - The heartbeat has a `keyboard` line: the polls, their mean time and
   their share of core 1. `tools/board-kbd.py` compares two images by the
   same counters over SWD, and types its programs the same way.
@@ -37,8 +37,8 @@ before and 5.7 ms after, core 1's polls 53 % of it idle and 33 %, and
 frames dropped 16 a second and 6 with the whole text screen changing, 8
 and 1 with 80 columns scrolling. The table is in hardware-notes.md §6.4.
 
-**Not checked:** which of the owner's boards this was, the keys by hand,
-a lost event on real hardware, and stock keyboard firmware with this
+**Not checked:** which of the owner's boards this was, the other keys
+by hand in any detail, a lost event on real hardware, and stock keyboard firmware with this
 build. The UART log was silent on both UARTs, so nothing was read from it.
 
 ## M15: the menus
