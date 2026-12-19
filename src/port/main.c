@@ -17,6 +17,7 @@
 
 #include "hardware/sync.h"
 #include "pico/multicore.h"
+#include "pico/binary_info.h"
 #include "pico/stdlib.h"
 
 #if PICO_COCO3_AUDIO
@@ -35,6 +36,9 @@
 #include "roms.h"
 #include "rtc.h"
 #include "settingsio.h"
+
+bi_decl(bi_program_version_string(PICO_COCO3_VERSION));
+bi_decl(bi_program_description("Tandy Color Computer 3 emulator for PicoCalc"));
 
 /* The guest lives in .bss, not the heap: src/core/ has no allocator, and
  * static is what makes the memory budget a link-time fact. Its RAM is
