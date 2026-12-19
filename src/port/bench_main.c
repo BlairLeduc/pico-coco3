@@ -21,11 +21,15 @@
 #include <stdio.h>
 
 #include "hardware/clocks.h"
+#include "pico/binary_info.h"
 #include "pico/stdlib.h"
 
 #include "bench.h"
 #include "board.h"
 #include "pico_coco3_version.h"
+
+bi_decl(bi_program_version_string(PICO_COCO3_VERSION));
+bi_decl(bi_program_description("CoCo 3 emulator benchmark for PicoCalc"));
 
 static board_info_t g_board;
 static bench_t      g_bench;
