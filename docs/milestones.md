@@ -20,7 +20,8 @@ CoCo 3 were the oracle (`design.md` §7 has each fact).
 - A frame keeps over 2,000 more writes in a 60 Hz field, in the lines
   such a field does not reach, for no more RAM. With 512 the six columns
   stopped less than half way down.
-- **The captures are of a 1987 GIME**, GIMETORT's photograph of a 1986.
+- **The captures are of a 1987 GIME**, GIMETORT's photograph of a 1986, by
+  their timing; the chips themselves were not seen.
   The machine can now be either: the 1987 by default, the 1986 by GIME on
   the Machine page or `gime = 1986`. A snapshot brings its own, and those
   made before this are the 1986's.
@@ -28,12 +29,22 @@ CoCo 3 were the oracle (`design.md` §7 has each fact).
 The DATA line reads 01982 01982 00251, as captured (the fourth count is
 of the fields the first screen was shown for). The column edges are at the
 captures' ticks, every letter whole across them. GIMETORT on the 1986 is
-the same picture as before, byte for byte. The picture oracle and the
+the same picture as before but for 8 ticks of one line (below). The picture oracle and the
 synthetic ROM's trace agree with XRoar on both parts, and so does the
 real ROM's trace over 300 fields. Of ten bugs planted, eight were caught
 at once and two after their tests were mended.
 
-On the board over SWD, 8 s of each, the 1987 part: at BASIC's prompt 59.2
+A review by GPT-6.3-Astra found five faults, each confirmed and mended
+the same day. The 1986 part's flash was lost where a palette register is
+written the value it has: GIMETORT's photograph shows one, in its last
+line, and now so does the picture. A frame given part way down a 50 Hz
+field could show writes as lines, and kept an index into the frame
+before's (neither met in the firmware, which gives frames as FS falls).
+The panel's hash missed a border write that moved with the mode. The
+Machine page named the GIME from before a snapshot's load. `test_raster`
+holds all but the last, which is the menu's and was not run on a board.
+
+On the board over SWD, 8 s of each, the 1987 part, before the review: at BASIC's prompt 59.2
 presents a second and 8.7 % of core 1 presenting. With a loop writing the
 palette without stopping, now kept on every line, 39.3 presents a second
 at 78 % of core 1 (43.0 and 75 % when 512 were kept), and 16.7 frames

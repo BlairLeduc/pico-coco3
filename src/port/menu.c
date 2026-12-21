@@ -721,6 +721,9 @@ static void snap_load(void) {
               recovered ? " (from its .NEW)" : "", (unsigned long)(time_us_32() - t0));
     if (st == SNAP_OK) {
         if (snapio_said()[0]) log_core1("  snapshot     :%s\n", snapio_said());
+        /* A state brings its GIME without a power-on, which is where core 0
+         * says what runs. */
+        g_ui.gime = s.m->cfg.gime;
         s.done = true;
         return;
     }

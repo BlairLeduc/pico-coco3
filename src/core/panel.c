@@ -61,6 +61,8 @@ static uint32_t line_hash(const video_frame_t *f, const video_line_t *l) {
     if (l->kind != VIDEO_ACTIVE) {
         h = (h ^ l->kind) * 16777619u;
         h = (h ^ l->border) * 16777619u;
+        /* Where in it a write shows. */
+        if (nc) h = (h ^ video_window_tick(l)) * 16777619u;
     } else {
         const uint8_t *b = (const uint8_t *)l;
         size_t n = offsetof(video_line_t, data) + l->nbytes;

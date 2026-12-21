@@ -487,8 +487,10 @@ static bool field_tall(const coco3_t *m) { return m->field_lines > COCO3_FIELD_L
 /* A write at `w` that took the registers from `was` to what they are
  * now: each that moved is kept for its line (video.h), holding the value
  * it replaced until the line is caught, or, in the right border of the
- * line caught last, what it now is. */
-static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS]) {
+ * line caught last, what it now is. `flash` is a palette register to keep
+ * though it did not move, since the 1986 part shows the write itself
+ * (design.md §7), or VIDEO_REGS for none. */
+static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS], unsigned flash) {
     video_frame_t *f = m->frame;
     if (w < m->lines_start) return;
     uint8_t now[VIDEO_REGS];
@@ -502,7 +504,7 @@ static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS]) {
     }
     bool caught = m->vid_last_ok && l == m->vid_last_line;
     for (unsigned i = 0; i < VIDEO_REGS; i++) {
-        if (was[i] == now[i]) continue;
+        if (was[i] == now[i] && i != flash) continue;
         if (f->nchg >= video_pool_size(f)) return;
         if (caught) {
             video_line_t *cl = &f->line[m->vid_last_r];
@@ -546,9 +548,10 @@ static void vid_hb(coco3_t *m) {
             f->field = m->fields;
             /* The writes kept for this line move to the pool's start,
              * which is where this field's lines leave it. */
-            const video_change_t *kept = video_pool(f) + m->vid_log0;
+            const video_change_t *pool = video_pool(f);
             f->tall = field_tall(m);
             if (m->vid_log_n && m->vid_log0 + m->vid_log_n == f->nchg) {
+                const video_change_t *kept = pool + m->vid_log0;
                 memmove(video_pool(f), kept, m->vid_log_n * sizeof *kept);
                 m->vid_log0 = 0;
                 f->nchg = m->vid_log_n;
@@ -557,6 +560,11 @@ static void vid_hb(coco3_t *m) {
                 f->nchg = 0;
             }
             m->vid_new_frame = false;
+        }
+        /* Lines missed, by a frame given part way down a field. */
+        for (unsigned i = f->lines; i < r; i++) {
+            f->line[i].kind = VIDEO_NONE;
+            f->line[i].nchg = 0;
         }
         video_line_t *l = &f->line[r];
         uint8_t st[VIDEO_REGS];
@@ -1077,7 +1085,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
             if (m->frame) vid_regs(m, was);
             if (gime_snoop(&m->gime, a, v)) {
                 m->v_no_border = false;
-                if (m->frame) vid_log(m, access_tick(m) - m->tpc, was);
+                if (m->frame) vid_log(m, access_tick(m) - m->tpc, was, VIDEO_REGS);
             }
             if (reg == 3u) cart_q(m, access_tick(m) + m->tpc);
         } else {
@@ -1100,7 +1108,8 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         uint8_t was[VIDEO_REGS];
         if (vid) vid_regs(m, was);
         unsigned r = gime_write(&m->gime, a, v);
-        if (vid) vid_log(m, w, was);
+        if (vid) vid_log(m, w, was, off >= 0xB0u && off < 0xC0u && !m->gime.y1987 ? off & 15u
+                                                                                  : VIDEO_REGS);
         uint64_t l0 = m->vid_hb_due ? m->vid_hb_due - line_tick(m, m->vid_hb_due) : UINT64_MAX;
         if (off == 0x9Fu && w >= l0) {
             /* HOFF is taken as the active area begins, after the VB
@@ -1438,11 +1447,13 @@ void coco3_set_frame(coco3_t *m, video_frame_t *f) {
     }
     m->frame = f;
     m->vid_log_n = 0;
+    m->vid_log0 = 0;
     m->vid_last_ok = false;
     if (f) {
+        /* Nothing in it yet: its lines may hold another field's writes. */
+        f->lines = 0;
         f->nchg = 0;
         f->tall = field_tall(m);
-        if (!f->tall && f->lines > COCO3_FRAME_LINES_60) f->lines = COCO3_FRAME_LINES_60;
     }
     if (!f) m->vid_hb_due = 0;
 }
