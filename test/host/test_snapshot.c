@@ -887,9 +887,42 @@ static int test_crc(void) {
     return 0;
 }
 
+/* A state brings its GIME: one of the 1986 part's, as every state before
+ * the 1987 was here is, loads into a machine with the 1987, which is then
+ * a 1986, and the two meet 100 fields on. */
+static int test_gime_part(void) {
+    build_rom(false);
+    machine(&g, ram_g, 512, COCO3_CPU_6809, CART_NONE, &frame_g);
+    g.cfg.gime = COCO3_GIME_1986;
+    coco3_power_on(&g);
+    fields_sound(&g, 20, NULL, NULL);
+    coco3_run(&g, 4567u);
+    CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
+    machine(&h, ram_h, 512, COCO3_CPU_6809, CART_NONE, &frame_h);
+    CHECK(h.gime.y1987, "the default is the 1987 part");
+    snap_info_t info;
+    CHECK(mem_check(&snap, &h, &info, NULL) == SNAP_OK && info.gime == COCO3_GIME_1986,
+          "the info names the 1986");
+    CHECK(mem_load(&snap, &h) == SNAP_OK, "-");
+    CHECK(!h.gime.y1987 && h.cfg.gime == COCO3_GIME_1986, "the load left the 1987 part");
+    fields_sound(&g, 100, NULL, NULL);
+    fields_sound(&h, 100, NULL, NULL);
+    CHECK(snap_same(&g, &h, "the 1986 GIME, 100 fields on"), "-");
+    /* And the 1987's into it. */
+    machine(&g, ram_g, 512, COCO3_CPU_6809, CART_NONE, &frame_g);
+    fields_sound(&g, 20, NULL, NULL);
+    CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
+    CHECK(mem_check(&snap, &h, &info, NULL) == SNAP_OK && info.gime == COCO3_GIME_1987,
+          "the info names the 1987");
+    CHECK(mem_load(&snap, &h) == SNAP_OK && h.gime.y1987 && h.cfg.gime == COCO3_GIME_1987,
+          "the load left the 1986 part");
+    return 0;
+}
+
 int main(void) {
     if (test_crc() || test_blocks() || test_round_trips() || test_control() || test_refusals() ||
-        test_other_machines() || test_lines() || test_port() || test_version1())
+        test_other_machines() || test_lines() || test_port() || test_version1() ||
+        test_gime_part())
         return 1;
     TEST_DONE();
 }

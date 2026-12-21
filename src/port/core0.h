@@ -7,7 +7,7 @@
 
 /* Switch the machine off and on with a RAM and a CPU, the ROMs as
  * loaded and the disks back in their drives; g_ui says what now runs. */
-void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu);
+void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu, coco3_gime_t gime);
 
 /* Never returns. The machine is powered on. */
 void core0_run(coco3_t *m, keymatrix_t *k);

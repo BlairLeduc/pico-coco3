@@ -1,7 +1,7 @@
 /* coco3-trace.c — this core's half of the trace diff against XRoar
  * (CoCo §15.2, EL §11.4, design.md §6 M2).
  *
- *   coco3-trace [-ram 128|512|1024|2048] [-cpu 6309] [-fields N] [-rom FILE]
+ *   coco3-trace [-ram 128|512|1024|2048] [-cpu 6309] [-gime 1986|1987] [-fields N] [-rom FILE]
  *               [-cart rsdos | -cart-rom FILE] [-mpi SWITCH [-mpi-rsdos SLOT]]
  *               > ours.trace
  *
@@ -57,6 +57,7 @@ int main(int argc, char **argv) {
     coco3_cpu_t cpu = COCO3_CPU_6809;
     const char *rom_file = NULL, *pak_file = NULL;
     bool rsdos = false;
+    coco3_gime_t gime = COCO3_GIME_1987;
     int mpi = 0, mpi_rsdos = 0;   /* 0: not given; -1: given out of range */
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
@@ -69,10 +70,12 @@ int main(int argc, char **argv) {
             mpi = slot_arg(argv[++i]);
         else if (!strcmp(argv[i], "-mpi-rsdos") && i + 1 < argc)
             mpi_rsdos = slot_arg(argv[++i]);
+        else if (!strcmp(argv[i], "-gime") && i + 1 < argc)
+            gime = !strcmp(argv[++i], "1986") ? COCO3_GIME_1986 : COCO3_GIME_1987;
         else if (!strcmp(argv[i], "-cpu") && i + 1 < argc)
             cpu = !strcmp(argv[++i], "6309") ? COCO3_CPU_6309 : COCO3_CPU_6809;
         else {
-            fprintf(stderr, "usage: %s [-ram 128|512|1024|2048] [-cpu 6809|6309] [-fields N] [-rom FILE] [-cart rsdos | -cart-rom FILE] [-mpi 1-4 [-mpi-rsdos 1-4]]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-ram 128|512|1024|2048] [-cpu 6809|6309] [-gime 1986|1987] [-fields N] [-rom FILE] [-cart rsdos | -cart-rom FILE] [-mpi 1-4 [-mpi-rsdos 1-4]]\n", argv[0]);
             return 2;
         }
     }
@@ -136,6 +139,10 @@ int main(int argc, char **argv) {
             coco3_load_cart(&g.m, pak, pak_len);
             coco3_power_on(&g.m);
         }
+    }
+    if (g.m.cfg.gime != gime) {
+        g.m.cfg.gime = gime;
+        coco3_power_on(&g.m);
     }
     g.m.xroar_clock = true;   /* XRoar's slow clock has no phase (design.md §7) */
     last_pc = g.m.cpu.pc;

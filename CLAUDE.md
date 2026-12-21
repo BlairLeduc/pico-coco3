@@ -95,7 +95,7 @@ tools/trace/build-xroar.sh --checkout-only
 # build's coco3-trace, and the ROM in roms/ (COCO3_ROM names a clean image
 # for XRoar); -synth uses a stand-in ROM and needs none
 tools/trace/build-xroar.sh
-tools/trace/trace-coco3.sh -fields 600            # -ram 128|512|1024|2048 (512), -cpu 6309
+tools/trace/trace-coco3.sh -fields 600            # -ram 128|512|1024|2048 (512), -cpu 6309, -gime 1986
 tools/trace/trace-coco3.sh -synth -fields 600
 tools/trace/trace-coco3.sh -mpi 3 -mpi-rsdos 3 -fields 600   # a Multi-Pak, the controller in slot 3
 tools/trace/trace-coco3.sh -cart orch90 -fields 600           # the Orchestra-90 (roms/orch90.rom)

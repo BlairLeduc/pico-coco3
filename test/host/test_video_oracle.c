@@ -32,6 +32,7 @@ static uint8_t xram[512u * 1024u];
 static uint8_t rom[COCO3_ROM_SIZE];
 static coco3_t m;
 static video_frame_t frame;
+static coco3_gime_t part;
 
 static uint32_t seed;
 static uint8_t rnd(void) {
@@ -47,13 +48,14 @@ static void open_both(uint32_t s) {
     coco3_config_t cfg;
     coco3_config_default(&cfg);
     cfg.ram_k = 512;
+    cfg.gime = part;
     coco3_init(&m, &cfg, ram);
     coco3_load_rom(&m, rom, sizeof rom);
     coco3_power_on(&m);
     seed = s;
     for (size_t i = 0; i < sizeof xram; i++) xram[i] = rnd();
     memcpy(ram, xram, sizeof xram);
-    xg_open(xram);
+    xg_open(xram, part == COCO3_GIME_1987);
     coco3_set_frame(&m, &frame);
 }
 
@@ -245,9 +247,13 @@ int main(void) {
             break;
         }
     }
-    if (gime_modes()) return 1;
-    coco_modes();
-    printf("%u scenes, %u failed\n", scenes, failed);
+    for (unsigned p = 0; p < 2; p++) {
+        part = p ? COCO3_GIME_1986 : COCO3_GIME_1987;
+        unsigned was = scenes, bad = failed;
+        if (gime_modes()) return 1;
+        coco_modes();
+        printf("the %s GIME: %u scenes, %u failed\n", p ? "1986" : "1987", scenes - was, failed - bad);
+    }
     CHECK(scenes > 100u, "%u scenes", scenes);
     CHECK(failed == 0u, "%u of %u scenes differ from XRoar's", failed, scenes);
     TEST_DONE();

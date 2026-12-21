@@ -47,14 +47,12 @@
 /* The machine's clock is the 14.31818 MHz oscillator, a tick; a CPU
  * cycle is 16 ticks, or 8 at the double-speed rate (the SAM-compatible
  * R1 bit). The GIME's line is 912 ticks whatever the mode. Its lines and
- * field are XRoar's TCC1014 at 1.13, the 1986 part that XRoar's coco3
- * machine is (design.md §7): HS falls as a line begins and rises 80
- * ticks on; FS falls at the vertical-border point of a field's first
+ * field are XRoar's TCC1014 at 1.13, either part (gime.h, design.md
+ * §7): HS falls as a line begins and rises 80 ticks on, or 72; FS falls at the vertical-border point of a field's first
  * line and rises there four lines later; a field is 263 lines, 314 with
  * H50 set. */
 #define COCO3_TICK_HZ        14318180u
 #define COCO3_LINE_TICKS          912u
-#define COCO3_HS_LOW_TICKS         80u
 #define COCO3_FIELD_LINES         263u
 #define COCO3_FIELD_LINES_50      314u
 #define COCO3_FS_LOW_LINES          4u
@@ -63,11 +61,8 @@
  * border (XRoar's do_vb_irq). */
 #define COCO3_SYNC_LINES            7u
 /* The GIME's timer counts the 3.58 MHz clock, a quarter of the tick, with
- * INIT1's TINS, and reaches zero two counts after its value on the 1986
- * part (XRoar's timer_offset, which cites a measurement of its own, design.md
- * §7). */
+ * INIT1's TINS. */
 #define COCO3_TIMER_TICKS           4u
-#define COCO3_TIMER_OFFSET          2u
 /* The GIME's lines begin this long after RESET, out of phase with the
  * CPU (XRoar's tcc1014_reset). */
 #define COCO3_RESET_PHASE          10u
@@ -131,21 +126,26 @@
  * rows; and a line is drawn over 640 ticks of the pixel clock (video.h). */
 #define COCO3_VIDEO_LINE_BYTES    160u
 #define COCO3_FRAME_LINES         (COCO3_FIELD_LINES_50 - COCO3_SYNC_LINES)
+#define COCO3_FRAME_LINES_60      (COCO3_FIELD_LINES - COCO3_SYNC_LINES)
 #define COCO3_VIDEO_WIDTH         640u
 /* The writes a frame keeps that change the picture within a line
- * (video.h), those made before the line shows being none of them:
- * GIMETORT makes under 400 a field. Past the pool's end a write takes
- * effect from its line's start. */
+ * (video.h), those made before the line shows being none of them, in a
+ * 50 Hz field; a 60 Hz one has the lines it does not reach for them too,
+ * over 2,000 more. GIMETORT makes under 400 a field, GIMETST1 1,152. Past
+ * the pool's end a write takes effect from its line's start. */
 #define COCO3_VIDEO_CHANGES       512u
-/* When a write reaches the picture, in ticks from the start of its cycle
- * (design.md §7, measured on GIMETORT's photograph): the border as the
- * cycle ends; the mode, which the next byte is drawn by; and the
- * palette's new colour, 2 ticks after the register written begins to
- * show in place of the picture, which it does for 8. */
+/* Where a write shows in the picture: this many ticks before the point
+ * its cycle begins at, by XRoar's place for the active area, since the
+ * picture leaves the chip that much later (design.md §7, measured on
+ * GIMETORT's photograph): the border; the mode, which the next byte is
+ * drawn by; and the palette's new colour. On the 1986 part the register
+ * written shows in place of the picture for 8 ticks, from 2 before. */
 #define COCO3_VIDEO_LAG_BORDER      8
 #define COCO3_VIDEO_LAG_MODE       21
 #define COCO3_VIDEO_LAG_PALETTE    19
 #define COCO3_VIDEO_FLASH_TICKS     8
+/* The earliest a line's 640 ticks begin (gime_aa_ticks). */
+#define COCO3_VIDEO_FIRST_TICK    175u
 
 /* ---- The keyboard (design.md §6 M2) ----------------------------------- */
 

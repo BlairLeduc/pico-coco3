@@ -204,7 +204,7 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         if (!needs || want.slot[i].len) continue;
         if (carts_load(&g_boot.port, &g_boot.report)) {
             log_core1("  snapshot     : the running port's ROMs not read again; powered on\n");
-            core0_power_on(m, m->cfg.ram_k, m->cfg.cpu);
+            core0_power_on(m, m->cfg.ram_k, m->cfg.cpu, m->cfg.gime);
         }
         if (k == CART_RSDOS) snprintf(why, sizeof why, "NO DISK BASIC ROM");
         else if (k == CART_SSC) snprintf(why, sizeof why, "NO SPEECH/SOUND ROMS");
@@ -216,7 +216,7 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         return why;
     }
     g_boot.port = want;
-    core0_power_on(m, info->ram_k, info->cpu);
+    core0_power_on(m, info->ram_k, info->cpu, info->gime);
     *st = SNAP_OK;
     return NULL;
 }

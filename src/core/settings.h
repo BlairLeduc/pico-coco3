@@ -8,6 +8,7 @@
  *
  *   ram         = 128 | 512        KB
  *   cpu         = 6809 | 6309      the MC6809E or the HD6309
+ *   gime        = 1986 | 1987      which GIME (gime.h)
  *   volume      = 0-8
  *   backlight   = 1-15
  *   layout      = standard | <name>    a game layout: L ANALOG, L DIGITAL,
@@ -64,6 +65,7 @@
 typedef struct {
     unsigned    ram_k;       /* 128, 512, 1024 or 2048                    */
     coco3_cpu_t cpu;
+    coco3_gime_t gime;
     unsigned    volume;      /* 0-8, as the menu shows it                 */
     unsigned    backlight;   /* 1-15, as the menu shows it; 0 leaves the
                                 panel's own, and a save keeps the file's  */
@@ -139,6 +141,7 @@ void settings_card_name(const char *dir, const char *path, char out[COCO3_PATH_M
  * "averaged", "subpixel". */
 const char *settings_ram_str(unsigned ram_k);
 const char *settings_cpu_str(coco3_cpu_t cpu);
+const char *settings_gime_str(coco3_gime_t gime);
 const char *settings_view_str(unsigned view);
 
 #endif /* PICO_COCO3_SETTINGS_H */

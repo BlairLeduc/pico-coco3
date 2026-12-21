@@ -75,7 +75,8 @@ typedef struct {
      * and FEN allow. */
     uint8_t  irq, firq;
     /* What IRQENR and FIRQENR take as asserted when a write enables a
-     * source: the EI lines' levels as the GIME last sampled them, and
+     * source: the EI lines' levels as the GIME last sampled them, VBORD
+     * from the end of the picture to FS's fall (design.md §7), and
      * whether the timer's count is zero. */
     uint8_t  il;
     bool     tmr_zero;
@@ -84,6 +85,11 @@ typedef struct {
      * written was set (the VDG modes' bits, M4). */
     bool     pb_ddr;
     uint8_t  pb;
+
+    /* The part: the 1987 GIME, not the 1986 (design.md §7). They differ in
+     * where a line's points are, HS's length, the timer's offset, and
+     * what a palette write shows. */
+    bool     y1987;
 } gime_t;
 
 /* The RESET line: every register written zero, the palette and the
@@ -143,20 +149,27 @@ static inline unsigned gime_live(const gime_t *g) {
            ((g->reg[0] & GIME_INIT0_FEN) ? g->reg[3] : 0u);
 }
 
+/* HS's low time, and how many counts after its value the timer reaches
+ * zero (XRoar's timer_offset, which cites a measurement of its own). */
+static inline unsigned gime_hs_low(const gime_t *g) { return g->y1987 ? 72u : 80u; }
+static inline unsigned gime_timer_offset(const gime_t *g) { return g->y1987 ? 1u : 2u; }
+
 /* The timer's reload, 12 bits from $FF94 and $FF95. */
 static inline unsigned gime_timer_reload(const gime_t *g) {
     return ((g->reg[4] & 0x0Fu) << 8) | g->reg[5];
 }
 
 /* The vertical-border point of a line, in ticks from its HS fall: the
- * moment FS changes, by the mode as the line begins (XRoar's tHS_VB for
- * the 1986 GIME). */
+ * moment FS changes, by the mode as the line begins (XRoar's tHS_VB). */
 unsigned gime_vb_ticks(const gime_t *g);
 
 /* The horizontal-border point, where HBORD happens: the end of the active
- * area, by the mode at the line's vertical-border point (XRoar's tHS_RB
- * for the 1986 GIME). */
+ * area, by the mode at the line's vertical-border point (XRoar's
+ * tHS_RB). */
 unsigned gime_hb_ticks(const gime_t *g);
+
+/* Where the active area starts, 512 or 640 ticks before that. */
+unsigned gime_aa_ticks(const gime_t *g);
 
 /* The field's vertical shape by the mode now: the top border's lines,
  * GIME_LINES_FOREVER where LPF chooses none, and the active area's

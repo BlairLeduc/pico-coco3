@@ -51,7 +51,8 @@ void ser_write_tag(struct ser_handle *sh, int tag, size_t n) { (void)sh; (void)t
 void ser_write_close_tag(struct ser_handle *sh) { (void)sh; abort(); }
 void ser_write_uint8_untagged(struct ser_handle *sh, uint8_t v) { (void)sh; (void)v; abort(); }
 
-extern const struct partdb_entry tcc1014_1986_part;
+extern const struct partdb_entry tcc1014_1986_part, tcc1014_1987_part;
+static const struct partdb_entry *part;   /* the one open */
 
 /* ---- the driver ------------------------------------------------------ */
 
@@ -100,13 +101,14 @@ static void set_active_area(void *sptr, int x, int y, int w, int h) {
     aa_w = (unsigned)w;
 }
 
-void xg_open(const uint8_t *ram) {
+void xg_open(const uint8_t *ram, bool y1987) {
+    part = y1987 ? &tcc1014_1987_part : &tcc1014_1986_part;
     vram = ram;
     event_list_init(&events);
     xroar.machine_events = &events;
     event_current_tick = 0;
-    struct part *p = tcc1014_1986_part.funcs->allocate();
-    p->partdb = &tcc1014_1986_part;
+    struct part *p = part->funcs->allocate();
+    p->partdb = part;
     gime = (struct TCC1014 *)p;
     gime->CPUD = &cpud;
     gime->cpu_cycle = DELEGATE_AS3(void, int, bool, uint16, cpu_cycle, NULL);
@@ -114,7 +116,7 @@ void xg_open(const uint8_t *ram) {
     gime->render_line = DELEGATE_AS3(void, unsigned, unsigned, uint8cp, render_line, NULL);
     gime->signal_fs = DELEGATE_AS1(void, bool, signal_fs, NULL);
     gime->set_active_area = DELEGATE_AS4(void, int, int, int, int, set_active_area, NULL);
-    tcc1014_1986_part.funcs->finish(p);
+    part->funcs->finish(p);
     tcc1014_reset(gime);
     memset(fields, 0, sizeof fields);
     cur = 0;
@@ -123,7 +125,7 @@ void xg_open(const uint8_t *ram) {
 
 void xg_close(void) {
     if (!gime) return;
-    tcc1014_1986_part.funcs->free(&gime->part);
+    part->funcs->free(&gime->part);
     free(gime);
     gime = NULL;
 }

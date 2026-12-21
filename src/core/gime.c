@@ -19,7 +19,8 @@ void gime_reset(gime_t *g) {
     g->irq = g->firq = 0;
     /* The bank registers keep what they had: XRoar's reset writes only
      * the sixteen registers at $FF90, the palette and the SAM's. The
-     * snoop of $FF22 keeps its DDR bit and loses the mode's. */
+     * snoop of $FF22 keeps its DDR bit and loses the mode's. Which part
+     * it is, y1987, stays. */
     g->pb = 0;
 }
 
@@ -119,32 +120,37 @@ uint8_t COCO3_HOT1(gime_read)(gime_t *g, uint16_t a, uint8_t bus) {
     return bus;
 }
 
-/* XRoar's tHS_VB for the 1986 GIME, by high resolution (HRES bit 2),
- * 640-wide (HRES bit 0) and graphics (VMODE's BP); in the CoCo 1/2's
- * modes both HRES bits count as clear. */
-static const uint8_t vb_ticks[2][2][2] = {
-    { { 225, 221 }, { 161, 157 } },
-    { { 227, 227 }, { 163, 163 } },
+/* XRoar's two parts, 1986 then 1987 (design.md §7). tHS_VB, by high
+ * resolution (HRES bit 2), 640-wide (HRES bit 0) and graphics (VMODE's
+ * BP); in the CoCo 1/2's modes both HRES bits count as clear. */
+static const uint8_t vb_ticks[2][2][2][2] = {
+    { { { 225, 221 }, { 161, 157 } }, { { 227, 227 }, { 163, 163 } } },
+    { { { 137, 133 }, { 137, 133 } }, { { 139, 139 }, { 139, 139 } } },
 };
 
-unsigned COCO3_HOT1(gime_vb_ticks)(const gime_t *g) {
-    unsigned hres = (g->reg[9] >> 2) & 7u;
-    unsigned hr2 = gime_coco(g) ? 0u : (hres >> 2) & 1u;
-    unsigned hr0 = gime_coco(g) ? 0u : hres & 1u;
-    unsigned bp = (g->reg[8] & 0x80u) ? 1u : 0u;
-    return vb_ticks[hr2][hr0][bp];
+/* tHS + tBP + tLB: the active area's start, by the same three. */
+static const uint8_t aa_start[2][2][2][2] = {
+    { { { 247, 247 }, { 185, 185 } }, { { 247, 247 }, { 185, 185 } } },
+    { { { 239, 239 }, { 175, 177 } }, { { 241, 241 }, { 177, 177 } } },
+};
+
+static inline unsigned by_mode(const gime_t *g, const uint8_t t[2][2][2][2]) {
+    unsigned hres = gime_coco(g) ? 0u : (g->reg[9] >> 2) & 7u;
+    return t[g->y1987][(hres >> 2) & 1u][hres & 1u][(g->reg[8] & 0x80u) ? 1u : 0u];
 }
 
-/* tHS + tBP + tLB + tAA of XRoar's '86 table: 759 for the 32-byte
- * modes and 825 for the 40-byte, in either resolution and either kind. */
+unsigned COCO3_HOT1(gime_vb_ticks)(const gime_t *g) { return by_mode(g, vb_ticks); }
+
+unsigned COCO3_HOT1(gime_aa_ticks)(const gime_t *g) { return by_mode(g, aa_start); }
+
+/* The active area is 640 ticks in the 40-byte modes, or 512. */
 unsigned COCO3_HOT1(gime_hb_ticks)(const gime_t *g) {
-    unsigned hr0 = gime_coco(g) ? 0u : (g->reg[9] >> 2) & 1u;
-    return hr0 ? 825u : 759u;
+    return gime_aa_ticks(g) + (!gime_coco(g) && (g->reg[9] & 0x04u) ? 640u : 512u);
 }
 
 /* By LPF, VRES bits 5-6: 192, 199, none or 225 lines; XRoar's measured
- * borders, at 60 and 50 Hz. The CoCo 1/2's modes are 192 lines under a
- * border of 36, or 63 with H50. */
+ * borders, at 60 and 50 Hz. LPF counts in the CoCo 1/2's modes too, where
+ * XRoar has 192 lines whatever it says (GIMETST1, design.md §7). */
 static const uint16_t top_border[2][4] = {
     { 36, 34, GIME_LINES_FOREVER, 19 },
     { 63, 59, GIME_LINES_FOREVER, 46 },
@@ -153,11 +159,9 @@ static const uint16_t active_lines[4] = { 192, 199, GIME_LINES_FOREVER, 225 };
 
 unsigned gime_top_border(const gime_t *g) {
     unsigned h50 = (g->reg[8] & 0x08u) ? 1u : 0u;
-    if (gime_coco(g)) return h50 ? 63u : 36u;
     return top_border[h50][(g->reg[9] >> 5) & 3u];
 }
 
 unsigned gime_active_lines(const gime_t *g) {
-    if (gime_coco(g)) return 192u;
     return active_lines[(g->reg[9] >> 5) & 3u];
 }

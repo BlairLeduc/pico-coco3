@@ -319,11 +319,11 @@ static void machine_of(const coco3_t *m, st_t *s) {
     s->line_ticks = COCO3_LINE_TICKS;
     s->lines_60 = COCO3_FIELD_LINES;
     s->lines_50 = COCO3_FIELD_LINES_50;
-    s->hs_low = COCO3_HS_LOW_TICKS;
+    s->hs_low = (uint16_t)gime_hs_low(&m->gime);     /* with timer_offset, which GIME */
     s->fs_low = COCO3_FS_LOW_LINES;
     s->sync_lines = COCO3_SYNC_LINES;
     s->reset_phase = COCO3_RESET_PHASE;
-    s->timer_offset = COCO3_TIMER_OFFSET;
+    s->timer_offset = (uint8_t)gime_timer_offset(&m->gime);
     s->timer_ticks = COCO3_TIMER_TICKS;
 }
 
@@ -393,6 +393,7 @@ static void st_to(const st_t *s, coco3_t *m) {
     mc6809_t *c = &m->cpu;
     *c = s->cpu;
     m->gime = s->gime;
+    m->cfg.gime = s->gime.y1987 ? COCO3_GIME_1987 : COCO3_GIME_1986;
     m->pia0 = s->pia0;
     m->pia1 = s->pia1;
     m->tick0 = s->tick0; m->cyc0 = s->cyc0; m->tpc = s->tpc;
@@ -687,7 +688,7 @@ static bool plausible(const st_t *s) {
     /* The timer: never, or no further than its longest count, by lines. */
     if (s->tmr_due != UINT64_MAX &&
         !near(s->tmr_due, now, FIELD_SPAN,
-              (int64_t)(0xFFFu + COCO3_TIMER_OFFSET + 1u) * COCO3_LINE_TICKS))
+              (int64_t)(0xFFFu + s->timer_offset + 1u) * COCO3_LINE_TICKS))
         return false;
     for (unsigned i = 0; i < COCO3_PIA_PORTS; i++)
         if (s->irq_due[i] && !near(s->irq_due[i], now, FIELD_SPAN, SLACK_TICKS)) return false;
@@ -892,12 +893,12 @@ static bool section_exact(const uint8_t st[SNAP_STATE_LEN], const st_t *s) {
     return memcmp(again, st, SNAP_STATE_LEN) == 0;
 }
 
-/* The field's shape, the build's (config.h). */
+/* The field's shape, the build's (config.h), and either GIME's. */
 static bool same_field(const st_t *s) {
     return s->line_ticks == COCO3_LINE_TICKS && s->lines_60 == COCO3_FIELD_LINES &&
-           s->lines_50 == COCO3_FIELD_LINES_50 && s->hs_low == COCO3_HS_LOW_TICKS &&
+           s->lines_50 == COCO3_FIELD_LINES_50 && s->hs_low == gime_hs_low(&s->gime) &&
            s->fs_low == COCO3_FS_LOW_LINES && s->sync_lines == COCO3_SYNC_LINES &&
-           s->reset_phase == COCO3_RESET_PHASE && s->timer_offset == COCO3_TIMER_OFFSET &&
+           s->reset_phase == COCO3_RESET_PHASE && s->timer_offset == gime_timer_offset(&s->gime) &&
            s->timer_ticks == COCO3_TIMER_TICKS;
 }
 
@@ -1001,6 +1002,9 @@ static bool read_fixed(snap_read_fn read, void *ctx, uint32_t *crc) {
     memset(&s_state, 0, sizeof s_state);
     walk_t w = { s_st, 0, false, SNAP_STATE_LEN };
     st_walk(&w, &s_state);
+    /* The part, which the section has as its HS and its timer (same_field):
+     * the states made before the 1987 part was here are the 1986's. */
+    s_state.gime.y1987 = s_state.hs_low == 72u;
     return true;
 }
 
@@ -1020,6 +1024,7 @@ static void info_of(const st_t *s, snap_info_t *info) {
     memset(info, 0, sizeof *info);
     info->ram_k = s->ram_k;
     info->cpu = s->cpu_kind == COCO3_CPU_6309 ? COCO3_CPU_6309 : COCO3_CPU_6809;
+    info->gime = s->gime.y1987 ? COCO3_GIME_1987 : COCO3_GIME_1986;
     info->rom_present = s->rom_present;
     info->rom_known = s->rom_present && memcmp(s->rom_hash, coco3_rom_sha1, SHA1_DIGEST_LEN) == 0;
     info->mpi = s->mpi;

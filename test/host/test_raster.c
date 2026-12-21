@@ -9,11 +9,15 @@
 
 #include "bus.h"
 #include "coco3.h"
+#include "panel.h"
 #include "test_util.h"
 #include "video.h"
 
 static uint8_t ram[COCO3_RAM_MAX], rom[COCO3_ROM_SIZE];
 static coco3_t m;
+/* The part boot() fits: the figures below are the 1986 GIME's, and the
+ * 1987's are checked apart. */
+static coco3_gime_t part = COCO3_GIME_1986;
 static video_frame_t frame;
 static uint8_t out[COCO3_VIDEO_WIDTH];
 
@@ -26,6 +30,7 @@ static void boot(uint8_t fill, const uint8_t *prog, size_t n) {
     rom[0x7FFE] = 0x80; rom[0x7FFF] = 0x00;
     coco3_config_t cfg;
     coco3_config_default(&cfg);
+    cfg.gime = part;
     coco3_init(&m, &cfg, ram);
     coco3_load_rom(&m, rom, sizeof rom);
     coco3_power_on(&m);
@@ -58,8 +63,158 @@ static const video_line_t *find(unsigned reg, unsigned lo, unsigned hi, const vi
     return NULL;
 }
 
+/* Register 8 written without stopping, 13 writes a line. A 60 Hz field
+ * keeps them all, to the picture's last line, in the lines it does not
+ * reach (GIMETST1 makes 1,152 a field); a 50 Hz one, which reaches every
+ * line, keeps COCO3_VIDEO_CHANGES and spoils no line with them. */
+static int test_many(void) {
+    static const uint8_t dense[] = {
+        0x86, 0x01, 0xC6, 0x02,             /* LDA #1   LDB #2 */
+        0xB7, 0xFF, 0xB8, 0xF7, 0xFF, 0xB8, /* STA $FFB8   STB $FFB8 */
+        0x12, 0x12, 0x12,
+        0x20, 0xF5,
+    };
+    for (unsigned tall = 0; tall < 2; tall++) {
+        boot(0x88, dense, sizeof dense);
+        bus_write(&m, 0xFF98, tall ? 0x88 : 0x80);
+        bus_write(&m, 0xFF99, 0x7E);                  /* 225 lines */
+        bus_write(&m, 0xFF9A, 0x15);
+        for (unsigned i = 0; i < 3; i++) (void)coco3_run_field(&m);
+        unsigned want = tall ? COCO3_FRAME_LINES : COCO3_FRAME_LINES_60;
+        CHECK(frame.tall == (tall != 0) && frame.lines == want, "%u lines, not %u", frame.lines, want);
+        unsigned with = 0, active = 0;
+        for (unsigned r = 0; r < frame.lines; r++) {
+            const video_line_t *l = &frame.line[r];
+            CHECK(l->border == 0x15 && l->palette[5] == 5, "line %u: border %u, colour 5 %u", r,
+                  l->border, l->palette[5]);
+            if (l->kind != VIDEO_ACTIVE) continue;
+            active++;
+            for (unsigned i = 0; i < l->nbytes; i++)
+                CHECK(l->data[i] == 0x88, "line %u: byte %u is $%02X", r, i, l->data[i]);
+            const video_change_t *ch = video_changes(&frame, l);
+            if (!ch) continue;
+            with++;
+            for (unsigned i = 0; i < l->nchg; i++)
+                CHECK(ch[i].reg == 8 && (ch[i].v == 1 || ch[i].v == 2) &&
+                          (!i || ch[i].at > ch[i - 1u].at),
+                      "line %u: write %u is %u to %u", r, i, ch[i].v, ch[i].reg);
+        }
+        CHECK(active == 225u, "%u lines of picture", active);
+        if (tall) CHECK(frame.nchg == COCO3_VIDEO_CHANGES && with < 100u, "%u writes on %u lines",
+                        frame.nchg, with);
+        else CHECK(frame.nchg > 1152u && with == 225u, "%u writes on %u lines", frame.nchg, with);
+    }
+    return 0;
+}
+
+/* The 1987 part, as GIMETST1's captures show it (design.md §7): the same
+ * delay from an active area that starts 8 ticks sooner here (177, not
+ * 185), 6 in a 512-wide mode (241, not 247), and no flash of the register
+ * written. */
+static int test_1987(void) {
+    static const uint8_t pal8[] = {
+        0x86, 0x01, 0xB7, 0xFF, 0xB8, 0x8E, 0x00, 0x15, 0x30, 0x1F, 0x26, 0xFC,
+        0x86, 0x02, 0xB7, 0xFF, 0xB8, 0x8E, 0x00, 0x15, 0x30, 0x1F, 0x26, 0xFC,
+        0x20, 0xE6,
+    };
+    const video_change_t *c = NULL;
+    part = COCO3_GIME_1987;
+    for (unsigned narrow = 0; narrow < 2; narrow++) {
+        boot(0x88, pal8, sizeof pal8);
+        if (narrow) bus_write(&m, 0xFF99, 0x1A);
+        for (unsigned i = 0; i < 2; i++) (void)coco3_run_field(&m);
+        const video_line_t *l = find(8, 400, 600, &c);
+        CHECK(l != NULL, "1987: no line with a palette write in it");
+        if (!l) return 1;
+        unsigned x = c->at - (narrow ? 241u - 64u : 177u) - 19u;
+        video_render(l, c, out);
+        CHECK(out[x - 1u] == l->palette[8] && out[x] == c->v && l->palette[8] != c->v,
+              "1987, narrow %u, tick %u: %u then %u", narrow, c->at, out[x - 1u], out[x]);
+    }
+    boot(0x00, pal8, sizeof pal8);
+    const video_line_t *l = find(8, 400, 600, &c);
+    CHECK(l != NULL, "1987: no line with a palette write in it");
+    if (l) {
+        unsigned lit = 0;
+        video_render(l, c, out);
+        for (unsigned i = 0; i < COCO3_VIDEO_WIDTH; i++) lit += out[i] != 0;
+        CHECK(lit == 0u, "1987: a flash of %u ticks", lit);
+    }
+    part = COCO3_GIME_1986;
+    return 0;
+}
+
+/* A frame whose 60 Hz field filled its spare lines with writes, given
+ * again part way down a 50 Hz field: the lines missed are not drawn, and
+ * none is left holding writes. */
+static int test_attach(void) {
+    static const uint8_t dense[] = {
+        0x86, 0x01, 0xC6, 0x02, 0xB7, 0xFF, 0xB8, 0xF7, 0xFF, 0xB8, 0x20, 0xF8,
+    };
+    boot(0x88, dense, sizeof dense);
+    bus_write(&m, 0xFF99, 0x7E);
+    for (unsigned i = 0; i < 2; i++) (void)coco3_run_field(&m);
+    CHECK(!frame.tall && frame.nchg > COCO3_VIDEO_CHANGES, "%u writes", frame.nchg);
+    coco3_set_frame(&m, NULL);
+    bus_write(&m, 0xFF98, 0x88);
+    for (unsigned i = 0; i < 2; i++) (void)coco3_run_field(&m);
+    (void)coco3_run(&m, 280u * COCO3_LINE_TICKS);
+    coco3_set_frame(&m, &frame);
+    CHECK(m.vid_log0 == 0, "an index of %u into the frame before's writes", (unsigned)m.vid_log0);
+    (void)coco3_run_field(&m);
+    CHECK(frame.lines == COCO3_FRAME_LINES, "%u lines", frame.lines);
+    unsigned missed = 0;
+    for (unsigned r = 0; r < frame.lines; r++) {
+        const video_line_t *l = &frame.line[r];
+        CHECK(l->kind <= VIDEO_ACTIVE, "line %u is of kind %u", r, l->kind);
+        if (r < 270u) CHECK(l->kind == VIDEO_NONE && !video_changes(&frame, l), "line %u was not reached", r);
+        missed += l->kind == VIDEO_NONE;
+    }
+    CHECK(missed < frame.lines, "no line after the frame was given");
+    /* The field after is whole. */
+    (void)coco3_run_field(&m);
+    for (unsigned r = 0; r < frame.lines; r++)
+        CHECK(frame.line[r].kind != VIDEO_NONE, "line %u missing from a whole field", r);
+    return 0;
+}
+
+/* Two border lines alike but for where they start, a border write in
+ * each: they are drawn differently, so the panel must see a change. */
+static int test_border_hash(void) {
+    static panel_t panel;
+    static bool dirty[COCO3_PANEL_H];
+    memset(&frame, 0, sizeof frame);
+    memset(&panel, 0, sizeof panel);
+    frame.lines = COCO3_FRAME_LINES_60;
+    for (unsigned r = 0; r < frame.lines; r++) frame.line[r].kind = VIDEO_BORDER;
+    video_line_t *l = &frame.line[100];
+    l->vres = 0x04;
+    l->start = 175;
+    l->nchg = 1;
+    frame.nchg = 1;
+    video_pool(&frame)[0] = (video_change_t){ 406, VIDEO_R_BORDER, 15 };
+    uint8_t was[COCO3_VIDEO_WIDTH];
+    video_render(l, video_changes(&frame, l), was);
+    (void)panel_plan(&panel, &frame, dirty);
+    CHECK(panel_plan(&panel, &frame, dirty) == 0u, "the same frame again is dirty");
+    l->start = 177;
+    video_render(l, video_changes(&frame, l), out);
+    CHECK(memcmp(was, out, sizeof out) != 0, "the two starts draw alike");
+    CHECK(panel_plan(&panel, &frame, dirty) == 1u, "the border moved unseen");
+    /* The control: without a write the start changes nothing. */
+    l->nchg = 0;
+    (void)panel_plan(&panel, &frame, dirty);
+    l->start = 175;
+    CHECK(panel_plan(&panel, &frame, dirty) == 0u, "a plain border line is dirty for its start");
+    return 0;
+}
+
 int main(void) {
     const video_change_t *c = NULL;
+    if (test_many()) return 1;
+    if (test_1987()) return 1;
+    if (test_attach()) return 1;
+    if (test_border_hash()) return 1;
 
     /* Palette register 8 written 1 and 2 by turns, the loop not a line's
      * length: the picture of register 8 changes 204 ticks after the
@@ -101,6 +256,26 @@ int main(void) {
     }
     CHECK(frame.nchg < COCO3_VIDEO_CHANGES, "%u writes kept", frame.nchg);
 
+    /* The value it has already, written again: the 1986 part shows the
+     * write all the same (GIMETORT's last), and the 1987 nothing. */
+    static const uint8_t same[] = {
+        0x86, 0x08, 0xB7, 0xFF, 0xB8,       /* LDA #8   STA $FFB8 */
+        0x8E, 0x00, 0x15, 0x30, 0x1F, 0x26, 0xFC,
+        0x20, 0xF2,
+    };
+    for (unsigned y1987 = 0; y1987 < 2; y1987++) {
+        part = y1987 ? COCO3_GIME_1987 : COCO3_GIME_1986;
+        boot(0x00, same, sizeof same);
+        l = find(8, 400, 600, &c);
+        CHECK((l != NULL) == !y1987, "part %u: the same value written again", y1987);
+        if (!l) continue;
+        unsigned lit = 0, x = c->at - 204u;
+        video_render(l, c, out);
+        for (unsigned i = 0; i < COCO3_VIDEO_WIDTH; i++) lit += out[i] == 8u;
+        CHECK(lit == 8u && out[x - 2u] == 8u && out[x + 5u] == 8u, "the same value: a flash of %u", lit);
+    }
+    part = COCO3_GIME_1986;
+
     /* A border shows a write as its cycle ends; a 512-wide line's, whose
      * border is in the window. */
     video_line_t b;
@@ -109,8 +284,9 @@ int main(void) {
     b.vmode = 0x80;
     b.vres = 0x1A;   /* HRES 6 */
     b.border = 7;
+    b.start = 247;
     b.nchg = 1;
-    video_change_t bc = { (uint16_t)(video_window_tick(0, b.vres) + 30u), VIDEO_R_BORDER, 9 };
+    video_change_t bc = { (uint16_t)(video_window_tick(&b) + 30u), VIDEO_R_BORDER, 9 };
     video_render(&b, &bc, out);
     CHECK(out[21] == 7 && out[22] == 9 && out[63] == 9 && out[64] == 0 && out[576] == 9,
           "border %u %u %u %u %u", out[21], out[22], out[63], out[64], out[576]);
@@ -125,6 +301,7 @@ int main(void) {
     w.nbytes = COCO3_VIDEO_LINE_BYTES;
     for (unsigned i = 0; i < 16; i++) w.palette[i] = (uint8_t)i;
     for (unsigned i = 0; i < w.nbytes; i++) w.data[i] = (uint8_t)((i & 15u) * 0x11u);
+    w.start = 185;
     w.nchg = 1;
     video_change_t wc = { (uint16_t)(185u + 21u + 320u), VIDEO_R_VRES, 0x16 };   /* byte 80 */
     video_render(&w, &wc, out);

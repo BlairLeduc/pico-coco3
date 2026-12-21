@@ -110,6 +110,21 @@ XRoar runs beside `tools/trace/coco3-trace.c` for the trace diff
 (`tools/trace/trace-coco3.sh`, M2), as a separate program. XRoar is
 Ciaran Anscomb's, under the GPL-3.0-or-later.
 
+## The GIME tests — Luc Dion
+
+GIMETORT (0.3) and GIMETST1 are Luc Dion's stress tests for the CoCo 3's
+GIME. Neither is in the tree or in the firmware: they are run from their
+own disks, and the tests here that hold what they taught are this
+project's own.
+
+**Thank you, and kudos, to Luc Dion.** Writing these took a great deal of
+hard work and a rare knowledge of the chip: they change its registers in
+the middle of a line, counted to the cycle, and lay the answer out on the
+screen where it can be measured. XRoar and MAME, as tried here, fail both.
+The writes within a line, the VBORD interrupt, the CoCo 1/2 modes' line
+count and the two GIMEs' differences are right here because of them
+(`docs/design.md` §7, `docs/milestones.md`).
+
 ## The BSD-3-Clause licence
 
 The text that the notices above refer to, each holder in place of *the

@@ -50,6 +50,7 @@ int main(void) {
             "# every key\r\n"
             "RAM       = 128\r\n"
             "Cpu       = 6309\r\n"
+            "Gime      = 1986\r\n"
             "volume    = 0\r\n"
             "backlight = 15\r\n"
             "layout    = l analog\r\n"
@@ -62,6 +63,7 @@ int main(void) {
             "boot_disk3 = /coco/disks/data.dsk\r\n";
         CHECK(parse(&s, all, &line) == SET_OK && line == 0, "every setting: line %u", line);
         CHECK(s.ram_k == 128u && s.cpu == COCO3_CPU_6309, "ram, cpu");
+        CHECK(s.gime == COCO3_GIME_1986 && d.gime == COCO3_GIME_1987, "gime = 1986, and 1987 without");
         CHECK(s.volume == 0u && s.backlight == 15u, "volume, backlight");
         CHECK(strcmp(s.layout, "L ANALOG") == 0, "the layout in capitals with its space: %s",
               s.layout);
@@ -116,6 +118,7 @@ int main(void) {
             { "ram = 4096\n",          SET_BAD_VALUE },   /* past an 8-bit block */
             { "ram = 2M\n",            SET_BAD_VALUE },
             { "cpu = 6809e\n",         SET_BAD_VALUE },
+            { "gime = 1988\n",         SET_BAD_VALUE },
             { "cpu = hd6309\n",        SET_BAD_VALUE },
             { "volume = 9\n",          SET_BAD_VALUE },
             { "volume = -1\n",         SET_BAD_VALUE },
@@ -228,6 +231,14 @@ int main(void) {
         CHECK(REWRITE(m7, &s) == SET_OK &&
                   IS("boot_disk = M7TEST.DSK\ncpu = 6309\nview = subpixel\n"),
               "the CPU and the view appended:\n%.*s", (int)out_len, out);
+        settings_default(&s);
+        CHECK(settings_parse(&s, m7, strlen(m7), &line) == SET_OK, "M7's file again");
+        s.gime = COCO3_GIME_1986;
+        CHECK(REWRITE(m7, &s) == SET_OK && IS("boot_disk = M7TEST.DSK\ngime = 1986\n"),
+              "the GIME appended:\n%.*s", (int)out_len, out);
+        s.gime = COCO3_GIME_1987;
+        CHECK(REWRITE("gime = 1986\n", &s) == SET_OK && !strncmp((const char *)out, "gime = 1987\n", 12),
+              "the GIME changed back:\n%.*s", (int)out_len, out);
     }
 
     /* The backlight: a backlight of 0 is "leave it", which a save keeps

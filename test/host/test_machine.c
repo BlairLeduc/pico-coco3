@@ -14,6 +14,9 @@
 static uint8_t ram[COCO3_RAM_MAX];
 static uint8_t rom[COCO3_ROM_SIZE];
 static coco3_t m;
+/* The part boot() fits: the figures below are the 1986 GIME's, and the
+ * 1987's are checked apart. */
+static coco3_gime_t part = COCO3_GIME_1986;
 
 #define PUT(a, ...) do { const uint8_t b_[] = { __VA_ARGS__ }; \
                          memcpy(&rom[(a) - 0x8000u], b_, sizeof b_); } while (0)
@@ -32,6 +35,7 @@ static void base_rom(void) {
 static void boot(void) {
     coco3_config_t cfg;
     coco3_config_default(&cfg);
+    cfg.gime = part;
     coco3_init(&m, &cfg, ram);
     coco3_load_rom(&m, rom, sizeof rom);
     coco3_power_on(&m);

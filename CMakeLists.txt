@@ -107,9 +107,12 @@ if (PICO_COCO3_HOST)
     # The trace diff on synth-rom.py's stand-in ROM, which needs no image
     # of the owner's: a test where XRoar is built headless in out/xroar
     # (tools/trace/build-xroar.sh), a skip where it is not.
-    add_test(NAME test_trace_synth
-        COMMAND sh -c "[ -x '${CMAKE_CURRENT_SOURCE_DIR}/out/xroar/src/xroar' ] || { echo 'SKIP: no headless XRoar in out/xroar'; exit 77; }; COCO3_TRACE='$<TARGET_FILE:coco3-trace>' '${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/trace-coco3.sh' -synth -fields 120 && COCO3_TRACE='$<TARGET_FILE:coco3-trace>' '${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/trace-coco3.sh' -synth -cpu 6309 -ram 128 -fields 60")
-    set_tests_properties(test_trace_synth PROPERTIES SKIP_RETURN_CODE 77)
+    # On each GIME, the 1987 and the 1986 (design.md §7).
+    foreach (gime 1987 1986)
+        add_test(NAME test_trace_synth_${gime}
+            COMMAND sh -c "[ -x '${CMAKE_CURRENT_SOURCE_DIR}/out/xroar/src/xroar' ] || { echo 'SKIP: no headless XRoar in out/xroar'; exit 77; }; COCO3_TRACE='$<TARGET_FILE:coco3-trace>' '${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/trace-coco3.sh' -gime ${gime} -synth -fields 120 && COCO3_TRACE='$<TARGET_FILE:coco3-trace>' '${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/trace-coco3.sh' -gime ${gime} -synth -cpu 6309 -ram 128 -fields 60")
+        set_tests_properties(test_trace_synth_${gime} PROPERTIES SKIP_RETURN_CODE 77)
+    endforeach ()
 else()
     # One image for the owner's Pimoroni Pico Plus 2 and Plus 2 W: both
     # RP2350B, 16 MB of flash and 8 MB of PSRAM on CS1 at GPIO 47, which

@@ -81,10 +81,8 @@ unsigned video_stride(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, ui
     return (unsigned)bpr_text[hres] << (vres & 1u);
 }
 
-unsigned video_window_tick(uint8_t init0, uint8_t vres) {
-    unsigned aa = active_ticks(init0, vres);
-    unsigned hb = aa == 640u ? 825u : 759u;   /* gime_hb_ticks */
-    return hb - aa - (COCO3_VIDEO_WIDTH - aa) / 2u;
+unsigned video_window_tick(const video_line_t *l) {
+    return l->start - (COCO3_VIDEO_WIDTH - active_ticks(l->init0, l->vres)) / 2u;
 }
 
 /* The line's registers as they stand at a point of it: the palette, then
@@ -136,7 +134,7 @@ static int remode(vstate_t *s, const video_change_t *chg, unsigned n, unsigned *
 
 /* A line with writes in it: the active area, drawn as palette registers,
  * into colours, and the border, each by the writes to it. While a
- * palette register is written the GIME shows that register, whatever
+ * palette register is written the 1986 GIME shows that register, whatever
  * the picture asks for: its old colour, then its new. */
 static void COCO3_HOT2(colour)(const video_line_t *l, const video_change_t *chg, unsigned win,
                                unsigned a0, unsigned a1, uint8_t out[COCO3_VIDEO_WIDTH]) {
@@ -148,6 +146,11 @@ static void COCO3_HOT2(colour)(const video_line_t *l, const video_change_t *chg,
         const video_change_t *c = &chg[i];
         if (c->reg >= VIDEO_R_INIT0) continue;
         int at = shows(c, win);
+        if (!l->flash) {
+            for (; x < a1 && (int)x < at; x++) out[x] = pal[out[x] & 15u] & 0x3Fu;
+            pal[c->reg] = c->v;
+            continue;
+        }
         for (; x < a1 && (int)x < at - flash; x++) out[x] = pal[out[x] & 15u] & 0x3Fu;
         for (; x < a1 && (int)x < at; x++) out[x] = pal[c->reg] & 0x3Fu;
         pal[c->reg] = c->v;
@@ -183,7 +186,7 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
     /* A line with writes in it is drawn as palette registers, and
      * coloured after. */
     unsigned n = chg ? l->nchg : 0u, ci = 0;
-    unsigned win = video_window_tick(l->init0, l->vres);
+    unsigned win = video_window_tick(l);
     if (n) for (unsigned i = 0; i < 16u; i++) s.r[i] = (uint8_t)i;
 
     /* The active area is placed by the mode the line began in, as the
