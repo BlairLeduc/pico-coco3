@@ -6,13 +6,13 @@ file keeps the record (EL §14.3).
 
 ## GIMETST1, and the 1987 GIME
 
-On branch `claude/gime-test1`, 2026-12-21. **Checked on the host; the
-firmware measured on the board, GIMETST1 itself not yet run there.** Luc
-Dion's GIMETST1 writes palette register 0 six times a line, steps its
+On branch `claude/gime-test1`, 2026-12-21. **Checked on the host, and by
+the owner on the PicoCalc, where GIMETST1 and GIMETORT both work as
+expected.** Luc Dion's GIMETST1 writes palette register 0 six times a line, steps its
 colours from a VBORD FIRQ, and counts lines and polls. Its colours stood
 still, its end screen lacked rows 17 to 19 and its third count was 235,
-not 251. MAME and XRoar fail it too, so the owner's captures of a real
-CoCo 3 were the oracle (`design.md` §7 has each fact).
+not 251. MAME and XRoar fail it too, so captures of a real CoCo 3,
+posted online, were the oracle (`design.md` §7 has each fact).
 
 - VBORD stays asserted until FS falls, so the test, which enables it
   five lines late, is interrupted, and the colours move.
@@ -25,6 +25,8 @@ CoCo 3 were the oracle (`design.md` §7 has each fact).
   The machine can now be either: the 1987 by default, the 1986 by GIME on
   the Machine page or `gime = 1986`. A snapshot brings its own, and those
   made before this are the 1986's.
+- The owner has no 1986 GIME to compare with. The 1986 part rests on
+  XRoar's table and that one photograph.
 
 The DATA line reads 01982 01982 00251, as captured (the fourth count is
 of the fields the first screen was shown for). The column edges are at the
@@ -57,8 +59,8 @@ the owner on the PicoCalc, where the test looks right.** Luc Dion's
 GIMETORT 0.3 changes the palette, the border, HOFF, the colour mode,
 the CPU's speed and the width within lines counted to the cycle. Every
 band failed: a line was drawn by one state of the registers. XRoar fails
-it too, so the oracle was a photograph of a real CoCo 3's monitor, the
-owner's, flattened onto the picture's 640 ticks by the test's red marks
+it too, so the oracle was a photograph of a real CoCo 3's monitor,
+posted online, flattened onto the picture's 640 ticks by the test's red marks
 (`design.md` §7 has each fact it settled).
 
 - A frame keeps the writes that fall within its lines (`video.h`, up to
