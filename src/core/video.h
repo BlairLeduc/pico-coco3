@@ -29,6 +29,26 @@
 #define VIDEO_BORDER  1u   /* the border's colour throughout              */
 #define VIDEO_ACTIVE  2u   /* the picture, between borders                */
 
+/* A write that moved the picture within a line: in a cycle begun `at`
+ * ticks after the line's HS fall, register `reg` took `v`. The registers
+ * are the palette's sixteen and the mode's, as the line keeps them. When
+ * each reaches the picture is config.h's COCO3_VIDEO_LAG_*, from a
+ * photograph of the chip (design.md §7): XRoar, the oracle elsewhere,
+ * draws a write at once and the border's only at the VB point. */
+#define VIDEO_R_PALETTE  0u    /* 0-15                                    */
+#define VIDEO_R_INIT0   16u
+#define VIDEO_R_VMODE   17u
+#define VIDEO_R_VRES    18u
+#define VIDEO_R_BORDER  19u    /* BRDR, in the GIME's modes               */
+#define VIDEO_R_PB      20u
+#define VIDEO_R_SAM_V   21u
+#define VIDEO_REGS      22u
+
+typedef struct {
+    uint16_t at;
+    uint8_t  reg, v;
+} video_change_t;
+
 typedef struct {
     uint8_t kind;
     uint8_t border;             /* six bits, latched at the VB point      */
@@ -39,16 +59,30 @@ typedef struct {
     uint8_t rowmask;            /* the row count's mask, for underline    */
     bool    blink;              /* the timer's flip, for blinking text    */
     uint8_t nbytes;             /* the bytes fetched, in fetch order      */
+    uint8_t nchg;               /* the writes within it, in time order    */
     uint8_t palette[16];
     uint8_t data[COCO3_VIDEO_LINE_BYTES];
+    /* Where its writes are in the frame's chg; last, so that a line's
+     * hash (panel.c) is of what it shows, not where that is kept. The
+     * state above is the line's as it began. */
+    uint16_t chg0;
 } video_line_t;
 
-/* A field's lines, from the one where the vertical sync ends. */
+/* A field's lines, from the one where the vertical sync ends, and the
+ * writes within them. */
 typedef struct {
-    uint16_t     lines;         /* how many were reached                  */
-    uint32_t     field;         /* the machine's field count at its start */
-    video_line_t line[COCO3_FRAME_LINES];
+    uint16_t       lines;       /* how many were reached                  */
+    uint32_t       field;       /* the machine's field count at its start */
+    uint16_t       nchg;        /* chg's entries in use                   */
+    video_line_t   line[COCO3_FRAME_LINES];
+    video_change_t chg[COCO3_VIDEO_CHANGES];
 } video_frame_t;
+
+/* A line's writes, in the frame that holds it. */
+static inline const video_change_t *video_changes(const video_frame_t *f, const video_line_t *l) {
+    if (!l->nchg || l->chg0 + l->nchg > f->nchg) return (const video_change_t *)0;
+    return &f->chg[l->chg0];
+}
 
 /* The pixel clock's points that frame a line, by the mode (XRoar's '86
  * tables): the active area's ticks (512 or 640) and the bytes a line
@@ -67,9 +101,15 @@ unsigned video_rowmask(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, 
 unsigned video_stride(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v,
                       uint8_t hoff);
 
+/* Where a line's COCO3_VIDEO_WIDTH ticks begin, from its HS fall, by the
+ * mode it is drawn in: centred on its active area, which ends at the
+ * horizontal-border point (gime_hb_ticks). */
+unsigned video_window_tick(uint8_t init0, uint8_t vres);
+
 /* The line's COCO3_VIDEO_WIDTH pixels, six-bit colours, centred on its
- * active area. */
-void video_render(const video_line_t *l, uint8_t out[COCO3_VIDEO_WIDTH]);
+ * active area, with the l->nchg writes at `chg` (video_changes). */
+void video_render(const video_line_t *l, const video_change_t *chg,
+                  uint8_t out[COCO3_VIDEO_WIDTH]);
 
 /* The six-bit colour as an RGB monitor shows it: RGBrgb, each gun's two
  * bits a level of four, in the ratio of the voltages XRoar cites as

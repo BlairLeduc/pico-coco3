@@ -137,6 +137,7 @@ int main(int argc, char **argv) {
             coco3_power_on(&g.m);
         }
     }
+    g.m.xroar_clock = true;   /* XRoar's slow clock has no phase (design.md §7) */
     last_pc = g.m.cpu.pc;
     last_insns = g.m.cpu.instructions;
     g.m.step_hook = hook;

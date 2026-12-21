@@ -392,9 +392,8 @@ XRoar's;
 `tools/coco3-shot.c` writes a field as the panel will show it, each
 pixel the average of two ticks (D11), so a 256-wide mode sits 1:1 in its
 border and a 640-wide one is averaged. Not modelled: a register written
-in the middle of a line, which XRoar splits the line at, draws the whole
-line here if it falls before the line's HBORD point and none of it
-after; the composite monitor's
+in the middle of a line drew the whole line here until 2026-12-21, and
+since then shows where the chip shows it (§7); the composite monitor's
 colours and MOCH's greys; the 1987 part's timings. Held by
 `test_video_oracle`, which runs XRoar 1.13's GIME by itself beside this
 core over 162 still scenes and compares every line of a field tick for
@@ -769,7 +768,13 @@ the host harness) before it becomes a constant:
 | The GIME's register accesses fall at the start of their cycle, before its events and before its lines reach the CPU; EI edges are sampled there | XRoar's order of `tcc1014_mem_cycle` then `cpu_cycle`; the stand-in's trace diverged by a line of the timer until it was followed (M3, 2026-12-05) | Medium |
 | The six-bit colour on the RGB monitor: bits 5-3 the guns' high bits (R, G, B), bits 2-0 their low, at levels in the ratio 0, 1, 1.6, 2 | XRoar 1.13's coco3.c, its RGB palette, which cites measured peak-to-peak voltages of 0, 1, 1.6 and 2 V; followed (M4) with white at full. Not measured here | Medium |
 | The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4); XRoar's source for it not checked | Medium |
-| A line's bytes are fetched at its HBORD point and a write in mid-line splits it | XRoar renders the active area up to each register write and at HBORD; this core takes the whole line at HBORD (M4), so a mid-line change is a line late | Medium |
+| A line's bytes are fetched at its HBORD point | XRoar renders the active area up to each register write and at HBORD; this core reads the whole line's at HBORD (M4), so a write to the picture's memory in mid-line is seen whole or not at all | Medium |
+| A write in mid-line shows from a fixed point after its cycle begins: a palette register's 19 ticks on, the mode's at the first byte 21 ticks on, BRDR's 8 on | Luc Dion's GIMETORT 0.3 on a real CoCo 3, from the owner's photograph of an RGB monitor, 2026-12-21, flattened by the test's own red marks (1.5 of its pixels RMS): 30 edges of the palette and CPU speed bands are within a tick. BRDR's, outside the marks, is within 4; XRoar takes BRDR only at the VB point. Measured in the 640-wide window only; the 512-wide modes are taken to be the same | High; BRDR and 512-wide Medium |
+| While a palette register is written the picture is that register's colour for 8 ticks, whatever it should be: 2 of the old value, 6 of the new | The same photograph: the eight writes that fall on black lines or the last each show it. XRoar has none | High |
+| HOFF is taken as the active area begins (185 ticks from HS in the 640-wide window), not at the VB point (163) where XRoar takes it | The same photograph: the scroll band shifts 11 lines, whose writes fall at 102 to 182 ticks, and not the twelfth, at 190. That it is the active area's start, and so 247 in the 512-wide modes, is inferred | High; 512-wide Low |
+| VOFF is taken as the active area begins, not at the end of the vertical sync as XRoar takes it | The same photograph: the header is the screen whose VOFF is written 5 lines into the top border. Anywhere from there to the header's second row would show the same | Medium |
+| The slow clock keeps its phase against the lines: a write to $FFD8 half a slow cycle out of it waits 8 ticks | The same photograph: the CPU speed band and the last palette write, 30 lines on, are 8 ticks later than without. The phase is the one RESET gives here (`COCO3_RESET_PHASE`). XRoar has no such wait, so `coco3-trace` turns it off (`xroar_clock`) | High |
+| From bytes of 4 ticks to bytes of 8 in mid-line, at byte n: n, the first half of n + 2, then n + 3 on | The same photograph: the width band's stripes and its displaced red marks, at 436, 564, 420 and 548 ticks as drawn. Changes between other widths, and at another phase of the fetch, are not known and are drawn as XRoar would | Medium |
 | The CoCo 3's special keys share row PA6. PB0 is Enter, PB1 Clear, PB2 Esc/Break, PB3 Alt, PB4 Ctrl, PB5 F1, PB6 F2, and PB7 either Shift | [Tandy Color Computer 3 Service Manual, keyboard array](https://vtda.org/docs/computing/RadioShack-Tandy/26-3334_CoCo3ServiceManual.pdf#page=40), and XRoar's `dkbd.h` | High |
 | Ctrl and Alt held through a power-on or the reset button show the ROM's picture of its authors. The ROM looks in the first two fields only | The real ROM executed on the host, 2026-12-18, MC6809E and HD6309: keys down from field 0 or 1 show it, from field 2 they do not; the picture looked at. `test_boot` holds it | High |
 | The PicoCalc's panel has its stripes in RGB order | The owner's close-up photographs of the Plus 2 W's panel, 2026-12-05: red, green, blue from the left across the glass and at its edge, and text crisp by the RGB filter where BGR fringed (M5) | High |

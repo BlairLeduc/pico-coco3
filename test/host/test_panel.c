@@ -96,7 +96,7 @@ int main(void) {
             black++;
             continue;
         }
-        video_render(&frame.line[r], ticks);
+        video_render(&frame.line[r], video_changes(&frame, &frame.line[r]), ticks);
         for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
             uint8_t r0, g0, b0, r1, g1, b1;
             video_rgb(ticks[2 * x], &r0, &g0, &b0);
@@ -111,7 +111,7 @@ int main(void) {
     /* Control: a row read as every other tick is not the average. */
     {
         int r = fa;
-        video_render(&frame.line[r], ticks);
+        video_render(&frame.line[r], video_changes(&frame, &frame.line[r]), ticks);
         panel_row(&p, &frame, (unsigned)(r - p.top), row);
         unsigned differ = 0;
         for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
@@ -256,7 +256,7 @@ int main(void) {
                 if (trial & 1u) l->data[i] &= 0x11u;  /* runs of one colour too */
             }
             ROW(PANEL_SUB_RGB, b);
-            video_render(l, ticks);
+            video_render(l, NULL, ticks);
             static unsigned in[3][960];
             for (unsigned x = 0; x < 320; x++)
                 for (unsigned c = 0; c < 3; c++) {

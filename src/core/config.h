@@ -132,6 +132,20 @@
 #define COCO3_VIDEO_LINE_BYTES    160u
 #define COCO3_FRAME_LINES         (COCO3_FIELD_LINES_50 - COCO3_SYNC_LINES)
 #define COCO3_VIDEO_WIDTH         640u
+/* The writes a frame keeps that change the picture within a line
+ * (video.h), those made before the line shows being none of them:
+ * GIMETORT makes under 400 a field. Past the pool's end a write takes
+ * effect from its line's start. */
+#define COCO3_VIDEO_CHANGES       512u
+/* When a write reaches the picture, in ticks from the start of its cycle
+ * (design.md §7, measured on GIMETORT's photograph): the border as the
+ * cycle ends; the mode, which the next byte is drawn by; and the
+ * palette's new colour, 2 ticks after the register written begins to
+ * show in place of the picture, which it does for 8. */
+#define COCO3_VIDEO_LAG_BORDER      8
+#define COCO3_VIDEO_LAG_MODE       21
+#define COCO3_VIDEO_LAG_PALETTE    19
+#define COCO3_VIDEO_FLASH_TICKS     8
 
 /* ---- The keyboard (design.md §6 M2) ----------------------------------- */
 

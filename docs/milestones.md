@@ -4,6 +4,39 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## GIMETORT: writes within a line
+
+On branch `claude/gime-raster`, 2026-12-21. **Checked on the host, and by
+the owner on the PicoCalc, where the test looks right.** Luc Dion's
+GIMETORT 0.3 changes the palette, the border, HOFF, the colour mode,
+the CPU's speed and the width within lines counted to the cycle. Every
+band failed: a line was drawn by one state of the registers. XRoar fails
+it too, so the oracle was a photograph of a real CoCo 3's monitor, the
+owner's, flattened onto the picture's 640 ticks by the test's red marks
+(`design.md` §7 has each fact it settled).
+
+- A frame keeps the writes that fall within its lines (`video.h`, up to
+  512) and `video_render` draws each where the chip shows it. A line
+  without any is drawn as before. The three frames take 9.8 KB more.
+- HOFF and VOFF are taken as the active area begins, and the slow clock
+  keeps its phase.
+- `coco3-shot` has `-bin`, a LOADM file to run, and `-wide`, a pixel a
+  tick.
+
+Against the photograph the edges of the palette and CPU speed bands are
+within a tick, the scroll band shifts the same 11 lines, the timer's six
+lines are the same, and the width band's red marks are at the same
+ticks. The border band changes only the border, which a 640-wide mode
+has none of on the panel. `test_raster` holds all this without the disk,
+and failed for each of six bugs planted.
+
+On the board over SWD, 8 s of each: at BASIC's prompt 58.7 presents a
+second and 8.5 % of core 1 presenting, against `main`'s 58.5 and 8.3 %.
+With a loop at 1.79 MHz writing a palette register every 10 cycles,
+which changes 228 rows a field and fills the frame's 512 writes, 43.0
+presents a second at 75 % of core 1, and 16 frames dropped a second.
+`main` was not measured under it: the loop did not seem to start there.
+
 ## Exit to Shell
 
 On branch `claude/exit-to-shell`, 2026-12-21. **Checked by the owner

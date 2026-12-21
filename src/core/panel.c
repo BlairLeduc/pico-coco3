@@ -50,19 +50,32 @@ int panel_top(const panel_t *p, const video_frame_t *f) {
 }
 
 /* FNV-1a over what video_render reads of a line, never 0: 0 is a black
- * row's. A border line is drawn from its colour alone: the mode, the row
- * counter, the timer's flip and the palette it carries besides change
- * from field to field without changing it (seen on the board, M5). */
-static uint32_t line_hash(const video_line_t *l) {
+ * row's. A border line is drawn from its colour alone, and the writes
+ * within it: the mode, the row counter, the timer's flip and the palette
+ * it carries besides change from field to field without changing it
+ * (seen on the board, M5). */
+static uint32_t line_hash(const video_frame_t *f, const video_line_t *l) {
     uint32_t h = 2166136261u;
+    const video_change_t *c = video_changes(f, l);
+    unsigned nc = c ? l->nchg : 0u;
     if (l->kind != VIDEO_ACTIVE) {
         h = (h ^ l->kind) * 16777619u;
         h = (h ^ l->border) * 16777619u;
-        return h ? h : 1u;
+    } else {
+        const uint8_t *b = (const uint8_t *)l;
+        size_t n = offsetof(video_line_t, data) + l->nbytes;
+        for (size_t i = 0; i < n; i++) {
+            /* nchg as the writes found count it */
+            uint8_t v = i == offsetof(video_line_t, nchg) ? (uint8_t)nc : b[i];
+            h = (h ^ v) * 16777619u;
+        }
     }
-    const uint8_t *b = (const uint8_t *)l;
-    size_t n = offsetof(video_line_t, data) + l->nbytes;
-    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    for (unsigned i = 0; i < nc; i++) {
+        h = (h ^ (c[i].at & 0xFFu)) * 16777619u;
+        h = (h ^ (c[i].at >> 8)) * 16777619u;
+        h = (h ^ c[i].reg) * 16777619u;
+        h = (h ^ c[i].v) * 16777619u;
+    }
     return h ? h : 1u;
 }
 
@@ -81,7 +94,7 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
     unsigned n = 0;
     for (unsigned y = 0; y < COCO3_PANEL_H; y++) {
         const video_line_t *l = row_line(p, f, y);
-        uint32_t h = l ? line_hash(l) : 0u;
+        uint32_t h = l ? line_hash(f, l) : 0u;
         dirty[y] = !p->valid || h != p->hash[y];
         p->hash[y] = h;
         n += dirty[y];
@@ -138,7 +151,7 @@ void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
         return;
     }
     uint8_t *px = p->px;
-    video_render(l, px);
+    video_render(l, video_changes(f, l), px);
     if (p->view != PANEL_AVERAGE && l->kind == VIDEO_ACTIVE) {
         for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
             if (px[2u * x] != px[2u * x + 1u]) {

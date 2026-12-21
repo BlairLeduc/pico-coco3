@@ -94,7 +94,7 @@ static void compare(const char *name) {
     for (unsigned r = 0; r < frame.lines && r + COCO3_SYNC_LINES < x->lines; r++) {
         const video_line_t *l = &frame.line[r];
         const uint8_t *xp = x->px[r + COCO3_SYNC_LINES];
-        video_render(l, out);
+        video_render(l, video_changes(&frame, l), out);
         unsigned x0 = x->aa_x - (COCO3_VIDEO_WIDTH - x->aa_w) / 2u;
         lines++;
         if (l->kind == VIDEO_ACTIVE && video_active_ticks(l) != x->aa_w) {

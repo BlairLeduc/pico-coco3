@@ -69,15 +69,15 @@ int main(void) {
     l.nbytes = (uint8_t)video_line_bytes(0, l.vmode, l.vres, 0, 0);
     memset(l.data, 0xFF, sizeof l.data);
     CHECK(l.nbytes == 64, "%u bytes", l.nbytes);
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(out[63] == 0x07 && out[64] == 0x3F && out[575] == 0x3F && out[576] == 0x07,
           "512 centred: %02X %02X %02X %02X", out[63], out[64], out[575], out[576]);
     l.vres = 0x14;                                    /* HRES 5: 640 */
     l.nbytes = (uint8_t)video_line_bytes(0, l.vmode, l.vres, 0, 0);
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(l.nbytes == 80 && out[0] == 0x3F && out[639] == 0x3F, "640: %u %02X", l.nbytes, out[0]);
     l.kind = VIDEO_BORDER;                            /* control: no picture */
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(out[0] == 0x07 && out[320] == 0x07, "border line %02X", out[320]);
 
     /* Attributes: underline on the row's last line only; blink takes the
@@ -93,18 +93,18 @@ int main(void) {
     l.data[0] = 0x20;                                 /* a space */
     l.data[1] = 0x40 | (5u << 3) | 2u;                /* underline, fg 5, bg 2 */
     l.row = 7;                                        /* drawn as row 8 */
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(out[64] == 0x10 + 8 + 5, "underlined: %02X", out[64]);
     l.row = 6;                                        /* control */
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(out[64] == 0x10 + 2, "not underlined: %02X", out[64]);
     l.row = 7;
     l.data[1] = 0x80 | 0x40 | (5u << 3) | 2u;
     l.blink = true;
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(out[64] == 0x10 + 2, "blinked: %02X", out[64]);
     l.blink = false;                                  /* control */
-    video_render(&l, out);
+    video_render(&l, NULL, out);
     CHECK(out[64] == 0x10 + 8 + 5, "unblinked: %02X", out[64]);
 
     /* The frame: all a field's lines from the end of the sync, the active
