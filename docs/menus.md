@@ -66,7 +66,7 @@ text. `%` represent a line is reverse text.
 | Hard Reset                             |
 |                                        |
 | Save Settings                          |
-|                                        |
+| Exit to Shell                          |
 |                                        |
 |                                        |
 |                                        |

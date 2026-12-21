@@ -160,3 +160,18 @@ the copyright notice, the conditions and the disclaimer; redistributions
 in binary form reproduce them in the documentation; and neither the
 holder's name nor its contributors' may endorse derived products without
 permission. The software is provided as is, without warranty.
+
+## The shell's return call — picocalc-shell
+
+`third_party/picocalc-shell/picocalc_shell.h` is copied **verbatim** from
+`include/picocalc_shell.h` in <https://github.com/BlairLeduc/picocalc-shell>
+at commit `55f338ef6c3c1dc89291f1c9ae6f11d114f6ed97`, by way of pico-coco,
+which took it at that commit from pico-oric. It is the call the main
+menu's *Exit to Shell* makes to have UF2 Loader start the PicoCalc shell
+from the card. Its comments' `design.md` references are the shell's.
+
+> Copyright (c) 2026 Blair Leduc.
+> SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+
+It is taken here under the GPL-3.0-or-later, this project's licence. To
+update it, copy the file again unchanged and record the new commit above.

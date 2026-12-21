@@ -4,6 +4,20 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## Exit to Shell
+
+On branch `claude/exit-to-shell`, 2026-12-21. **Checked by the owner
+on the Plus 2**, the release build started from the shell off the card:
+Exit to Shell returned to the shell. The main menu has Exit to Shell under Save Settings,
+as pico-coco's has: `picocalc_shell_exit()` from
+`third_party/picocalc-shell/picocalc_shell.h` (THIRD-PARTY.md) has UF2
+Loader's stage3 load the shell from the card. The disks are already
+back on the card, since the menu flushes them when it opens; the card
+is unmounted and the reboot made between key polls. Started without the
+loader, or with no card, the item says so and does nothing; that path
+was not checked on a board. Both firmware builds, with and without the
+UART, build clean.
+
 ## Keys held since the menu
 
 On branch `claude/held-keys`, 2026-12-18. **Checked on the host, and
