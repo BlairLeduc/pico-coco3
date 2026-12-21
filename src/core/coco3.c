@@ -142,7 +142,14 @@ static void retime(coco3_t *m) {
     if (before) before--;
     m->tick0 = coco3_ticks(m) + (uint64_t)before * m->tpc;
     m->cyc0 = m->cpu.cycles + before;
+    uint32_t was = m->tpc;
     m->tpc = gime_fast(&m->gime) ? 8u : 16u;
+    /* The slow clock keeps the phase RESET gave it against the lines: a
+     * write to $FFD8 half a slow cycle out of it takes 8 ticks more
+     * (GIMETORT's CPU speed band and what follows it, design.md §7;
+     * XRoar has no such wait). */
+    if (m->tpc > was && !m->xroar_clock)
+        m->tick0 += (m->line0 - COCO3_RESET_PHASE - m->tick0) & 15u;
     /* The slice was sized in cycles at the old rate: end it after this
      * instruction, so the run recomputes it in ticks (coco3_run). */
     mc6809_stop(&m->cpu);
@@ -386,7 +393,10 @@ static void vid_vb(coco3_t *m) {
     }
 }
 
-/* The picture's first row, at the end of the vertical sync. */
+/* The picture's first row, taken from VOFF (or the SAM's F) as the
+ * active area begins: GIMETORT's header shows a write in the top border
+ * takes effect that field, where XRoar takes it at the end of the
+ * vertical sync (design.md §7). */
 static void vid_top(coco3_t *m) {
     const gime_t *g = &m->gime;
     uint32_t y = ((uint32_t)g->reg[13] << 11) | ((uint32_t)g->reg[14] << 3);
@@ -457,11 +467,68 @@ static void vid_begin(coco3_t *m) {
     }
 }
 
+/* The registers a line is drawn by, as video.h numbers them: the
+ * border is BRDR in the GIME's modes, else what the VB point took. */
+static void vid_regs(const coco3_t *m, uint8_t r[VIDEO_REGS]) {
+    const gime_t *g = &m->gime;
+    memcpy(r, g->palette, 16);
+    r[VIDEO_R_INIT0] = g->reg[0];
+    r[VIDEO_R_VMODE] = g->reg[8];
+    r[VIDEO_R_VRES] = g->reg[9];
+    r[VIDEO_R_BORDER] = gime_coco(g) ? m->vid_border : (uint8_t)(g->reg[10] & 0x3Fu);
+    r[VIDEO_R_PB] = g->pb;
+    r[VIDEO_R_SAM_V] = (uint8_t)(g->sam & 7u);
+}
+
+/* A write at `w` that took the registers from `was` to what they are
+ * now: each that moved is kept for its line (video.h), holding the value
+ * it replaced until the line is caught, or, in the right border of the
+ * line caught last, what it now is. */
+static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS]) {
+    video_frame_t *f = m->frame;
+    if (w < m->lines_start) return;
+    uint8_t now[VIDEO_REGS];
+    vid_regs(m, now);
+    uint64_t l = w - line_tick(m, w);
+    unsigned pos = (unsigned)(w - l);
+    if (m->vid_log_n && (m->vid_log_line != l || m->vid_log0 + m->vid_log_n != f->nchg)) {
+        /* Those of a line never caught. */
+        if (m->vid_log0 + m->vid_log_n == f->nchg) f->nchg = m->vid_log0;
+        m->vid_log_n = 0;
+    }
+    bool caught = m->vid_last_ok && l == m->vid_last_line;
+    for (unsigned i = 0; i < VIDEO_REGS; i++) {
+        if (was[i] == now[i]) continue;
+        if (f->nchg >= COCO3_VIDEO_CHANGES) return;
+        if (caught) {
+            video_line_t *cl = &f->line[m->vid_last_r];
+            if (pos >= video_window_tick(cl->init0, cl->vres) + COCO3_VIDEO_WIDTH +
+                           COCO3_VIDEO_LAG_MODE ||
+                cl->nchg == 255u || cl->chg0 + cl->nchg != f->nchg)
+                return;
+            f->chg[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, now[i] };
+            cl->nchg++;
+            continue;
+        }
+        /* Before the line shows, the write is only how it begins. */
+        if (pos <= video_window_tick(0, 0) + COCO3_VIDEO_LAG_BORDER) return;
+        if (!m->vid_log_n) {
+            m->vid_log_line = l;
+            m->vid_log0 = f->nchg;
+        }
+        if (m->vid_log_n == 255u) return;
+        f->chg[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, was[i] };
+        m->vid_log_n++;
+    }
+}
+
 /* At a line's HB point: the line is caught, its bytes read from RAM as
  * they are now (XRoar renders the active area here), and the row
- * counter moves on (do_hb_irq). */
+ * counter moves on (do_hb_irq). The registers are the line's as it
+ * began, its writes within it undone, which then hold what each wrote;
+ * where one moved the mode, every byte a line can fetch is read. */
 static void vid_hb(coco3_t *m) {
-    const gime_t *g = &m->gime;
+    uint64_t start = m->vid_hb_due - line_tick(m, m->vid_hb_due);
     m->vid_hb_due = 0;
     video_frame_t *f = m->frame;
     if (f && !m->v_sync && m->vid_hb_line >= COCO3_SYNC_LINES &&
@@ -470,23 +537,57 @@ static void vid_hb(coco3_t *m) {
         if (m->vid_new_frame) {
             f->lines = 0;
             f->field = m->fields;
+            /* The writes kept for this line move to the pool's start. */
+            if (m->vid_log_n && m->vid_log0 + m->vid_log_n == f->nchg) {
+                memmove(f->chg, f->chg + m->vid_log0, m->vid_log_n * sizeof f->chg[0]);
+                m->vid_log0 = 0;
+                f->nchg = m->vid_log_n;
+            } else {
+                m->vid_log_n = 0;
+                f->nchg = 0;
+            }
             m->vid_new_frame = false;
         }
         video_line_t *l = &f->line[r];
+        uint8_t st[VIDEO_REGS];
+        vid_regs(m, st);
+        unsigned nchg = 0;
+        bool remode = false;
+        if (m->vid_log_n && m->vid_log_line == start &&
+            m->vid_log0 + m->vid_log_n == f->nchg) {
+            nchg = m->vid_log_n;
+            for (unsigned i = nchg; i--;) {
+                video_change_t *c = &f->chg[m->vid_log0 + i];
+                uint8_t v = st[c->reg];
+                st[c->reg] = c->v;
+                c->v = v;
+                remode |= c->reg >= VIDEO_R_INIT0 && c->reg != VIDEO_R_BORDER;
+            }
+            l->chg0 = m->vid_log0;
+        } else if (m->vid_log_n && m->vid_log0 + m->vid_log_n == f->nchg) {
+            f->nchg = m->vid_log0;
+        }
+        m->vid_log_n = 0;
+        l->nchg = (uint8_t)nchg;
+        if (!nchg) l->chg0 = f->nchg;
+        m->vid_last_ok = true;
+        m->vid_last_line = start;
+        m->vid_last_r = (uint16_t)r;
         l->kind = m->v_active ? VIDEO_ACTIVE : VIDEO_BORDER;
-        l->border = m->vid_border;
-        l->init0 = g->reg[0];
-        l->vmode = g->reg[8];
-        l->vres = g->reg[9];
-        l->pb = g->pb;
-        l->sam_v = (uint8_t)(g->sam & 7u);
+        l->border = st[VIDEO_R_BORDER];
+        l->init0 = st[VIDEO_R_INIT0];
+        l->vmode = st[VIDEO_R_VMODE];
+        l->vres = st[VIDEO_R_VRES];
+        l->pb = st[VIDEO_R_PB];
+        l->sam_v = st[VIDEO_R_SAM_V];
         l->row = m->vid_row;
         l->rowmask = (uint8_t)vid_rowmask(m);
         l->blink = m->blink;
-        memcpy(l->palette, g->palette, sizeof l->palette);
+        memcpy(l->palette, st, sizeof l->palette);
         l->nbytes = 0;
         if (m->v_active) {
-            unsigned n = video_line_bytes(l->init0, l->vmode, l->vres, l->pb, l->sam_v);
+            unsigned n = remode ? COCO3_VIDEO_LINE_BYTES
+                                : video_line_bytes(l->init0, l->vmode, l->vres, l->pb, l->sam_v);
             /* The line's bytes are in the 256 from vid_b: where those are
              * in one block, its place is found once, not a byte at a time
              * (design.md §6 M11). */
@@ -508,6 +609,8 @@ static void vid_hb(coco3_t *m) {
             l->nbytes = (uint8_t)n;
         }
         if (r + 1u > f->lines) f->lines = (uint16_t)(r + 1u);
+    } else {
+        m->vid_last_ok = false;
     }
     m->vid_advance = false;
     if (m->v_active) {
@@ -544,13 +647,13 @@ static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
         } else if (lc >= COCO3_SYNC_LINES) {
             m->v_sync = false;
             m->v_base = n;
-            vid_top(m);
         }
     } else if (!m->v_active) {
         unsigned b = m->v_no_border ? GIME_LINES_FOREVER : gime_top_border(g);
         if (b != GIME_LINES_FOREVER && lc >= b) {
             m->v_active = true;
             m->v_base = n;
+            vid_top(m);
             vid_begin(m);
         }
     } else if (lc >= m->v_active_lines) {
@@ -954,7 +1057,12 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
             cart_ssc_run(m, access_tick(m));
         mc6821_write((off & 0x20u) ? &m->pia1 : &m->pia0, reg, v);
         if (off & 0x20u) {
-            if (gime_snoop(&m->gime, a, v)) m->v_no_border = false;
+            uint8_t was[VIDEO_REGS];
+            if (m->frame) vid_regs(m, was);
+            if (gime_snoop(&m->gime, a, v)) {
+                m->v_no_border = false;
+                if (m->frame) vid_log(m, access_tick(m) - m->tpc, was);
+            }
             if (reg == 3u) cart_q(m, access_tick(m) + m->tpc);
         } else {
             il1_update(m, access_tick(m));
@@ -969,7 +1077,24 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         bool fast = gime_fast(&m->gime);
         if (off == 0x90u || off == 0x98u || off == 0x99u) keep_points(m, w);
         bool ext = ext_write(m, off, v);
+        /* The registers that draw the picture, which a write can move
+         * within a line (video.h). */
+        bool vid = m->frame && (off == 0x90u || (off >= 0x98u && off <= 0x9Au) ||
+                                (off >= 0xB0u && off < 0xC6u));
+        uint8_t was[VIDEO_REGS];
+        if (vid) vid_regs(m, was);
         unsigned r = gime_write(&m->gime, a, v);
+        if (vid) vid_log(m, w, was);
+        uint64_t l0 = m->vid_hb_due ? m->vid_hb_due - line_tick(m, m->vid_hb_due) : UINT64_MAX;
+        if (off == 0x9Fu && w >= l0) {
+            /* HOFF is taken as the active area begins, after the VB
+             * point took the rest (vid_vb): GIMETORT's scroll band
+             * places it there, where XRoar has the VB point
+             * (design.md §7). */
+            uint32_t hb = hb_of(m, l0);
+            if (w - l0 < hb - (hb == 825u ? 640u : 512u))
+                m->vid_xoff = (uint16_t)((v & 0x7Fu) << 1);
+        }
         if ((r & GIME_W_MAP) || ext) map(m);
         if (r & GIME_W_TIMER) timer_start(m, w, gime_timer_reload(&m->gime));
         if (r & GIME_W_BORDER) m->v_no_border = false;
@@ -1294,6 +1419,9 @@ void coco3_set_frame(coco3_t *m, video_frame_t *f) {
         fs_catch_up(m, coco3_ticks(m));
     }
     m->frame = f;
+    m->vid_log_n = 0;
+    m->vid_last_ok = false;
+    if (f) f->nchg = 0;
     if (!f) m->vid_hb_due = 0;
 }
 

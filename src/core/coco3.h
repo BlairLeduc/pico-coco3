@@ -84,6 +84,9 @@ typedef struct coco3_s {
      * cyc0, and the ticks a cycle takes from there. */
     uint64_t tick0, cyc0;
     uint32_t tpc;
+    /* For the trace against XRoar only (tools/trace): the slow clock
+     * without the phase the chip gives it (retime, design.md §7). */
+    bool     xroar_clock;
 
     /* The GIME's lines: line n begins, and its HS falls, at line0 + n x
      * COCO3_LINE_TICKS. Lines are counted from the one FS last fell on,
@@ -144,6 +147,16 @@ typedef struct coco3_s {
     uint64_t vid_hb_due;
     uint32_t vid_hb_line;
     bool     vid_new_frame;
+    /* The writes within a line (video.h): those of the line beginning at
+     * vid_log_line not yet caught, vid_log_n of them from the frame's
+     * chg[vid_log0], each holding the value it replaced until the line
+     * is caught; and the line caught last, whose right border a write
+     * can still reach. Not state: a frame given starts them again. */
+    uint64_t vid_log_line;
+    uint16_t vid_log0, vid_log_n;
+    uint64_t vid_last_line;
+    uint16_t vid_last_r;
+    bool     vid_last_ok;
 
     uint64_t irq_due[COCO3_PIA_PORTS]; /* PIA0 A, B, PIA1 A, B: a rise due */
     uint64_t due_first;        /* the first of them, UINT64_MAX for none,

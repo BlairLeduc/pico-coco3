@@ -408,6 +408,7 @@ static void st_to(const st_t *s, coco3_t *m) {
     m->vid_stride = s->vid_stride; m->vid_xoff = s->vid_xoff; m->vid_border = s->vid_border;
     m->vid_hb_due = s->vid_hb_due; m->vid_hb_line = s->vid_hb_line;
     m->vid_new_frame = s->vid_new_frame;
+    m->vid_log_n = 0; m->vid_last_ok = false;
     memcpy(m->irq_due, s->irq_due, sizeof m->irq_due);
     m->sound_level = s->sound_level; m->sound_edges = s->sound_edges; m->sound_fed = s->sound_fed;
     m->ext.mmuen = s->ext_mmuen; m->ext.mc3 = s->ext_mc3; m->ext.task = s->ext_task;

@@ -1,10 +1,12 @@
 /* coco3-shot.c — a field of the GIME's picture as an image (design.md
  * §6 M4, D11).
  *
- *   coco3-shot [-fields N] [-type TEXT] [-card N] [-ram 128|512|1024|2048] out.ppm
+ *   coco3-shot [-fields N] [-type TEXT] [-card N] [-bin FILE] [-wide]
+ *              [-ram 128|512|1024|2048] out.ppm
  *
  * Boots a CoCo 3 on the owner's ROM (found as test/host/guest3.c finds
- * it), types TEXT ("\n" for ENTER) once BASIC says OK, runs N more fields,
+ * it), types TEXT ("\n" for ENTER) once BASIC says OK, loads FILE (a
+ * LOADM binary) and runs it from its exec address, runs N more fields,
  * and writes the last whole field as a binary PPM the way the panel will
  * show it: 320 pixels a line, each the average of two ticks of the pixel
  * clock (so a 256-wide mode sits at 1:1 inside its border and a 640-wide
@@ -152,16 +154,49 @@ static void card(unsigned n) {
     }
 }
 
+/* ---- a machine-code program ----------------------------------------- */
+
+/* A Disk BASIC binary (LOADM's format: segments of 00 len addr data, then
+ * FF 00 00 exec) written through the CPU's map, then run from its exec
+ * address, as LOADM and EXEC would. */
+static int load_bin(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); return 1; }
+    static uint8_t buf[65536 + 5];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    for (size_t i = 0; i + 5 <= n;) {
+        unsigned len = ((unsigned)buf[i + 1] << 8) | buf[i + 2];
+        unsigned addr = ((unsigned)buf[i + 3] << 8) | buf[i + 4];
+        if (buf[i] == 0xFFu) {
+            g.m.cpu.pc = (uint16_t)addr;
+            return 0;
+        }
+        if (buf[i] != 0x00u || i + 5 + len > n) break;
+        for (unsigned k = 0; k < len; k++) bus_write(&g.m, (uint16_t)(addr + k), buf[i + 5 + k]);
+        i += 5 + len;
+    }
+    fprintf(stderr, "coco3-shot: %s is not a LOADM binary\n", path);
+    return 1;
+}
+
 /* ---- the image -------------------------------------------------------- */
+
+static bool wide;   /* -wide: a pixel a tick, not the panel's average */
 
 static int write_ppm(const char *path) {
     FILE *f = fopen(path, "wb");
     if (!f) { perror(path); return 1; }
-    fprintf(f, "P6\n%u %u\n255\n", COCO3_VIDEO_WIDTH / 2u, (unsigned)frame.lines);
+    fprintf(f, "P6\n%u %u\n255\n", COCO3_VIDEO_WIDTH / (wide ? 1u : 2u), (unsigned)frame.lines);
     static uint8_t out[COCO3_VIDEO_WIDTH];
     for (unsigned y = 0; y < frame.lines; y++) {
-        video_render(&frame.line[y], out);
-        for (unsigned x = 0; x < COCO3_VIDEO_WIDTH; x += 2u) {
+        video_render(&frame.line[y], video_changes(&frame, &frame.line[y]), out);
+        for (unsigned x = 0; wide && x < COCO3_VIDEO_WIDTH; x++) {
+            uint8_t px[3];
+            video_rgb(out[x], &px[0], &px[1], &px[2]);
+            fwrite(px, 1, 3, f);
+        }
+        for (unsigned x = 0; !wide && x < COCO3_VIDEO_WIDTH; x += 2u) {
             uint8_t r0, g0, b0, r1, g1, b1;
             video_rgb(out[x], &r0, &g0, &b0);
             video_rgb(out[x + 1u], &r1, &g1, &b1);
@@ -175,15 +210,17 @@ static int write_ppm(const char *path) {
 
 int main(int argc, char **argv) {
     unsigned n = 30, ram_k = 512, card_n = 0;
-    const char *text = NULL, *out = NULL;
+    const char *text = NULL, *out = NULL, *bin = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-fields") && i + 1 < argc) n = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-type") && i + 1 < argc) text = argv[++i];
         else if (!strcmp(argv[i], "-card") && i + 1 < argc) card_n = (unsigned)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-bin") && i + 1 < argc) bin = argv[++i];
+        else if (!strcmp(argv[i], "-wide")) wide = true;
         else if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
         else if (argv[i][0] != '-' && !out) out = argv[i];
         else {
-            fprintf(stderr, "usage: %s [-fields N] [-type TEXT] [-card N] [-ram 128|512|1024|2048] out.ppm\n",
+            fprintf(stderr, "usage: %s [-fields N] [-type TEXT] [-card N] [-bin FILE] [-wide] [-ram 128|512|1024|2048] out.ppm\n",
                     argv[0]);
             return 2;
         }
@@ -216,6 +253,7 @@ int main(int argc, char **argv) {
             buf[k] = 0;
             type(buf);
         }
+        if (bin && load_bin(bin)) return 1;
     }
     coco3_set_frame(&g.m, &frame);
     fields(n < 2 ? 2 : n);
