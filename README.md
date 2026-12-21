@@ -1,0 +1,109 @@
+# pico-coco3
+
+A Tandy Color Computer 3 emulator for the ClockworkPi PicoCalc with a
+Pimoroni Pico Plus 2. It boots into Super Extended Color BASIC and can
+run software from cartridge ROMs and disk images on the SD card.
+
+The default machine has a 6809, 512 KB of RAM and a 1987 GIME. The
+**Machine** menu also offers the HD6309, the 1986 GIME and RAM sizes
+from 128 KB to 2 MB. You can save snapshots, fit cartridges in a
+four-slot Multi-Pak Interface and switch how 640-pixel video modes
+are displayed on the PicoCalc's 320-pixel-wide screen.
+
+## First boot
+
+You need a PicoCalc with a **Pimoroni Pico Plus 2 (RP2350 with PSRAM)**,
+a FAT32 SD card and your own **NTSC Super Extended Color BASIC ROM**.
+The firmware overclocks the RP2350 to 300 MHz at 1.20 V. No ROMs are
+included in the repository or firmware.
+
+1. Create `/coco/roms/` on the SD card and copy the BASIC ROM there.
+   The emulator recognises the contents, so the filename is up to you.
+   The clean 32 KB image has CRC-32 `b4c88d6c`. A two-byte header of
+   `00 80` is also accepted. See the [ROM guide](roms/README.md) for
+   SHA-1 checksums and optional cartridge ROMs.
+2. Insert the card and [build the firmware](#build-the-firmware).
+3. Hold BOOTSEL on the Pico Plus 2 while connecting it to your computer
+   over USB. Release BOOTSEL and copy `build/pico-release/pico-coco3.uf2`
+   to the USB drive that appears. The board restarts automatically.
+4. At the BASIC prompt, type `PRINT 2+2` and press Enter. You should see
+   `4` followed by `OK`.
+
+### Try a disk
+
+For disk support, put the **Disk BASIC 1.1** ROM in `/coco/roms/` and a
+JVC-format `.dsk` image in `/coco/disks/`. With the default settings,
+the emulator enables the disk controller when it finds the ROM at boot.
+Press **F3**, select the image for drive 0, then return to BASIC and
+type `DIR` to list the files on an RS-DOS disk.
+
+Put ordinary cartridge images in `/coco/carts/` and select them from
+**Machine**. The emulator stores snapshots in `/coco/snaps3/`. Choose
+**Save Settings** in the main menu to write `/coco/coco3.ini`.
+
+## Controls
+
+F1 and F2 go to the emulated CoCo 3. Use F3 for **Disks**, F4 for
+**Setup** and F5 for **Machine**. Shift+F3 opens **Snapshots** and
+Shift+F5 opens **About**.
+
+| Action | Stock keyboard firmware | PKB2 firmware |
+| --- | --- | --- |
+| Main menu | Alt+M | Ctrl+F3 |
+| Key mappings | Alt+H | Ctrl+Shift+F3 |
+| Pause | Alt+P | Ctrl+F4 |
+| Switch between average and sub-pixel display | Alt+V | Ctrl+F5 |
+| Soft reset | Alt+K | Main menu → Soft Reset |
+| Hard reset | Alt+O | Main menu → Hard Reset |
+
+In menus, use the arrow keys to move, Enter to select, Tab to switch
+groups and Esc to go back. Shift+Up and Shift+Down move a page at a
+time. See the [menu guide](docs/menus.md) for keyboard and menu details.
+
+## Build the firmware
+
+Use CMake 3.18 or newer, an Arm bare-metal toolchain
+(`arm-none-eabi-gcc`) and the Raspberry Pi Pico SDK with its submodules.
+[CI](.github/workflows/ci.yml) uses SDK 2.3.1 and Arm GNU 13.2.Rel1.
+Run these commands from the repository root, adjusting the SDK path
+for your installation.
+
+```sh
+export PICO_SDK_PATH=/path/to/pico-sdk
+cmake -S . -B build/pico-release \
+  -DPICO_BOARD=pimoroni_pico_plus2_rp2350 \
+  -DCMAKE_BUILD_TYPE=Release -DPICO_COCO3_UART=OFF
+cmake --build build/pico-release -j 4
+```
+
+This produces `build/pico-release/pico-coco3.uf2` with debug UART logging
+disabled. The separate `pico-coco3-bench` target is for benchmarking.
+
+## Run the host tests
+
+The portable emulator core builds with a native C compiler and CMake,
+without the Pico SDK. This target runs tests on your computer.
+
+```sh
+cmake -S . -B build/host -DPICO_COCO3_HOST=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/host -j 4
+ctest --test-dir build/host --output-on-failure -j 4
+```
+
+For CPU and video comparisons, run
+`tools/trace/build-xroar.sh --checkout-only` **before configuring**
+to fetch the pinned XRoar source. For ROM-dependent tests, place your
+images in [roms/](roms/README.md) or set `PICO_COCO3_ROMS` to their
+directory. Check CTest's skipped tests to see which checks did not run.
+
+## Further reading
+
+- [Design](docs/design.md) covers the emulated hardware and architecture.
+- [Milestone log](docs/milestones.md) records what has been tested on the host and on the PicoCalc.
+- [Hardware notes](docs/hardware-notes.md) cover PicoCalc wiring, timing and peripherals.
+- [Emulator lessons](docs/emulator-lessons.md) collects techniques shared across the PicoCalc emulators.
+
+## Licence
+
+pico-coco3 is licensed under the [GNU GPL v3](LICENSE). See
+[third-party material](THIRD-PARTY.md) for credits, exceptions and licences.
