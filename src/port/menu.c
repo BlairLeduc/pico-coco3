@@ -35,6 +35,7 @@
 #include "lcd.h"
 #include "log.h"
 #include "panel.h"
+#include "picocalc_shell.h"
 #include "pico_coco3_version.h"
 #include "rtc.h"
 #include "sd.h"
@@ -148,9 +149,9 @@ static void page_send(void) {
 enum { P_MAIN, P_DISKS, P_SNAPS, P_SETUP, P_MACHINE, P_ABOUT, P_HELP };
 
 /* The main page: the pages, a blank row, the resets, a blank row, the
- * save (docs/menus.md). */
-enum { I_DISKS, I_SNAPS, I_SETUP, I_MACHINE, I_ABOUT, I_SOFT, I_HARD, I_SAVE, I_COUNT };
-static const int k_main_row[I_COUNT] = { 0, 1, 2, 3, 4, 6, 7, 9 };
+ * save and the way back to the shell (docs/menus.md). */
+enum { I_DISKS, I_SNAPS, I_SETUP, I_MACHINE, I_ABOUT, I_SOFT, I_HARD, I_SAVE, I_SHELL, I_COUNT };
+static const int k_main_row[I_COUNT] = { 0, 1, 2, 3, 4, 6, 7, 9, 10 };
 
 /* The Disks page: the drive, the folder's heading, its rows, then a row
  * of two buttons; Tab moves the focus from the list along the buttons
@@ -340,7 +341,7 @@ static void draw_frame(const char *title) {
 static void draw_main(void) {
     static const char *const label[I_COUNT] = {
         "Disks...", "Snapshots...", "Setup...", "Machine...", "About...",
-        "Soft Reset", "Hard Reset", "Save Settings",
+        "Soft Reset", "Hard Reset", "Save Settings", "Exit to Shell",
     };
     for (int i = 0; i < I_COUNT; i++) {
         char l[COLS + 1];
@@ -1427,6 +1428,23 @@ static void save_settings(void) {
     else say(" Saved to %s", SETTINGSIO_PATH);
 }
 
+/* Back to the PicoCalc shell: UF2 Loader's stage3 loads it from the card
+ * (THIRD-PARTY.md). The disks went back to the card when the menu opened
+ * (menu_run), and the reboot comes between key polls, never in the
+ * middle of an I2C transaction (hardware-notes.md §6.1). */
+static void exit_to_shell(void) {
+    if (!picocalc_shell_loader_present()) { say(" Not started by UF2 Loader.", ""); return; }
+    if (!picocalc_shell_card_present()) { say(" No card to load the shell.", ""); return; }
+    log_core1("  menu         : exit to the shell\n");
+    say(" Exiting to the shell...", "");
+    draw();
+    if (s.card) storage_unmount();
+    busy_wait_ms(100);   /* the UART's last line */
+    picocalc_shell_exit();
+    s.card = sd_present() && storage_mount() == 0;
+    say(" Cannot return to the shell.", "");
+}
+
 static void open_setup(void) {
     s.page = P_SETUP;
     s.setup = D_ARROWS;
@@ -1443,6 +1461,7 @@ static void open_item(void) {
     case I_SOFT:    g_ui.reset = true; s.done = true; break;
     case I_HARD:    g_ui.power = true; s.done = true; break;
     case I_SAVE:    save_settings(); break;
+    case I_SHELL:   exit_to_shell(); break;
     }
 }
 

@@ -284,6 +284,8 @@ else()
     )
     pico_coco3_firmware(pico-coco3)
     target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_DS3231=${PICO_COCO3_DS3231_ON})
+    # picocalc_shell.h, the menu's Exit to Shell (THIRD-PARTY.md).
+    target_include_directories(pico-coco3 SYSTEM PRIVATE third_party/picocalc-shell)
     # OFF is the presenter's control (design.md §6 M5): core 1 takes each
     # frame and gives it back unseen, so core 0's load can be measured
     # with and without the panel's traffic in the same sitting.
