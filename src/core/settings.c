@@ -16,6 +16,7 @@ void settings_default(settings_t *s) {
     coco3_config_default(&cfg);
     s->ram_k       = cfg.ram_k;
     s->cpu         = cfg.cpu;
+    s->gime        = cfg.gime;
     s->volume      = 8u;
     s->backlight   = 0u;
     s->view        = PANEL_AVERAGE;   /* the owner's choice (design.md §6 M5) */
@@ -81,8 +82,10 @@ static const char *const k_rams[] = { "128", "512", "1024", "2048" };
 static const unsigned k_ram_k[] = { 128u, 512u, 1024u, 2048u };
 #define RAMS (sizeof k_ram_k / sizeof k_ram_k[0])
 static const char *const k_cpus[] = { "6809", "6309" };
+static const char *const k_gimes[] = { "1987", "1986" };
 static const char *const k_views[] = { "averaged", "subpixel" };
 _Static_assert(COCO3_CPU_6809 == 0 && COCO3_CPU_6309 == 1, "k_cpus' order");
+_Static_assert(COCO3_GIME_1987 == 0 && COCO3_GIME_1986 == 1, "k_gimes' order");
 _Static_assert(PANEL_AVERAGE == 0 && PANEL_SUB_RGB == 1 && PANEL_VIEWS == 2, "k_views' order");
 
 const char *settings_ram_str(unsigned ram_k) {
@@ -93,6 +96,10 @@ const char *settings_ram_str(unsigned ram_k) {
 
 const char *settings_cpu_str(coco3_cpu_t cpu) {
     return k_cpus[cpu == COCO3_CPU_6309];
+}
+
+const char *settings_gime_str(coco3_gime_t gime) {
+    return k_gimes[gime == COCO3_GIME_1986];
 }
 
 const char *settings_view_str(unsigned view) {
@@ -121,9 +128,16 @@ static settings_status_t cpu(settings_t *s, const char *v) {
     return st;
 }
 
+static settings_status_t gime(settings_t *s, const char *v) {
+    unsigned i;
+    settings_status_t st = one_of(v, k_gimes, 2u, &i);
+    if (st == SET_OK) s->gime = i ? COCO3_GIME_1986 : COCO3_GIME_1987;
+    return st;
+}
+
 /* Every setting the file may give, in settings.h's order. Only the boot
  * disks, the cartridge and the slots may be left empty, meaning none. */
-enum { K_RAM, K_CPU, K_VOLUME, K_BACKLIGHT, K_LAYOUT, K_VIEW, K_DISK_SOUNDS,
+enum { K_RAM, K_CPU, K_GIME, K_VOLUME, K_BACKLIGHT, K_LAYOUT, K_VIEW, K_DISK_SOUNDS,
        K_BOOT_DISK, K_BOOT_DISK1, K_BOOT_DISK2, K_BOOT_DISK3,
        K_CART, K_SLOT1, K_SLOT2, K_SLOT3, K_SLOT4, K_MPI_SWITCH, K_STEREO,
        K_ORCH90_FILTER, K_COUNT };
@@ -136,7 +150,7 @@ typedef uint32_t keys_t;
 _Static_assert(K_COUNT <= 32, "the keys seen fit a keys_t");
 
 static const char *const k_names[K_COUNT] = {
-    "ram", "cpu", "volume", "backlight", "layout", "view", "disk_sounds",
+    "ram", "cpu", "gime", "volume", "backlight", "layout", "view", "disk_sounds",
     "boot_disk", "boot_disk1", "boot_disk2", "boot_disk3",
     "cart", "slot1", "slot2", "slot3", "slot4", "mpi_switch", "stereo",
     "orch90_filter",
@@ -153,6 +167,7 @@ static settings_status_t apply(settings_t *s, unsigned k, const char *v) {
     case K_MPI_SWITCH:  return number(v, 1u, COCO3_MPI_SLOTS, &s->mpi_switch);
     case K_RAM:         return ram(s, v);
     case K_CPU:         return cpu(s, v);
+    case K_GIME:        return gime(s, v);
     case K_VOLUME:      return number(v, 0u, 8u, &s->volume);
     case K_BACKLIGHT:   return number(v, 1u, 15u, &s->backlight);
     case K_LAYOUT:      return layout(s, v);
@@ -278,6 +293,7 @@ static bool key_equal(unsigned k, const settings_t *a, const settings_t *b) {
     switch (k) {
     case K_RAM:         return a->ram_k == b->ram_k;
     case K_CPU:         return a->cpu == b->cpu;
+    case K_GIME:        return a->gime == b->gime;
     case K_VOLUME:      return a->volume == b->volume;
     case K_BACKLIGHT:   return b->backlight == 0 || a->backlight == b->backlight;
     case K_LAYOUT:      return strcmp(a->layout, b->layout) == 0;
@@ -301,6 +317,7 @@ static const char *value_of(unsigned k, const settings_t *s, char num[8]) {
     switch (k) {
     case K_RAM:       return settings_ram_str(s->ram_k);
     case K_CPU:       return settings_cpu_str(s->cpu);
+    case K_GIME:      return settings_gime_str(s->gime);
     case K_VOLUME:
     case K_BACKLIGHT: {
         unsigned v = k == K_VOLUME ? s->volume : s->backlight;

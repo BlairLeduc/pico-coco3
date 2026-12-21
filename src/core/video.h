@@ -60,6 +60,10 @@ typedef struct {
     bool    blink;              /* the timer's flip, for blinking text    */
     uint8_t nbytes;             /* the bytes fetched, in fetch order      */
     uint8_t nchg;               /* the writes within it, in time order    */
+    /* The part's (gime.h): where the active area starts, in ticks from the
+     * line's HS fall, and whether a palette register written shows. */
+    uint8_t start;
+    bool    flash;
     uint8_t palette[16];
     uint8_t data[COCO3_VIDEO_LINE_BYTES];
     /* Where its writes are in the frame's chg; last, so that a line's
@@ -69,19 +73,39 @@ typedef struct {
 } video_line_t;
 
 /* A field's lines, from the one where the vertical sync ends, and the
- * writes within them. */
+ * writes within them, which in a 60 Hz field begin where its lines end. */
+#define VIDEO_CHANGES_60                                                               \
+    (COCO3_VIDEO_CHANGES + (COCO3_FRAME_LINES - COCO3_FRAME_LINES_60) *                \
+                               sizeof(video_line_t) / sizeof(video_change_t))
 typedef struct {
     uint16_t       lines;       /* how many were reached                  */
     uint32_t       field;       /* the machine's field count at its start */
     uint16_t       nchg;        /* chg's entries in use                   */
-    video_line_t   line[COCO3_FRAME_LINES];
-    video_change_t chg[COCO3_VIDEO_CHANGES];
+    bool           tall;        /* a 50 Hz field's: chg_50 is the pool    */
+    union {
+        struct {
+            video_line_t   line[COCO3_FRAME_LINES];
+            video_change_t chg_50[COCO3_VIDEO_CHANGES];
+        };
+        struct {
+            video_line_t   line_60[COCO3_FRAME_LINES_60];
+            video_change_t chg_60[VIDEO_CHANGES_60];
+        };
+    };
 } video_frame_t;
+
+static inline unsigned video_pool_size(const video_frame_t *f) {
+    return f->tall ? COCO3_VIDEO_CHANGES : (unsigned)VIDEO_CHANGES_60;
+}
+
+static inline video_change_t *video_pool(video_frame_t *f) {
+    return f->tall ? f->chg_50 : f->chg_60;
+}
 
 /* A line's writes, in the frame that holds it. */
 static inline const video_change_t *video_changes(const video_frame_t *f, const video_line_t *l) {
     if (!l->nchg || l->chg0 + l->nchg > f->nchg) return (const video_change_t *)0;
-    return &f->chg[l->chg0];
+    return &(f->tall ? f->chg_50 : f->chg_60)[l->chg0];
 }
 
 /* The pixel clock's points that frame a line, by the mode (XRoar's '86
@@ -101,10 +125,9 @@ unsigned video_rowmask(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, 
 unsigned video_stride(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v,
                       uint8_t hoff);
 
-/* Where a line's COCO3_VIDEO_WIDTH ticks begin, from its HS fall, by the
- * mode it is drawn in: centred on its active area, which ends at the
- * horizontal-border point (gime_hb_ticks). */
-unsigned video_window_tick(uint8_t init0, uint8_t vres);
+/* Where a line's COCO3_VIDEO_WIDTH ticks begin, from its HS fall: they
+ * are centred on its active area. */
+unsigned video_window_tick(const video_line_t *l);
 
 /* The line's COCO3_VIDEO_WIDTH pixels, six-bit colours, centred on its
  * active area, with the l->nchg writes at `chg` (video_changes). */

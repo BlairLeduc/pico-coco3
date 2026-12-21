@@ -132,6 +132,7 @@ typedef struct {
 typedef struct {
     unsigned    ram_k;
     coco3_cpu_t cpu;
+    coco3_gime_t gime;
     bool        rom_present;
     bool        rom_known;       /* Super Extended BASIC (coco3_rom_sha1) */
     bool        mpi;             /* a Multi-Pak, and its switch, 0 to 3   */

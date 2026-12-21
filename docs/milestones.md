@@ -4,6 +4,41 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## GIMETST1, and the 1987 GIME
+
+On branch `claude/gime-test1`, 2026-12-21. **Checked on the host; the
+firmware measured on the board, GIMETST1 itself not yet run there.** Luc
+Dion's GIMETST1 writes palette register 0 six times a line, steps its
+colours from a VBORD FIRQ, and counts lines and polls. Its colours stood
+still, its end screen lacked rows 17 to 19 and its third count was 235,
+not 251. MAME and XRoar fail it too, so the owner's captures of a real
+CoCo 3 were the oracle (`design.md` §7 has each fact).
+
+- VBORD stays asserted until FS falls, so the test, which enables it
+  five lines late, is interrupted, and the colours move.
+- LPF counts in the CoCo 1/2's modes: 225 lines, 19 rows, and 251.
+- A frame keeps over 2,000 more writes in a 60 Hz field, in the lines
+  such a field does not reach, for no more RAM. With 512 the six columns
+  stopped less than half way down.
+- **The captures are of a 1987 GIME**, GIMETORT's photograph of a 1986.
+  The machine can now be either: the 1987 by default, the 1986 by GIME on
+  the Machine page or `gime = 1986`. A snapshot brings its own, and those
+  made before this are the 1986's.
+
+The DATA line reads 01982 01982 00251, as captured (the fourth count is
+of the fields the first screen was shown for). The column edges are at the
+captures' ticks, every letter whole across them. GIMETORT on the 1986 is
+the same picture as before, byte for byte. The picture oracle and the
+synthetic ROM's trace agree with XRoar on both parts, and so does the
+real ROM's trace over 300 fields. Of ten bugs planted, eight were caught
+at once and two after their tests were mended.
+
+On the board over SWD, 8 s of each, the 1987 part: at BASIC's prompt 59.2
+presents a second and 8.7 % of core 1 presenting. With a loop writing the
+palette without stopping, now kept on every line, 39.3 presents a second
+at 78 % of core 1 (43.0 and 75 % when 512 were kept), and 16.7 frames
+dropped a second.
+
 ## GIMETORT: writes within a line
 
 On branch `claude/gime-raster`, 2026-12-21. **Checked on the host, and by

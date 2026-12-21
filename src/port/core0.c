@@ -149,12 +149,13 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
 #endif
 }
 
-/* The machine switched off and on with a RAM and a CPU (design.md §6
+/* The machine switched off and on with a RAM, a CPU and a GIME (design.md §6
  * M8): the ROM as main.c loaded it, which is not kept anywhere else
  * once the guest runs (handoff_boot_done), and the port's cartridges as
  * core 1 last read them into the pool (g_boot.port, design.md §6 M13);
  * RAM cleared, and the drives' disks back in. */
-void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
+void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu, coco3_gime_t gime) {
+    m->cfg.gime = gime;   /* which coco3_power_on takes */
     coco3_reconfigure(m, ram_k, cpu);
     coco3_config_t cfg = m->cfg;
     carts_config(&g_boot.port, &cfg);
@@ -164,6 +165,7 @@ void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu) {
     dskio_attach(m);
     g_ui.ram_k = m->cfg.ram_k;
     g_ui.cpu = m->cfg.cpu;
+    g_ui.gime = m->cfg.gime;
 }
 
 /* The arrows' layout the settings name: a built-in, or the keys
@@ -188,9 +190,9 @@ static bool apply_ui(coco3_t *m, keymatrix_t *k) {
     coco3_disk_sounds(m, st->disk_sounds);
     if (g_ui.power) {
         g_ui.power = g_ui.reset = false;
-        core0_power_on(m, st->ram_k, st->cpu);
-        log_printf("  power        : off and on, %u KB, %s\n", g_ui.ram_k,
-                   g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E");
+        core0_power_on(m, st->ram_k, st->cpu, st->gime);
+        log_printf("  power        : off and on, %u KB, %s, the %s GIME\n", g_ui.ram_k,
+                   g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E", settings_gime_str(g_ui.gime));
         return true;
     }
     if (g_ui.reset) {

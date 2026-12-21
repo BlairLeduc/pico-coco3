@@ -18,6 +18,7 @@
 void coco3_config_default(coco3_config_t *cfg) {
     cfg->ram_k = 512;
     cfg->cpu = COCO3_CPU_6809;
+    cfg->gime = COCO3_GIME_1987;
     cfg->cart = CART_NONE;
     for (unsigned i = 0; i < COCO3_MPI_SLOTS; i++) cfg->slot[i] = CART_NONE;
     cfg->mpi_switch = COCO3_MPI_SLOTS - 1u;   /* slot 4, as Tandy's own */
@@ -231,7 +232,7 @@ static void raise_due(coco3_t *m, uint64_t t) {
 /* ---- HS, on PIA0 CA1 -------------------------------------------------- */
 
 /* Brought up to date lazily (CoCo §8.3, EL §4.3). HS falls as each line
- * from line 1 begins and rises COCO3_HS_LOW_TICKS on; before line 1 it
+ * from line 1 begins and rises gime_hs_low ticks on; before line 1 it
  * is low, as RESET left the PIA's C1. */
 
 /* Where `t` falls in its line. line0 moves to each field's first line,
@@ -249,12 +250,12 @@ static inline uint32_t line_tick(const coco3_t *m, uint64_t t) {
 
 static bool hs_level(const coco3_t *m, uint64_t t) {
     if (t < m->lines_start) return false;
-    return line_tick(m, t) >= COCO3_HS_LOW_TICKS;
+    return line_tick(m, t) >= gime_hs_low(&m->gime);
 }
 
 /* The first HS edge after `t` of the kind CA1 is set to take. */
 static uint64_t hs_next_edge(const coco3_t *m, uint64_t t) {
-    uint32_t off = (m->pia0.a.cr & MC6821_CR_C1_RISE) ? COCO3_HS_LOW_TICKS : 0u;
+    uint32_t off = (m->pia0.a.cr & MC6821_CR_C1_RISE) ? gime_hs_low(&m->gime) : 0u;
     uint64_t first = m->lines_start + off;
     if (t < first) return first;
     uint32_t in = line_tick(m, t);
@@ -277,10 +278,10 @@ static void COCO3_HOT1(hs_catch_up)(coco3_t *m, uint64_t t) {
     c1_edge(m, 0, hs_level(m, t), t);
     m->hs_seen = t;
     if (t < m->lines_start) {
-        m->hs_change = m->lines_start + COCO3_HS_LOW_TICKS;
+        m->hs_change = m->lines_start + gime_hs_low(&m->gime);
     } else {
         uint32_t in = line_tick(m, t);
-        m->hs_change = t - in + (in < COCO3_HS_LOW_TICKS ? COCO3_HS_LOW_TICKS : COCO3_LINE_TICKS);
+        m->hs_change = t - in + (in < gime_hs_low(&m->gime) ? gime_hs_low(&m->gime) : COCO3_LINE_TICKS);
     }
 }
 
@@ -480,6 +481,9 @@ static void vid_regs(const coco3_t *m, uint8_t r[VIDEO_REGS]) {
     r[VIDEO_R_SAM_V] = (uint8_t)(g->sam & 7u);
 }
 
+/* A field with more lines than 60 Hz has, whose frame needs them all. */
+static bool field_tall(const coco3_t *m) { return m->field_lines > COCO3_FIELD_LINES; }
+
 /* A write at `w` that took the registers from `was` to what they are
  * now: each that moved is kept for its line (video.h), holding the value
  * it replaced until the line is caught, or, in the right border of the
@@ -499,25 +503,25 @@ static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS]) {
     bool caught = m->vid_last_ok && l == m->vid_last_line;
     for (unsigned i = 0; i < VIDEO_REGS; i++) {
         if (was[i] == now[i]) continue;
-        if (f->nchg >= COCO3_VIDEO_CHANGES) return;
+        if (f->nchg >= video_pool_size(f)) return;
         if (caught) {
             video_line_t *cl = &f->line[m->vid_last_r];
-            if (pos >= video_window_tick(cl->init0, cl->vres) + COCO3_VIDEO_WIDTH +
+            if (pos >= video_window_tick(cl) + COCO3_VIDEO_WIDTH +
                            COCO3_VIDEO_LAG_MODE ||
                 cl->nchg == 255u || cl->chg0 + cl->nchg != f->nchg)
                 return;
-            f->chg[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, now[i] };
+            video_pool(f)[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, now[i] };
             cl->nchg++;
             continue;
         }
         /* Before the line shows, the write is only how it begins. */
-        if (pos <= video_window_tick(0, 0) + COCO3_VIDEO_LAG_BORDER) return;
+        if (pos <= COCO3_VIDEO_FIRST_TICK + COCO3_VIDEO_LAG_BORDER) return;
         if (!m->vid_log_n) {
             m->vid_log_line = l;
             m->vid_log0 = f->nchg;
         }
         if (m->vid_log_n == 255u) return;
-        f->chg[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, was[i] };
+        video_pool(f)[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, was[i] };
         m->vid_log_n++;
     }
 }
@@ -528,18 +532,24 @@ static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS]) {
  * began, its writes within it undone, which then hold what each wrote;
  * where one moved the mode, every byte a line can fetch is read. */
 static void vid_hb(coco3_t *m) {
-    uint64_t start = m->vid_hb_due - line_tick(m, m->vid_hb_due);
+    uint32_t hb_tick = line_tick(m, m->vid_hb_due);
+    uint64_t start = m->vid_hb_due - hb_tick;
     m->vid_hb_due = 0;
     video_frame_t *f = m->frame;
     if (f && !m->v_sync && m->vid_hb_line >= COCO3_SYNC_LINES &&
-        m->vid_hb_line - COCO3_SYNC_LINES < COCO3_FRAME_LINES) {
+        m->vid_hb_line - COCO3_SYNC_LINES <
+            ((m->vid_new_frame ? field_tall(m) : f->tall) ? COCO3_FRAME_LINES
+                                                          : COCO3_FRAME_LINES_60)) {
         unsigned r = m->vid_hb_line - COCO3_SYNC_LINES;
         if (m->vid_new_frame) {
             f->lines = 0;
             f->field = m->fields;
-            /* The writes kept for this line move to the pool's start. */
+            /* The writes kept for this line move to the pool's start,
+             * which is where this field's lines leave it. */
+            const video_change_t *kept = video_pool(f) + m->vid_log0;
+            f->tall = field_tall(m);
             if (m->vid_log_n && m->vid_log0 + m->vid_log_n == f->nchg) {
-                memmove(f->chg, f->chg + m->vid_log0, m->vid_log_n * sizeof f->chg[0]);
+                memmove(video_pool(f), kept, m->vid_log_n * sizeof *kept);
                 m->vid_log0 = 0;
                 f->nchg = m->vid_log_n;
             } else {
@@ -557,7 +567,7 @@ static void vid_hb(coco3_t *m) {
             m->vid_log0 + m->vid_log_n == f->nchg) {
             nchg = m->vid_log_n;
             for (unsigned i = nchg; i--;) {
-                video_change_t *c = &f->chg[m->vid_log0 + i];
+                video_change_t *c = &video_pool(f)[m->vid_log0 + i];
                 uint8_t v = st[c->reg];
                 st[c->reg] = c->v;
                 c->v = v;
@@ -583,6 +593,8 @@ static void vid_hb(coco3_t *m) {
         l->row = m->vid_row;
         l->rowmask = (uint8_t)vid_rowmask(m);
         l->blink = m->blink;
+        l->flash = !m->gime.y1987;
+        l->start = (uint8_t)(hb_tick - (hb_tick >= 800u ? 640u : 512u));
         memcpy(l->palette, st, sizeof l->palette);
         l->nbytes = 0;
         if (m->v_active) {
@@ -630,6 +642,7 @@ static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
     if (n >= m->field_lines) {
         c1_edge(m, 1, false, e);
         m->field_start = e;
+        g->il &= (uint8_t)~GIME_INT_VBORD;
         m->fields++;
         m->field_lines = (g->reg[8] & 0x08u) ? COCO3_FIELD_LINES_50 : COCO3_FIELD_LINES;
         m->v_active_lines = gime_active_lines(g);
@@ -705,7 +718,7 @@ static void timer_start(coco3_t *m, uint64_t w, unsigned n) {
         m->tmr_due = UINT64_MAX;
         return;
     }
-    uint32_t c = n + COCO3_TIMER_OFFSET;
+    uint32_t c = n + gime_timer_offset(&m->gime);
     if (g->reg[1] & GIME_INIT1_TINS) {
         m->tmr_due = w + (uint64_t)c * COCO3_TIMER_TICKS;
     } else {
@@ -727,7 +740,7 @@ static void timer_expire(coco3_t *m, uint64_t t) {
         m->tmr_due = UINT64_MAX;
         return;
     }
-    uint32_t per = (n + COCO3_TIMER_OFFSET) *
+    uint32_t per = (n + gime_timer_offset(&m->gime)) *
                    ((g->reg[1] & GIME_INIT1_TINS) ? COCO3_TIMER_TICKS : COCO3_LINE_TICKS);
     uint64_t d = t - m->tmr_due;
     uint64_t k = d <= UINT32_MAX ? (uint32_t)d / per : d / per;
@@ -759,6 +772,9 @@ static void COCO3_HOT1(gime_catch_up)(coco3_t *m, uint64_t t) {
     unsigned v = 0;
     if (m->vbord_due && m->vbord_due <= t) {
         v |= GIME_INT_VBORD;
+        /* Asserted until FS falls, which may have passed too: GIMETST1
+         * enables it five lines late and is interrupted (design.md §7). */
+        if (m->field_start < m->vbord_due && !m->xroar_clock) g->il |= GIME_INT_VBORD;
         m->vbord_due = 0;
     }
     if (((g->reg[2] | g->reg[3]) & GIME_INT_HBORD) && hb_next(m, m->gime_seen) <= t)
@@ -1092,7 +1108,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
              * places it there, where XRoar has the VB point
              * (design.md §7). */
             uint32_t hb = hb_of(m, l0);
-            if (w - l0 < hb - (hb == 825u ? 640u : 512u))
+            if (w - l0 < hb - (hb >= 800u ? 640u : 512u))
                 m->vid_xoff = (uint16_t)((v & 0x7Fu) << 1);
         }
         if ((r & GIME_W_MAP) || ext) map(m);
@@ -1145,6 +1161,7 @@ void coco3_init(coco3_t *m, const coco3_config_t *cfg, uint8_t *ram) {
     m->cfg = *cfg;
     m->ram = ram;
     size_ram(m, cfg->ram_k);
+    m->gime.y1987 = cfg->gime == COCO3_GIME_1987;
     m->tpc = 16u;
     m->field_lines = COCO3_FIELD_LINES;
     joysticks_centre(m);
@@ -1306,6 +1323,7 @@ void coco3_power_on(coco3_t *m) {
     uint8_t mask = m->ext.mask;
     memset(&m->ext, 0, sizeof m->ext);
     m->ext.mask = mask;
+    m->gime.y1987 = m->cfg.gime == COCO3_GIME_1987;
     mc6809_init(&m->cpu);
     if (m->cfg.cpu == COCO3_CPU_6309) {
         /* XRoar's HD6309 powers on with every register but CC and DP
@@ -1421,7 +1439,11 @@ void coco3_set_frame(coco3_t *m, video_frame_t *f) {
     m->frame = f;
     m->vid_log_n = 0;
     m->vid_last_ok = false;
-    if (f) f->nchg = 0;
+    if (f) {
+        f->nchg = 0;
+        f->tall = field_tall(m);
+        if (!f->tall && f->lines > COCO3_FRAME_LINES_60) f->lines = COCO3_FRAME_LINES_60;
+    }
     if (!f) m->vid_hb_due = 0;
 }
 

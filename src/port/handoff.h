@@ -94,7 +94,7 @@ extern volatile uint8_t g_view;
 /* The settings in force, and what the menu asks of core 0, which applies
  * it when it has the machine back (EL §2.5; design.md §6 M8). Core 1
  * fills `set` from the card before g_c1.ready, and changes it only while
- * the guest is parked for the menu; core 0 reads it after. ram_k and cpu
+ * the guest is parked for the menu; core 0 reads it after. ram_k, cpu and gime
  * are the machine's as it last powered on, core 0's, for the menu to
  * show what a hard reset would change. */
 typedef struct {
@@ -103,6 +103,7 @@ typedef struct {
     bool        power;      /* off and on, with set's RAM and CPU        */
     unsigned    ram_k;      /* running                                   */
     coco3_cpu_t cpu;
+    coco3_gime_t gime;
 } ui_t;
 
 extern ui_t g_ui;

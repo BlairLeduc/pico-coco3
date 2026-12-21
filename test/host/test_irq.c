@@ -16,6 +16,9 @@
 static uint8_t ram[COCO3_RAM_MAX];
 static uint8_t rom[COCO3_ROM_SIZE];
 static coco3_t m;
+/* The part boot() fits: the figures below are the 1986 GIME's, and the
+ * 1987's are checked apart. */
+static coco3_gime_t part = COCO3_GIME_1986;
 
 #define PUT(a, ...) do { const uint8_t b_[] = { __VA_ARGS__ }; \
                          memcpy(&rom[(a) - 0x8000u], b_, sizeof b_); } while (0)
@@ -41,6 +44,7 @@ static void boot(bool unmask) {
                 0x3B);                            /* RTI */
     coco3_config_t cfg;
     coco3_config_default(&cfg);
+    cfg.gime = part;
     coco3_init(&m, &cfg, ram);
     coco3_load_rom(&m, rom, sizeof rom);
     coco3_power_on(&m);
@@ -160,7 +164,8 @@ static int test_borders(void) {
         { 0x00, 0x00, 0x60, 7u + 19u + 225u },    /* 225 lines */
         { 0x00, 0x00, 0x20, 7u + 34u + 199u },    /* 199 lines */
         { 0x00, 0x08, 0x00, 7u + 63u + 192u },    /* 50 Hz */
-        { 0x80, 0x00, 0x60, 7u + 36u + 192u },    /* the CoCo modes ignore LPF */
+        { 0x80, 0x00, 0x00, 7u + 36u + 192u },    /* the CoCo 1/2's modes */
+        { 0x80, 0x00, 0x60, 7u + 19u + 225u },    /* and LPF in them (GIMETST1) */
     };
     for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
         boot(false);
@@ -240,6 +245,93 @@ static int test_mid_line(void) {
     t = until(GIME_INT_VBORD, 300u * LINE);
     line = (unsigned)((t - m.line0) / LINE);
     CHECK(t && line == 26u + 192u, "the border written early: VBORD on line %u, not 218", line);
+    return 0;
+}
+
+/* VBORD is asserted from its point until FS falls: enabled late, as
+ * GIMETST1 does, it is latched at once (design.md §7). */
+static int test_vbord_late(void) {
+    static const struct { unsigned line; bool latched; } v[] = {
+        { 100u, false },                          /* in the picture */
+        { 234u, false },
+        { 240u, true }, { 262u, true },           /* below it */
+        { 263u + 2u, false }, { 263u + 20u, false },   /* FS, and the top border */
+    };
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        for (unsigned side = 0; side < 2; side++) {
+            boot(false);
+            /* Past the fall, the GIME has first seen it asserted. */
+            if (v[i].line > 263u) {
+                run_to(240, 100);
+                (void)bus_read(&m, 0xFF92);
+                CHECK(m.gime.il & GIME_INT_VBORD, "VBORD not asserted on line 240");
+                uint64_t was = m.line0;
+                coco3_run(&m, (v[i].line - 240u) * LINE);
+                CHECK(m.line0 != was, "line %u: FS has not fallen", v[i].line);
+            } else {
+                run_to(v[i].line, 100);
+            }
+            bus_write(&m, (uint16_t)(0xFF92u + side), GIME_INT_VBORD);
+            unsigned got = side ? m.gime.firq : m.gime.irq;
+            CHECK((got == GIME_INT_VBORD) == v[i].latched, "VBORD enabled on line %u: $%02X in $FF9%u",
+                  v[i].line, got, 2u + side);
+            if (!v[i].latched) continue;
+            /* Read, it is not latched again until the next picture's end. */
+            (void)bus_read(&m, (uint16_t)(0xFF92u + side));
+            coco3_run(&m, 2u * LINE);
+            CHECK(!(side ? m.gime.firq : m.gime.irq), "VBORD again two lines after its read");
+        }
+    }
+    /* Control: as the trace against XRoar has it, an edge only. */
+    boot(false);
+    m.xroar_clock = true;
+    run_to(240, 100);
+    bus_write(&m, 0xFF92, GIME_INT_VBORD);
+    CHECK(!m.gime.irq, "xroar_clock: VBORD latched late");
+    return 0;
+}
+
+/* The 1987 part: the timer's offset is one count, HBORD is at 751 ticks
+ * in the CoCo 1/2's modes and low resolution, 753 in high, and 817 in
+ * the 640-wide; VBORD at 137. Then the 1986 again, by a power-on. */
+static int test_1987(void) {
+    part = COCO3_GIME_1987;
+    boot(false);
+    bus_write(&m, 0xFF92, GIME_INT_TMR);
+    timer(5, false);
+    uint64_t p = periods(10);
+    CHECK(p >= 10u * 6u * LINE - 48u && p <= 10u * 6u * LINE + 48u,
+          "1987, 5: ten periods of %llu ticks, not 6 lines each", (unsigned long long)p);
+    timer(100, true);
+    p = periods(40);
+    CHECK(p >= 40u * 101u * 4u - 64u && p <= 40u * 101u * 4u + 64u,
+          "1987, TINS, 100: forty periods of %llu ticks, not 16,160", (unsigned long long)p);
+    static const struct { uint8_t init0, vmode, vres; unsigned hb; } v[] = {
+        { 0x80, 0x00, 0x00, 751 }, { 0x00, 0x80, 0x00, 751 }, { 0x00, 0x80, 0x1A, 753 },
+        { 0x00, 0x80, 0x1E, 817 }, { 0x00, 0x00, 0x04, 815 },
+    };
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        bus_write(&m, 0xFF90, v[i].init0);
+        bus_write(&m, 0xFF98, v[i].vmode);
+        bus_write(&m, 0xFF99, v[i].vres);
+        CHECK(gime_hb_ticks(&m.gime) == v[i].hb, "1987, mode %u: HBORD at %u, not %u", i,
+              gime_hb_ticks(&m.gime), v[i].hb);
+        bus_write(&m, 0xFF92, GIME_INT_HBORD);
+        unsigned at = hbord_at();
+        CHECK(at >= v[i].hb + 16u && at <= v[i].hb + 16u + 48u, "1987, mode %u: HBORD seen at %u", i, at);
+    }
+    boot(false);
+    bus_write(&m, 0xFF92, GIME_INT_VBORD);
+    uint64_t t = until(GIME_INT_VBORD, 400u * LINE);
+    unsigned at = (unsigned)((t - m.line0) % LINE);
+    CHECK(t && at >= 137u + 16u && at <= 137u + 16u + 48u, "1987: VBORD at %u, not after 137", at);
+    /* RESET keeps the part. */
+    coco3_reset(&m);
+    CHECK(m.gime.y1987 && gime_vb_ticks(&m.gime) == 137u, "RESET changed the GIME");
+    m.cfg.gime = COCO3_GIME_1986;
+    coco3_power_on(&m);
+    CHECK(!m.gime.y1987 && gime_vb_ticks(&m.gime) == 225u, "a power-on did not take the 1986");
+    part = COCO3_GIME_1986;
     return 0;
 }
 
@@ -371,6 +463,8 @@ int main(void) {
     if (test_timer()) return 1;
     if (test_borders()) return 1;
     if (test_mid_line()) return 1;
+    if (test_vbord_late()) return 1;
+    if (test_1987()) return 1;
     if (test_registers()) return 1;
     if (test_keyboard()) return 1;
     if (test_cpu()) return 1;

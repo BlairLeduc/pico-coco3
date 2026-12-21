@@ -125,6 +125,7 @@ int main(void) {
     coco3_config_default(&cfg);
     cfg.ram_k = coco3_ram_k(g_ui.set.ram_k);
     cfg.cpu = g_ui.set.cpu;
+    cfg.gime = g_ui.set.gime;
     /* The port is the settings', which core 1 read into the pool, which
      * coco3_init leaves; core0_power_on fits it (carts.h). */
     coco3_init(&g_coco, &cfg, ram);
@@ -135,7 +136,7 @@ int main(void) {
 #endif
     coco3_load_rom(&g_coco, g_boot.rom, COCO3_ROM_SIZE);   /* load, then power on */
     handoff_boot_done();
-    core0_power_on(&g_coco, cfg.ram_k, cfg.cpu);
+    core0_power_on(&g_coco, cfg.ram_k, cfg.cpu, cfg.gime);
     char port[96];
     carts_describe(&g_boot.port, port, sizeof port);
     log_printf("  cartridge    : %s; %u KB of the pool used\n", port,
@@ -153,8 +154,9 @@ int main(void) {
     log_printf("  clock        : %s, %lu s from 2000\n",
                g_clock.source == RTC_DS3231 ? "the DS3231" : "none, from 2000-01-01",
                (unsigned long)g_clock.secs);
-    log_printf("  guest        : CoCo 3, %u KB in PSRAM, %s, %lu ticks a field, hot code in SRAM "
+    log_printf("  guest        : CoCo 3, %u KB in PSRAM, %s, the %s GIME, %lu ticks a field, hot code in SRAM "
                "to tier %u\n", g_ui.ram_k, g_ui.cpu == COCO3_CPU_6309 ? "HD6309" : "MC6809E",
+               settings_gime_str(g_ui.gime),
                (unsigned long)COCO3_FIELD_TICKS, (unsigned)PICO_COCO3_RAM_TIER);
 
 #if PICO_COCO3_AUDIO

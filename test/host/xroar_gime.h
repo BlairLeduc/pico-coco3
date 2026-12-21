@@ -14,6 +14,7 @@
 #ifndef PICO_COCO3_XROAR_GIME_H
 #define PICO_COCO3_XROAR_GIME_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define XG_LINE_TICKS 912u   /* XRoar's tSL                               */
@@ -28,7 +29,7 @@ typedef struct {
 } xg_field_t;
 
 /* A 1986 GIME, reset, over `ram` (512 KB). */
-void xg_open(const uint8_t *ram);
+void xg_open(const uint8_t *ram, bool y1987);
 void xg_close(void);
 
 /* XRoar's character ROM, 128 characters of 12 rows. */

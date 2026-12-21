@@ -179,11 +179,11 @@ static const int k_setup_row[D_COUNT] = { 0, 2, 3, 4, 6 };
  * or a Multi-Pak; one cartridge has CART, a Multi-Pak SWITCH and its
  * slots. Under them, the settings of the cartridge chosen, or of the
  * slot last chosen. Then a button: Apply and Hard Reset. */
-enum { R_CPU, R_RAM, R_CONNECT, R_CART, R_SWITCH, R_SLOT1, R_SLOT2, R_SLOT3, R_SLOT4,
+enum { R_CPU, R_RAM, R_GIME, R_CONNECT, R_CART, R_SWITCH, R_SLOT1, R_SLOT2, R_SLOT3, R_SLOT4,
        R_SUB1, R_SUB2, R_APPLY, R_COUNT };
 _Static_assert(R_SLOT4 - R_SLOT1 + 1 == COCO3_MPI_SLOTS, "a row for each slot");
 enum { S_ROM, S_RSDOS_ROM, S_SNDS, S_STEREO, S_FILTER };
-#define MACHINE_SUB_ROW_MPI (ROW_TOP + 11)   /* the slot's settings, under a blank row */
+#define MACHINE_SUB_ROW_MPI (ROW_TOP + 12)   /* the slot's settings, under a blank row */
 _Static_assert(MACHINE_SUB_ROW_MPI + 1 < ROW_BUTTONS, "the Machine page's rows fit");
 
 /* A cartridge as the Machine page steps through them; the SmartWatch in
@@ -197,6 +197,7 @@ enum { MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_RS232, MK_CLOCK, MK_ROM, MK_COUN
 typedef struct {
     coco3_cpu_t cpu;
     unsigned    ram_k;
+    coco3_gime_t gime;
     bool        mpi;
     unsigned    sw;                       /* the switch, 1 to 4        */
     int         kind[POSITIONS];
@@ -893,6 +894,7 @@ static void stage_running(machine_t *mc) {
     memset(mc, 0, sizeof *mc);
     mc->cpu = g_ui.cpu;
     mc->ram_k = g_ui.ram_k;
+    mc->gime = g_ui.gime;
     const port_media_t *pm = &g_boot.port;
     mc->mpi = pm->mpi;
     mc->sw = pm->mpi ? pm->mpi_switch + 1u : g_ui.set.mpi_switch;
@@ -922,13 +924,15 @@ static bool port_staged(void) {
 }
 
 static bool machine_staged(void) {
-    return s_st.cpu != s_run.cpu || s_st.ram_k != s_run.ram_k || port_staged();
+    return s_st.cpu != s_run.cpu || s_st.ram_k != s_run.ram_k || s_st.gime != s_run.gime ||
+           port_staged();
 }
 
 static bool row_changed(int id) {
     switch (id) {
     case R_CPU:     return s_st.cpu != s_run.cpu;
     case R_RAM:     return s_st.ram_k != s_run.ram_k;
+    case R_GIME:    return s_st.gime != s_run.gime;
     case R_CONNECT: return s_st.mpi != s_run.mpi;
     case R_CART:    return pos_differs(POS_SINGLE);
     case R_SWITCH:  return !s_run.mpi || s_st.sw != s_run.sw;
@@ -952,14 +956,15 @@ static int machine_rows(int id[R_COUNT], int row[R_COUNT]) {
     int n = 0, at, sub[2], subs = machine_subs(s_st.kind[machine_pos()], sub);
     id[n] = R_CPU, row[n++] = ROW_TOP;
     id[n] = R_RAM, row[n++] = ROW_TOP + 1;
-    id[n] = R_CONNECT, row[n++] = ROW_TOP + 3;
+    id[n] = R_GIME, row[n++] = ROW_TOP + 2;
+    id[n] = R_CONNECT, row[n++] = ROW_TOP + 4;
     if (s_st.mpi) {
-        id[n] = R_SWITCH, row[n++] = ROW_TOP + 4;
-        for (int k = 0; k < (int)COCO3_MPI_SLOTS; k++) id[n] = R_SLOT1 + k, row[n++] = ROW_TOP + 6 + k;
+        id[n] = R_SWITCH, row[n++] = ROW_TOP + 5;
+        for (int k = 0; k < (int)COCO3_MPI_SLOTS; k++) id[n] = R_SLOT1 + k, row[n++] = ROW_TOP + 7 + k;
         at = MACHINE_SUB_ROW_MPI;
     } else {
-        id[n] = R_CART, row[n++] = ROW_TOP + 4;
-        at = ROW_TOP + 5;
+        id[n] = R_CART, row[n++] = ROW_TOP + 5;
+        at = ROW_TOP + 6;
     }
     for (int i = 0; i < subs; i++) id[n] = R_SUB1 + i, row[n++] = at + i;
     id[n] = R_APPLY, row[n++] = ROW_BUTTONS;
@@ -991,7 +996,7 @@ static void draw_machine(void) {
     unsigned pos = machine_pos();
     (void)machine_subs(s_st.kind[pos], sub);
     char v[24];
-    if (s_st.mpi) line(ROW_TOP + 5, " Slots", false);
+    if (s_st.mpi) line(ROW_TOP + 6, " Slots", false);
     for (int i = 0; i < n; i++) {
         char mark = row_changed(id[i]) ? '*' : ' ';
         bool sel = id[i] == s.msel;
@@ -1002,6 +1007,9 @@ static void draw_machine(void) {
         case R_RAM:
             snprintf(v, sizeof v, "%u KB", s_st.ram_k);
             setting(row[i], mark, false, "RAM", v, sel);
+            break;
+        case R_GIME:
+            setting(row[i], mark, false, "GIME", settings_gime_str(s_st.gime), sel);
             break;
         case R_CONNECT:
             setting(row[i], mark, false, "Cartridge Slot", s_st.mpi ? "Multi-Pak" : "Single", sel);
@@ -1111,7 +1119,7 @@ static void machine_move(int dir) {
     if (s.msel >= R_SLOT1 && s.msel <= R_SLOT4) s.mslot = (unsigned)(s.msel - R_SLOT1);
 }
 
-/* Tab and Shift+Tab: the CPU and RAM, the port, the button. */
+/* Tab and Shift+Tab: the CPU, RAM and GIME, the port, the button. */
 static void machine_group(int dir) {
     static const int first[] = { R_CPU, R_CONNECT, R_APPLY };
     int g = s.msel >= R_APPLY ? 2 : s.msel >= R_CONNECT ? 1 : 0;
@@ -1130,6 +1138,7 @@ static void machine_apply(void) {
     static settings_t want_set;
     want_set = g_ui.set;
     want_set.cpu = s_st.cpu;
+    want_set.gime = s_st.gime;
     want_set.ram_k = s_st.ram_k;
     want_set.mpi_switch = s_st.sw;
     if (s_st.mpi) {
@@ -1228,6 +1237,9 @@ static void key_machine(uint8_t c) {
     switch (s.msel) {
     case R_CPU:
         s_st.cpu = s_st.cpu == COCO3_CPU_6309 ? COCO3_CPU_6809 : COCO3_CPU_6309;
+        break;
+    case R_GIME:
+        s_st.gime = s_st.gime == COCO3_GIME_1986 ? COCO3_GIME_1987 : COCO3_GIME_1986;
         break;
     case R_RAM: {
         /* 128 KB to 2 MB, a step each way (design.md §6 M11). */

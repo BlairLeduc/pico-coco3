@@ -46,9 +46,14 @@ typedef struct {
 
 typedef enum { COCO3_CPU_6809 = 0, COCO3_CPU_6309 = 1 } coco3_cpu_t;
 
+/* Which GIME (design.md §7). A power-on takes the configuration's; a
+ * snapshot brings its own, until the next. */
+typedef enum { COCO3_GIME_1987 = 0, COCO3_GIME_1986 = 1 } coco3_gime_t;
+
 typedef struct {
     unsigned    ram_k;     /* 128, 512, 1024 or 2048 (coco3_ram_k)        */
     coco3_cpu_t cpu;
+    coco3_gime_t gime;
     cart_kind_t cart;      /* what is in the cartridge port (cart.h)      */
     /* With cart CART_MPI, the Multi-Pak's slots and its front switch,
      * 0 to 3 (cart.h). */
@@ -85,7 +90,8 @@ typedef struct coco3_s {
     uint64_t tick0, cyc0;
     uint32_t tpc;
     /* For the trace against XRoar only (tools/trace): the slow clock
-     * without the phase the chip gives it (retime, design.md §7). */
+     * without the phase the chip gives it (retime), and VBORD an edge, not
+     * latched by a write that enables it late (design.md §7). */
     bool     xroar_clock;
 
     /* The GIME's lines: line n begins, and its HS falls, at line0 + n x
