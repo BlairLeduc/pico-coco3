@@ -4,6 +4,79 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M18: the composite monitor
+
+On branch `t3/add-composite-monitor-support`, 2026-12-23. **Checked on the
+host, and for speed on the PicoCalc; its look there is not recorded yet.**
+Setup's Video row, or `video = composite`, shows the picture as a
+composite monitor would, with artefacts off, simple or full (`design.md`
+§6 M18). It was written on top of M16, the CoCo SDC, and moved to `main`
+without it on 2026-12-24, where the tests and the builds were run again;
+the board's figures are from before the move.
+
+- `test_composite_oracle` draws XRoar 1.13's GIME through XRoar's own
+  composite renderer and compares it with `panel_row`: 1,176 scenes,
+  96,206,848 pixels, all equal, of which the artefacts coloured 2,674,604.
+  It leaves out the first four pixels of a 640-wide line, where XRoar's
+  five-bit window starts on something else; `test_composite` covers them.
+- 42 of the 44 tests ran, and pass. The two synthetic traces were skipped by
+  CTest, with no headless XRoar in the worktree, and run by hand with one
+  from another checkout: both GIMEs agree.
+- 21 bugs were planted and all were caught.
+- The real ROM with F1 held through a reset sets VMODE to $20 at BASIC's
+  prompt, and $00 without. Looked at in the 32-column screen only.
+- Pictures from `coco3-shot` were looked at: BASIC in RGB and composite, a
+  `PMODE 4` screen with solid orange and blue, a circle with its fringes,
+  and test cards 1 and 4.
+- The three firmware builds link without a warning. The UART0 build has
+  about 7 KB more SRAM free than M16's, which had 528 bytes: the 8 KB
+  table of averaged colours went. That changes the RGB path too.
+
+**Brighter, 2026-12-24.** The owner found XRoar's composite picture dim, so
+the set is turned up until BASIC's eight colours are nearly as light on
+average as on RGB, L* 69 against 73 (`design.md` §6 M18). The first try
+matched it by clipping, and the owner saw orange, colour 8, as white on
+it: the test had looked at the average alone. Colours are now dimmed
+whole instead. The oracle's set is set likewise and all 96,206,848 pixels
+are still equal. Later that day the colours were made stronger, by the
+swing in Tandy's scope photograph and NTSC's own decoding, and the oracle
+run again. `test_composite` compares the lightness and wants none
+of the eight bleached; it fails with a contrast of 1.2, and with the
+dimming taken out. Only the table
+changed, so the times below, taken before it, stand. Bars of the eight
+colours and BASIC's screen were looked at beside RGB's.
+
+**The RGB levels, 2026-12-24.** Checking them at the owner's request found
+the middle two too bright: 0.5 and 0.8 of full, from XRoar, where the scope
+photographs in Tandy's Service Manual have 0.29 and 0.69 (`design.md` §7).
+They now follow the photographs. Of BASIC's eight colours only orange
+changes, from $FF8000 to $FF4B00; games' darker shades change more.
+
+On the PicoCalc, over SWD, the UART0 build beside M16's in one
+sitting, the guest at 1.79 MHz, windows of 10 s:
+
+| Core 1, time a row sent | Before | RGB | off | simple | full |
+|---|---|---|---|---|---|
+| A loop of `CLS` in colours | 77.2-77.7 us | 77.3 us | 77.3 us | 77.2 us | 77.5 us |
+| `PMODE 4`, `PCLS1:PCLS0`, black and white | 81.0 us | 81.1 us | 81.0 us | 81.1 us | 83.0 us |
+
+- So full artefacts cost about 2 % on a screen all black and white, and
+  the rest nothing that shows. That screen ran at 59 to 60 presents a
+  second either way. It ran for 80 s without a reset, with no I2C errors.
+- The settings written into RAM were read back from the panel's own state.
+- One run of the older build's second loop was thrown out: its rows a present
+  fell from 70 to 17, so it was not running the program. It was repeated.
+
+Not checked: the look on the panel, and the Setup rows there;
+`board-m15.sh`, whose menu steps were changed for them; a real CoCo 3 on a
+composite set.
+
+A trap: two sessions used one Debug Probe at once. The board's clock ran
+backwards and the counters stopped, which looked like a crash of the new
+firmware and did not happen again with the probe to itself. The battery was
+at 16 %, so that is not ruled out as the cause. Look for another `openocd`
+before believing such a thing.
+
 ## GIMETST1, and the 1987 GIME
 
 On branch `claude/gime-test1`, 2026-12-21. **Checked on the host, and by

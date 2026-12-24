@@ -17,6 +17,9 @@
  * both orders are offered, to be chosen by looking (the owner, M5). A
  * line whose pairs are all equal is drawn 1:1 in every view.
  *
+ * The colours are the RGB monitor's (video_rgb), or a composite one's
+ * with its artefacts (composite.h, panel_set_video).
+ *
  * Core 1 presents a frame by the rows that changed since the last: a
  * row's line is hashed as the frame holds it (video_line_t: everything
  * video_render draws from), so an unchanged row is neither drawn nor
@@ -29,6 +32,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "composite.h"
 #include "config.h"
 #include "video.h"
 
@@ -38,12 +42,26 @@
                               /* red, green, blue (design.md §7)         */
 #define PANEL_VIEWS      2u
 
+/* The sets of colours: the RGB monitor's (video_rgb), and a composite
+ * one's by a line's burst: as it is, inverted, or none (composite.h). */
+#define PANEL_RGB        0u
+#define PANEL_CMP        1u
+#define PANEL_CMP_BPI    2u
+#define PANEL_CMP_MONO   3u
+#define PANEL_COLOURS    4u
+
 typedef struct {
     uint8_t  view;
-    /* Each six-bit colour's guns, 0-255 (video_rgb). */
-    uint8_t  gun[64][3];
-    /* Two six-bit colours averaged, as RGB565. */
-    uint16_t pair[64][64];
+    /* The monitor: composite, how its artefacts are drawn
+     * (COMPOSITE_*), and their phase. */
+    bool     composite;
+    uint8_t  artefacts;
+    bool     red;
+    /* Each six-bit colour's guns, 0-255, on each monitor (PANEL_RGB and
+     * on); and packed, so that two colours' sum gives their average
+     * (panel_average). */
+    uint8_t  gun[PANEL_COLOURS][64][3];
+    uint32_t pack[PANEL_COLOURS][64];
     /* The frame line at the panel's top row: negative where the field's
      * first line is lower down. Kept while a frame has no active line. */
     int      top;
@@ -70,9 +88,22 @@ unsigned panel_plan(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H
 void panel_row(panel_t *p, const video_frame_t *f, unsigned y,
                uint16_t out[COCO3_PANEL_W]);
 
+/* Two packed colours averaged gun by gun, rounded half up, as RGB565. A
+ * gun g is packed as 2g + 1, so two make twice their rounded sum, ten
+ * bits, whose top bits are the pixel's: green from bit 22, red from 11,
+ * blue from 0. */
+static inline uint16_t panel_average(uint32_t a, uint32_t b) {
+    uint32_t s = a + b;
+    return (uint16_t)(((s >> 5) & 0xF81Fu) | ((s >> 21) & 0x07E0u));
+}
+
 /* Choose the view; the next plan sends every row. */
 void panel_set_view(panel_t *p, unsigned view);
 const char *panel_view_name(unsigned view);
+
+/* Choose the monitor (composite.h); the next plan sends every row if
+ * anything changes. */
+void panel_set_video(panel_t *p, bool composite, unsigned artefacts, bool red);
 
 /* Force the next plan to send every row. */
 static inline void panel_invalidate(panel_t *p) { p->valid = false; }

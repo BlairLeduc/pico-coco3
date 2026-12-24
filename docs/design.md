@@ -388,13 +388,13 @@ at every HRES and CRES, its text with and without attributes
 artefact-free RGB picture. The character ROM is XRoar's, taken verbatim
 as pico-coco took the MC6847's (`THIRD-PARTY.md`). The six-bit colour
 is shown as the RGB monitor shows it, each gun two bits of four levels,
-XRoar's;
+XRoar's until 2026-12-24 and Tandy's since (§7);
 `tools/coco3-shot.c` writes a field as the panel will show it, each
 pixel the average of two ticks (D11), so a 256-wide mode sits 1:1 in its
 border and a 640-wide one is averaged. Not modelled: a register written
 in the middle of a line drew the whole line here until 2026-12-21, and
 since then shows where the chip shows it (§7); the composite monitor's
-colours and MOCH's greys; the 1987 part's timings. Held by
+colours and MOCH's greys, until M18; the 1987 part's timings. Held by
 `test_video_oracle`, which runs XRoar 1.13's GIME by itself beside this
 core over 162 still scenes and compares every line of a field tick for
 tick, and by `test_video`.
@@ -720,8 +720,8 @@ eight slots, each with its machine and the day it was saved: FatFs
 stamps files from the DS3231 where the build has one (`get_fattime`),
 and a file stamped without a clock shows no date. Setup keeps what
 changes at once: the arrows, Video, the 640-wide view, the backlight
-and the volume. Video offers RGB alone, as the composite monitor's
-colours are not modelled (M4; the owner, 2026-12-07). Machine stages
+and the volume. Video offered RGB alone, as the composite monitor's
+colours were not modelled (M4; the owner, 2026-12-07), until M18. Machine stages
 the CPU, the RAM and the port, one cartridge or a Multi-Pak's four
 slots, the SmartWatch among a slot's choices as pico-coco's (the owner,
 2026-12-07), and applies them by Apply and Hard Reset, which reads the
@@ -736,6 +736,58 @@ settings file read. The board scripts of M8 and M11 to M14 drive the
 old layout and are left as their milestones' records; `tools/board-m15.sh`
 drives this one. The owner looked the menus over on the panel, in the
 release build, on 2026-12-08.
+
+**M18, the composite monitor** (2026-12-23; record in
+`docs/milestones.md`). The owner asked for one, from pico-coco's.
+`composite.c` has the GIME's 64 composite colours and pico-coco's two ways
+to draw artefacts (CoCo §9.5), and `panel.c` draws a line with them.
+
+- **The colours are another palette**, not the RGB one encoded: an
+  intensity and a hue (§7). `tools/composite-palette.py` works them out
+  from the voltages XRoar has as measured, through its model of a set.
+- **The set is turned up** (the owner, 2026-12-24, who found XRoar's dim).
+  XRoar takes a gamma of 2.2 off and raises black to a dark grey; the RGB
+  guns go to the panel with neither, so this has neither, and a contrast
+  of 1.8. A colour that is then too bright for a gun is dimmed whole:
+  clipped, it bleaches, and the first try showed BASIC's orange (38) as
+  white. BASIC's eight colours have a mean lightness of L* 69, against 73
+  for its RGB ones and 58 in XRoar (worked out for a screen of gamma 2.2,
+  not measured on the panel). The phases are XRoar's, so that orange is a
+  salmon, which the owner is content with; a tint of some 20 degrees would
+  bring all eight nearer their names.
+- **The colours are stronger than XRoar's** (the owner, 2026-12-24): their
+  swing is the 0.50 V of Tandy's scope photograph (§7), and the decoding
+  is NTSC's own, where XRoar's makes less of the differences in green and
+  sets its axes 100 degrees apart. So the oracle no longer has XRoar's word
+  for the 64 colours, only for what is drawn with them: its driver works
+  them out a second time from the same voltages.
+- **VMODE's MOCH and BPI count.** MOCH drops the burst: the GIME's modes
+  put out greys, the CoCo 1/2's their colours' luminance, and there are no
+  artefacts, as on a set with a colour killer (XRoar has it off by
+  default). BPI inverts the burst: every hue turns half way round and the
+  artefacts change phase. XRoar's two simulating renderers do that; the
+  two followed here ignore it.
+- **The artefacts are in every mode**, wherever pixels are black or white,
+  as in XRoar, not in one mode as pico-coco's simple ones are: the CoCo 3
+  has black and white in any mode, by its palette. *Full* is the default,
+  as in XRoar and unlike pico-coco, since *simple* halves the resolution
+  of black-and-white text.
+- **No random phase**, which pico-coco has. A CoCo 1/2's VDG takes either
+  clock edge at power-on; the CoCo 3's ROM instead swaps the colours by
+  BPI when F1 is held through a reset (§7). The settings are `video = rgb |
+  composite`, `artifacts = off | simple | full` and `artifact_phase = blue
+  | red`; Setup has a row for each. RGB stays the default.
+- **A 640-wide mode shows no artefacts**: XRoar's two renderers colour only
+  pixels two ticks wide. A real set would colour 80-column text.
+- PIA1's PB3, as an input, reads low with an RGB monitor and high with a
+  composite one, by XRoar's coco3.c.
+- pico-coco's correction for the panel's curve (HW §4.12) is not here: this
+  project draws neither monitor through it.
+
+SRAM had 528 bytes to spare in M16's UART0 build, and this needs more. The
+8 KB table of every two colours averaged went: a colour's guns packed in a
+word add to the same average, exactly (`panel_average`), and both monitors
+now share one loop.
 
 ## 7. Unverified facts
 
@@ -766,7 +818,7 @@ the host harness) before it becomes a constant:
 | RESET leaves the timer running once from $FF95's old value | An effect of the order XRoar's reset writes the registers in, followed so the trace agrees across a RESET (M3); likely not the chip | Low |
 | HBORD at 759 or 825 ticks; VBORD after seven lines of sync, the top border and the active area, the borders 36, 34, 19 lines (63, 59, 46 at 50 Hz) by LPF | XRoar 1.13's tables, which it says it measured; followed (M3). GIMETST1 on a real CoCo 3 counts VBORD at line 251 with LPF 3, which is 7 + 19 + 225 | High at 192 and 225 lines and 60 Hz, else Medium |
 | The GIME's register accesses fall at the start of their cycle, before its events and before its lines reach the CPU; EI edges are sampled there | XRoar's order of `tcc1014_mem_cycle` then `cpu_cycle`; the stand-in's trace diverged by a line of the timer until it was followed (M3, 2026-12-05) | Medium |
-| The six-bit colour on the RGB monitor: bits 5-3 the guns' high bits (R, G, B), bits 2-0 their low, at levels in the ratio 0, 1, 1.6, 2 | XRoar 1.13's coco3.c, its RGB palette, which cites measured peak-to-peak voltages of 0, 1, 1.6 and 2 V; followed (M4) with white at full. Not measured here | Medium |
+| The six-bit colour on the RGB monitor: bits 5-3 the guns' high bits (R, G, B), bits 2-0 their low, at 0, 0.29, 0.69 and 1 of the swing | Tandy's Service Manual: the bits from p. 17; the levels off the scan of waveforms 3 to 5 (pp. 64, 65) by eye, the three guns within 0.02 of each other, 2026-12-24. Until then they were 0, 0.5, 0.8 and 1, from XRoar 1.13's coco3.c, which cites 0, 1, 1.6 and 2 V as measured. The manual (p. 25) has black at 0.8 V and full at 2.0 V, so its levels are at 0.8, 1.14, 1.6 and 2.0 V, and XRoar's look like the same with black taken as 0. MAME and VCC have even thirds. What a CM-8 makes of the voltages was not looked at | High |
 | The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4); XRoar's source for it not checked | Medium |
 | A line's bytes are fetched at its HBORD point | XRoar renders the active area up to each register write and at HBORD; this core reads the whole line's at HBORD (M4), so a write to the picture's memory in mid-line is seen whole or not at all | Medium |
 | A write in mid-line shows in the picture a fixed distance before the point its cycle begins at, by XRoar's place for the active area, since the picture leaves the chip later than that: a palette register's 19 ticks before, the mode's at the first byte from 21 before, BRDR's 8 before | Luc Dion's GIMETORT 0.3 on a real CoCo 3, from a photograph of its RGB monitor posted online (whose machine is not known), 2026-12-21, flattened by the test's own red marks (1.5 of its pixels RMS): 30 edges of the palette and CPU speed bands are within a tick. BRDR's, outside the marks, is within 4; XRoar takes BRDR only at the VB point. The 512-wide modes' palette is the same 19, from GIMETST1's captures on a 1987 part (below) | High; BRDR Medium |
@@ -793,3 +845,11 @@ the host harness) before it becomes a constant:
 | A cartridge's /IRQ on the CART line reaches the GIME's EI0 as a level, latched as it falls and again by an IRQENR or FIRQENR write that enables EI0 while it is low, as well as PIA1 CB1's edge | XRoar 1.13's coco3.c (CART to CB1 and EI0) and the GIME's level-sensitive latch as XRoar has it (§7's interrupts row), followed (M14). NitrOS-9 3.3.0's Level 2 `sc6551` receives at 9600 baud only through EI0 on the host (`test_os9`, the path planted out, 2026-12-06). Not seen on a real CoCo 3 | Medium |
 | The Deluxe RS-232 Program Pak's 6551 at $FF68-$FF6B, the Speech/Sound Cartridge at $FF7D-$FF7E, the Orchestra-90's DACs at $FF7A (left) and $FF7B (right), the same on the CoCo 3 as the CoCo 1/2 | pico-coco's (CoCo §12.9-§12.11), from MAME's `coco_rs232.cpp`, `coco_ssc.cpp` and `coco_orch90.cpp`; the pak's own program and the Orchestra-90's run on Super Extended BASIC on the host (M14). Not tried on a real CoCo 3 | Medium |
 | NitrOS-9 3.3.0 refuses a driver loaded after boot with error 207 when the system map's top free slot is empty: IOMan links the modules' block there, and the driver's storage, taken from the top, lands on it | Read off the system DAT image and block map at each call on the host, 2026-12-06, against 3.3.0's `fsrqmem.asm` (its re-marking `IFEQ 1`) and `fallimg.asm`; attaching the pipe device first, its storage in that slot, avoids it. A property of the guest, not checked on a real CoCo 3 | Medium |
+| A composite monitor shows a palette register's bits 5-4 as an intensity and 3-0 as a hue: 0 a grey, 1-15 a sixteenth of a cycle apart, with a gap of two between 11 and 12, and $3F white | XRoar 1.13's coco3.c, which cites voltages and phases measured at the port; followed (M18), `test_composite_oracle`. The set that decodes them is XRoar's model, a matter of taste. Not compared with a photograph | Medium |
+| The composite signal is made whole inside the GIME, at pin 65; outside it are only two emitter followers (Q3, Q2) to the socket and the modulator. Bits 5-4 are the intensity and 3-0 the phase, and the colour reference is the 28.63636 MHz crystal over 8 | Tandy's Color Computer 3 Service Manual (26-3334), pp. 17, 36, 37, 96 and 103, read 2026-12-24. That a hue is a count of the crystal's half cycles, 16 to a colour cycle, is XRoar's inference from a scope, and fits | High |
+| Its levels: white 0.75 V over blank, sync 0.34 below, the colours of intensities 0-2 centred on 0.11, 0.29 and 0.45 V and swinging 0.50 V, the burst 0.26 V | The manual's waveform 1 (p. 64), measured off the scan by eye, 2026-12-24, to about 0.02 V. XRoar's figures, which the palette uses, agree on white, sync and the centres (0.085, 0.29, 0.46); its swings are larger, 0.58 and 0.38 for the burst, but it then divides by 1.414, which leaves its colours about a fifth paler than the photograph's. The palette has the photograph's swing. Intensity 3's colours are not in the photograph | Medium |
+| Which hue each phase is | Not in the manual but for greens at phase 2, which all agree on. XRoar's, MAME's and VCC's tables, compared 2026-12-24, have one order and differ by a tint: MAME's mostly 5 to 25 degrees from XRoar's, VCC's the same way. None says it was measured from a set. The manual's "medium magenta", $15, contradicts all three and the ROM's PALETTE CMP ($09) | Medium |
+| MOCH drops the burst and, in the GIME's modes, leaves each colour's intensity as a grey; BPI inverts the burst, which turns every hue by 180 degrees and swaps the artefact colours | XRoar 1.13's tcc1014.c and ntsc.c, read 2026-12-23 and followed (M18). That a set shows no artefacts without a burst is its colour killer's doing, and sets differed. Not seen on a real CoCo 3 | Medium |
+| F1 held through a reset swaps the artefact colours, by VMODE's BPI | The real ROM executed on the host, 2026-12-23: VMODE is $20 at BASIC's prompt with F1 held, $00 without. `test_boot` holds it | High |
+| Which phase a real CoCo 3 powers on in, blue for the right-hand pixel of an even pair or red, and that it is always the same one | Assumed (M18): blue is XRoar's default for an NTSC machine, KBRW. A real one, or software that names its colours, would settle it | Low |
+| PIA1's PB3, as an input, is low with an RGB monitor and high without | XRoar 1.13's coco3.c, followed (M18). No software here was seen to read it | Medium |

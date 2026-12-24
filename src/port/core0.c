@@ -157,6 +157,7 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
 void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu, coco3_gime_t gime) {
     m->cfg.gime = gime;   /* which coco3_power_on takes */
     coco3_reconfigure(m, ram_k, cpu);
+    m->composite = g_ui.set.composite != 0u;   /* the monitor plugged in */
     coco3_config_t cfg = m->cfg;
     carts_config(&g_boot.port, &cfg);
     coco3_set_port(m, &cfg);
@@ -188,6 +189,7 @@ static bool apply_ui(coco3_t *m, keymatrix_t *k) {
     g_view = (uint8_t)(st->view < PANEL_VIEWS ? st->view : PANEL_AVERAGE);
     keymatrix_set_layout(k, layout_named(st->layout));
     coco3_disk_sounds(m, st->disk_sounds);
+    m->composite = st->composite != 0u;
     if (g_ui.power) {
         g_ui.power = g_ui.reset = false;
         core0_power_on(m, st->ram_k, st->cpu, st->gime);

@@ -150,12 +150,12 @@ text. `%` represent a line is reverse text.
 | Arrows         < Keys >                | - L Analog, L Digital, Keys, R Digital, R Analog
 |                                        |
 | Video          < RGB >                 | - RGB, Composite
+| Artifacts      < Full >                | - None, Simple, Full (on Composite)
+| Phase          < Blue >                | - Blue, Red (on Composite)
 | 640px          < Average >             | - Average, Sub-pixel
 | Backlight      < 2 >                   | - 1 to 15	
 |                                        |
 | Volume         < 8 >                   | - 0 to 8
-|                                        |
-|                                        |
 |                                        |
 |                                        |
 |                                        |

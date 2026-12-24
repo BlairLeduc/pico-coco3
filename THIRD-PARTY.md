@@ -39,6 +39,18 @@ MC6847's and the MC6847T1's, as its owner chose there (2026-11-17), and
 confirmed by the owner here (2026-12-05). XRoar is Ciaran Anscomb's, Copyright
 2003-2026, under the GPL-3.0-or-later.
 
+## The composite monitor's colours — XRoar
+
+`src/core/composite.c` (`docs/design.md` §6 M18). Its artefact colours,
+`art2` and `art5`, are the tables of XRoar's 2-bit and 5-bit cross-colour
+renderers, `cmp_lut_2bit` and `cmp_lut_5bit` in `src/vo_render.c`, taken as
+pico-coco has them and written as RGB565. Its 64 colours are worked out by
+`tools/composite-palette.py` from the voltages XRoar's `src/coco3.c` records
+as measured at a CoCo 3's composite port, by that file's model of the hues. Only the data was taken; the code that
+uses it is this project's, held to XRoar's by `test_composite_oracle`,
+whose driver, `test/host/xroar_render.c`, repeats those voltages. XRoar is
+Ciaran Anscomb's, under the GPL-3.0-or-later, as this project is.
+
 ## PicoCalc LCD initialisation values — ClockworkPi
 
 `src/port/lcd.c`, copied from pico-coco (M5, `docs/design.md` §6), which had
@@ -105,7 +117,11 @@ through `test/host/xroar_cpu.c`, pico-coco's driver; and, with its
 HD6309; and its `src/tcc1014/tcc1014.c`, `src/tcc1014/font-gime.c`,
 `src/events.c` and `portalib/delegate.c` into `test_video_oracle` alone,
 through `test/host/xroar_gime.c`, which runs XRoar's GIME by itself as
-the picture's oracle (M4). Built headless in the gitignored `out/xroar`, the whole of
+the picture's oracle (M4). `test_composite_oracle` has the same and
+XRoar's renderer, `src/vo_render.c` with `ntsc.c`, `filter.c`,
+`colourspace.c`, `messenger.c`, `ui.c` and portalib's `xmalloc.c`,
+`intfuncs.c` and `slist.c`, through `test/host/xroar_render.c` (M18).
+Built headless in the gitignored `out/xroar`, the whole of
 XRoar runs beside `tools/trace/coco3-trace.c` for the trace diff
 (`tools/trace/trace-coco3.sh`, M2), as a separate program. XRoar is
 Ciaran Anscomb's, under the GPL-3.0-or-later.

@@ -26,11 +26,15 @@ typedef struct {
     unsigned lines;
     unsigned aa_x, aa_w;     /* the active area's tick and width          */
     uint8_t  px[XG_LINES][XG_LINE_TICKS];
+    uint8_t  burst[XG_LINES];   /* 0 none, 1 normal, 2 inverted            */
 } xg_field_t;
 
 /* A 1986 GIME, reset, over `ram` (512 KB). */
 void xg_open(const uint8_t *ram, bool y1987);
 void xg_close(void);
+
+/* The monitor a composite one, for which MOCH leaves greys. */
+void xg_set_composite(bool on);
 
 /* XRoar's character ROM, 128 characters of 12 rows. */
 const uint8_t *xg_font(void);

@@ -49,9 +49,9 @@ int main(void) {
     video_rgb(0x3F, &r, &g, &b);
     CHECK(r == 255 && g == 255 && b == 255, "white %u %u %u", r, g, b);
     video_rgb(0x20, &r, &g, &b);
-    CHECK(r == 204 && g == 0 && b == 0, "R1 %u %u %u", r, g, b);
+    CHECK(r == 176 && g == 0 && b == 0, "R1 %u %u %u", r, g, b);
     video_rgb(0x04, &r, &g, &b);
-    CHECK(r == 128 && g == 0 && b == 0, "R0 %u %u %u", r, g, b);
+    CHECK(r == 75 && g == 0 && b == 0, "R0 %u %u %u", r, g, b);
     video_rgb(0x12, &r, &g, &b);
     CHECK(r == 0 && g == 255 && b == 0, "G1 G0 %u %u %u", r, g, b);
     video_rgb(0x09, &r, &g, &b);

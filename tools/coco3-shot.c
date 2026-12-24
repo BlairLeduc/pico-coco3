@@ -2,7 +2,8 @@
  * §6 M4, D11).
  *
  *   coco3-shot [-fields N] [-type TEXT] [-card N] [-bin FILE] [-wide]
- *              [-ram 128|512|1024|2048] out.ppm
+ *              [-ram 128|512|1024|2048] [-composite] [-artifacts off|simple|full]
+ *              [-phase blue|red] out.ppm
  *
  * Boots a CoCo 3 on the owner's ROM (found as test/host/guest3.c finds
  * it), types TEXT ("\n" for ENTER) once BASIC says OK, loads FILE (a
@@ -11,7 +12,9 @@
  * show it: 320 pixels a line, each the average of two ticks of the pixel
  * clock (so a 256-wide mode sits at 1:1 inside its border and a 640-wide
  * one is averaged), one row a line from the end of the vertical sync, in
- * the RGB monitor's colours. -card draws a test card of the tool's own on
+ * the RGB monitor's colours, or with -composite as the panel shows a
+ * composite one's, its artefacts full unless said (composite.h), in the
+ * panel's RGB565. -card draws a test card of the tool's own on
  * a stand-in ROM instead, and needs no image:
  *
  *   1  320x225 graphics, 16 colours: the palette's bars over a ramp
@@ -26,6 +29,7 @@
 
 #include "bus.h"
 #include "guest3.h"
+#include "panel.h"
 #include "video.h"
 
 static guest3_t g;
@@ -184,11 +188,30 @@ static int load_bin(const char *path) {
 
 static bool wide;   /* -wide: a pixel a tick, not the panel's average */
 
+static bool composite, red;
+static unsigned artefacts = COMPOSITE_FULL;
+
 static int write_ppm(const char *path) {
     FILE *f = fopen(path, "wb");
     if (!f) { perror(path); return 1; }
     fprintf(f, "P6\n%u %u\n255\n", COCO3_VIDEO_WIDTH / (wide ? 1u : 2u), (unsigned)frame.lines);
     static uint8_t out[COCO3_VIDEO_WIDTH];
+    if (composite) {
+        static panel_t p;
+        static uint16_t row[COCO3_PANEL_W];
+        panel_init(&p);   /* its top row the frame's first line */
+        panel_set_video(&p, true, artefacts, red);
+        for (unsigned y = 0; y < frame.lines; y++) {
+            panel_row(&p, &frame, y, row);
+            for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
+                unsigned r = row[x] >> 11, gr = (row[x] >> 5) & 63u, b = row[x] & 31u;
+                uint8_t px[3] = { (uint8_t)(r << 3 | r >> 2), (uint8_t)(gr << 2 | gr >> 4),
+                                  (uint8_t)(b << 3 | b >> 2) };
+                fwrite(px, 1, 3, f);
+            }
+        }
+        return fclose(f) ? 1 : 0;
+    }
     for (unsigned y = 0; y < frame.lines; y++) {
         video_render(&frame.line[y], video_changes(&frame, &frame.line[y]), out);
         for (unsigned x = 0; wide && x < COCO3_VIDEO_WIDTH; x++) {
@@ -217,16 +240,27 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-card") && i + 1 < argc) card_n = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-bin") && i + 1 < argc) bin = argv[++i];
         else if (!strcmp(argv[i], "-wide")) wide = true;
+        else if (!strcmp(argv[i], "-composite")) composite = true;
+        else if (!strcmp(argv[i], "-artifacts") && i + 1 < argc) {
+            const char *how = argv[++i];
+            artefacts = !strcmp(how, "off") ? COMPOSITE_OFF
+                      : !strcmp(how, "simple") ? COMPOSITE_SIMPLE : COMPOSITE_FULL;
+        }
+        else if (!strcmp(argv[i], "-phase") && i + 1 < argc) red = !strcmp(argv[++i], "red");
         else if (!strcmp(argv[i], "-ram") && i + 1 < argc) ram_k = (unsigned)atoi(argv[++i]);
         else if (argv[i][0] != '-' && !out) out = argv[i];
         else {
-            fprintf(stderr, "usage: %s [-fields N] [-type TEXT] [-card N] [-bin FILE] [-wide] [-ram 128|512|1024|2048] out.ppm\n",
+            fprintf(stderr, "usage: %s [-fields N] [-type TEXT] [-card N] [-bin FILE] [-wide] [-ram 128|512|1024|2048] [-composite] [-artifacts off|simple|full] [-phase blue|red] out.ppm\n",
                     argv[0]);
             return 2;
         }
     }
     if (!out) {
         fprintf(stderr, "coco3-shot: no output file\n");
+        return 2;
+    }
+    if (composite && wide) {
+        fprintf(stderr, "coco3-shot: -composite is the panel's picture, not -wide's\n");
         return 2;
     }
     if (card_n) {

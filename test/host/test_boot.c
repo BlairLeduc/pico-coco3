@@ -58,6 +58,21 @@ static int authors(const uint8_t *rom, bool held, bool power) {
     return 0;
 }
 
+/* F1 held through a reset swaps the artefact colours: Super Extended
+ * BASIC sets VMODE's BPI, and the 32-column screen keeps it (design.md
+ * §7). */
+static int swap_colours(const uint8_t *rom, bool held) {
+    guest3_build(&g, 512, COCO3_CPU_6809, rom);
+    CHECK(guest3_boot(&g, 600), "BASIC before the reset button");
+    coco3_reset(&g.m);
+    if (held) keymatrix_native_event(&g.k, KEY_EV_PRESSED, PICOCALC_KEY_F1);
+    guest3_fields(&g, 60);
+    CHECK(guest3_find_row(&g.m, "OK", 0) >= 0, "BASIC after it");
+    CHECK((g.m.gime.reg[8] & 0x20u) == (held ? 0x20u : 0u), "F1 %s: VMODE $%02X",
+          held ? "held" : "up", g.m.gime.reg[8]);
+    return 0;
+}
+
 int main(void) {
     const char *dir;
     const uint8_t *rom = guest3_find_rom(&dir);
@@ -68,6 +83,7 @@ int main(void) {
     if (native_editing(rom)) return 1;
     for (int i = 0; i < 4; i++)
         if (authors(rom, i & 1, i & 2)) return 1;
+    if (swap_colours(rom, false) || swap_colours(rom, true)) return 1;
     if (boot_one(rom, 512, COCO3_CPU_6809)) return 1;
     if (boot_one(rom, 512, COCO3_CPU_6309)) return 1;
     TEST_DONE();
