@@ -113,6 +113,12 @@ int main(void) {
         strcpy(p, "/coco/tapes/X");
         CHECK(!dirlist_up(p, root, NULL, 0) && strcmp(p, "/coco/tapes/X") == 0,
               "outside the root: left alone");
+        /* The whole card's, as the SD Card page has it: its root is "". */
+        char left[COCO3_PATH_MAX];
+        p[0] = 0;
+        CHECK(dirlist_join(p, sizeof p, "", "coco") && !strcmp(p, "/coco"), "down from the card's root: %s", p);
+        CHECK(dirlist_up(p, "", left, sizeof left) && !p[0] && !strcmp(left, "coco"), "and up to it: %s", p);
+        CHECK(!dirlist_up(p, "", NULL, 0), "never above it");
     }
 
     /* ---- the folder a file is in -------------------------------------- */

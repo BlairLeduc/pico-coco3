@@ -48,16 +48,18 @@ card. Here, a folder on the PicoCalc's card takes the place of that card.
 
 1. Put the **SDC-DOS** ROM in `/coco/roms/`. Version 1.75 is tested.
 2. Copy the files you would put on the CoCo SDC's card to `/coco/sdc/`,
-   or to a folder inside it.
+   or to any other folder.
 3. In **Machine**, set the cartridge, or a Multi-Pak slot, to
-   **CoCo SDC**. Choose the folder under **SD Card**, then
-   **Apply and Hard Reset**.
+   **CoCo SDC**. Press Enter to reach its settings, then Enter on
+   **SD Card**. Open the folder, press Tab, and choose
+   **Use This Folder**.
+4. Choose **Apply and Hard Reset**.
 
 If the folder has a `STARTUP.CFG`, its disks are mounted at power-on.
-Otherwise mount one from BASIC with `DRIVE 0,"NAME"`. For a folder
-elsewhere on the card, set `sdc_dir` in `/coco/coco3.ini`. The CoCo SDC
-replaces the disk controller, and snapshots are not available with one
-fitted.
+Otherwise mount one from BASIC with `DRIVE 0,"NAME"`. DSK, JVC and SDF
+floppy images work, and so do hard disk images such as VHD files. The CoCo
+SDC replaces the disk controller, and snapshots are not available with one
+fitted. Its flash memory cannot be programmed.
 
 ## Controls
 

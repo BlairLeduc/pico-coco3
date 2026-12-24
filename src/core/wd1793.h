@@ -51,8 +51,15 @@
  * one-sided drive has no side select: either side of the latch is the
  * disk's first. Nothing is refused, as a real drive refuses nothing.
  *
- * Not modelled: CRC errors, which the images cannot carry; density, as
- * RS-DOS's disks are all MFM; READY, which the cartridge ties active, so
+ * The CoCo SDC's SDF images (sdf.h) say more of a track than a sector
+ * image can: where each sector is, in which density, and which CRCs are
+ * bad. The port gives their table with the track (wd_table), and the chip
+ * then goes by it, and by the latch's density (wd_density): a sector in
+ * the other is not found, one whose ID is bad is passed over, and bad
+ * data is read and said to be. Without a table there are no CRC errors,
+ * and density is not looked at, as RS-DOS's disks are all MFM.
+ *
+ * Not modelled: READY, which the cartridge ties active, so
  * a drive with no disk in it has no index pulses, and a command on it
  * runs until a Force Interrupt, as a real one does (CoCo §12.4).
  */
@@ -131,6 +138,9 @@ typedef struct {
     uint16_t len;           /* its length                           */
     uint16_t at;            /* where it starts in buf               */
     uint64_t k0;            /* the byte under the head when it began */
+    uint8_t  step;          /* raw bytes to a byte: 2 in FM, else 1 */
+    uint8_t  cur;           /* the sector, in sec                   */
+    bool     bad;           /* its CRC, or one passed over, was     */
     uint16_t crc;           /* write track's generator              */
     bool     crc_low;       /* write track: the CRC's second byte next */
 
@@ -140,6 +150,9 @@ typedef struct {
     uint8_t  buf_drive, buf_side, buf_cyl;
     mfm_sector_t sec[COCO3_DISK_SECTORS_MAX];
     uint8_t  nsec;
+    bool     table;         /* sec is an SDF image's (wd_table)     */
+    bool     given;         /* the port has given the next one      */
+    bool     fm;            /* the latch's density: single          */
     wd_req_t req;
 
     /* The last type I command's step pulses, for the drives' sound
@@ -171,6 +184,9 @@ void wd_run(wd1793_t *f, uint64_t now);
 /* The latch's drive and side, from now. */
 void wd_select(wd1793_t *f, unsigned drive, unsigned side, uint64_t now);
 
+/* The latch's density, from now: it matters to a track with a table. */
+void wd_density(wd1793_t *f, bool fm, uint64_t now);
+
 /* The request the chip is waiting on, or NULL. */
 static inline const wd_req_t *wd_request(const wd1793_t *f) {
     return (f->req.put || f->req.get) ? &f->req : NULL;
@@ -181,6 +197,11 @@ static inline const wd_req_t *wd_request(const wd1793_t *f) {
  * card failed it: a failed read is an unformatted track whose writes are
  * not kept, a failed write is lost. */
 void wd_served(wd1793_t *f, bool ok, uint64_t now);
+
+/* The sectors of the track the port has put in buf, as its image has
+ * them, before wd_served. When the track goes back, sec has them as they
+ * are by then. */
+void wd_table(wd1793_t *f, const mfm_sector_t *sec, unsigned n);
 
 /* A disk in a drive, or none. The port puts back a written track first
  * (wd_request); the track in hand is dropped if it was that drive's. */

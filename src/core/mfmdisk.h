@@ -37,7 +37,13 @@ typedef struct {
     uint16_t id;       /* the FE                                     */
     uint16_t data;     /* the FB or F8; MFM_NO_DATA if none follows   */
     uint8_t  c, h, r, n;
+    uint8_t  flags;    /* MFM_*: an SDF image's (sdf.h), else 0       */
 } mfm_sector_t;
+
+#define MFM_FM        0x01u   /* single density, each byte twice      */
+#define MFM_BAD_ID    0x02u   /* the ID's CRC                         */
+#define MFM_BAD_DATA  0x04u   /* the data's                           */
+#define MFM_DELETED   0x08u   /* a deleted data mark                  */
 
 #define MFM_NO_DATA 0xFFFFu
 

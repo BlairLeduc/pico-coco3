@@ -42,6 +42,7 @@
 #include "coco3.h"
 #include "config.h"
 #include "dirlist.h"
+#include "dskimg.h"
 #include "jvc.h"
 #include "settings.h"
 
@@ -121,13 +122,24 @@ unsigned dskio_boot(const settings_t *set);
 /* ---- the CoCo SDC's (sdcio.h, design.md §6 M16) -------------------------
  *
  * Its two drives are the first two here when what is mounted is a disk
- * image that fits. All core 1's, while the guest runs: the guest has a
- * command posted then, and its own disk controller at rest.
+ * image that fits, or the first tracks of a hard disk, whose other
+ * sectors stay on the card (dskio_sdc_hard). All core 1's, while the
+ * guest runs: the guest has a command posted then, and its own disk
+ * controller at rest.
+ *
+ * An image by the CoCo SDC's rules (dskimg_open_sdc) into its drive, as
+ * dskio_insert with no machine to tell.
  *
  * A logical sector (dskimg.h), and the file's bytes as they are: how many
- * were copied, 0 at the end. A sector past the end is false. */
-bool     dskio_lsn_read(unsigned drive, uint32_t lsn, bool one_side, uint8_t buf[256]);
-bool     dskio_lsn_write(unsigned drive, uint32_t lsn, bool one_side, const uint8_t buf[256]);
+ * were copied, 0 at the end. */
+const char *dskio_sdc_insert(unsigned drive, const char *path);
+bool     dskio_sdc_hard(unsigned drive);
+bool     dskio_sdc_sdf(unsigned drive);
+/* What the guest has written put back on the card, which must be mounted.
+ * False if it failed. */
+bool     dskio_sdc_flush(unsigned drive);
+lsn_t    dskio_lsn_read(unsigned drive, uint32_t lsn, bool one_side, uint8_t buf[256]);
+lsn_t    dskio_lsn_write(unsigned drive, uint32_t lsn, bool one_side, const uint8_t buf[256]);
 uint32_t dskio_image_size(unsigned drive);
 uint32_t dskio_image_read(unsigned drive, uint32_t at, uint8_t *to, uint32_t len);
 

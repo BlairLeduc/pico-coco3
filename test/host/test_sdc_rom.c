@@ -7,6 +7,10 @@
  *
  * With a path as its argument it leaves the demo's picture there, a PPM,
  * after argv[2] seconds of it (20).
+ *
+ * And by hand, with files of the host's as the card:
+ *   test_sdc_rom -card <picture> <seconds> <text typed, \n for Enter, \w to wait> <file>...
+ * RAM and the CPU by COCO3_RAM (512) and COCO3_CPU=6309.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +23,7 @@ static guest3_t g;
 #include "sdc_host.h"
 
 #include "panel.h"
+#include "sdf.h"
 #include "test_util.h"
 
 static const uint8_t *s_rom;
@@ -38,7 +43,9 @@ static const char *power_on(bool mpi) {
     r.img_found[CART_IMG_SDC] = r.img_found[CART_IMG_DISK] = true;
     strcpy(r.img_name[CART_IMG_SDC], "SDCDOS.ROM");
     strcpy(r.img_name[CART_IMG_DISK], "DISK11.ROM");
-    guest3_build(&g, 512, COCO3_CPU_6809, s_rom);
+    const char *ram = getenv("COCO3_RAM"), *cpu = getenv("COCO3_CPU");
+    guest3_build(&g, ram ? (unsigned)atoi(ram) : 512u,
+                 cpu && !strcmp(cpu, "6309") ? COCO3_CPU_6309 : COCO3_CPU_6809, s_rom);
     g.after_field = turn;
     settings_default(&g_ui.set);
     if (mpi) {
@@ -97,7 +104,23 @@ static int test_dos(const uint8_t *disk) {
     SEES("its directory", "ANSWER   BAS");
     guest3_type(&g, "CLS\rRUN\"ANSWER\"\r");
     SEES("the program", "42");
-    guest3_type(&g, "CLS\rDRIVE 1,\"GAMES/NEWONE\",NEW\rCOPY\"ANSWER/BAS\"TO\"ANSWER/BAS:1\"\r");
+    /* An SDF, made and formatted: by the WD1793, as SDC-DOS asks which
+     * drives have one. */
+    guest3_type(&g, "CLS\rDRIVE 1,\"GAMES/MADE.SDF\",NEW++\rDSKINI1\r");
+    for (int i = 0; i < 60 && row_with("GRANULES") < 0; i++) guest3_fields(&g, 60);
+    SEES("formatted", "68 GRANULES AVAILABLE");
+    guest3_type(&g, "CLS\rCOPY\"ANSWER/BAS:0\"TO\"ANSWER/BAS:1\"\r");
+    guest3_fields(&g, 600);
+    guest3_type(&g, "RUN\"ANSWER/BAS:1\"\r");
+    SEES("run from it", "42");
+    guest3_type(&g, "DRIVE 1,UNLOAD\r");
+    guest3_fields(&g, 120);
+    size_t sn;
+    uint8_t *sf = card_sim_read("/coco/sdc/GAMES/MADE.SDF", &sn);
+    CHECK(sf && sn == sdf_size(40, 2) && sf[SDF_HEAD] == 18 && sf[SDF_HEAD + 68 * SDF_TRACK] == 18 &&
+          sf[SDF_HEAD + 70 * SDF_TRACK] == 0, "35 tracks of its first side, on the card");
+    free(sf);
+    guest3_type(&g, "CLS\rDRIVE 1,\"GAMES/NEWONE\",NEW\rCOPY\"ANSWER/BAS:0\"TO\"ANSWER/BAS:1\"\r");
     guest3_fields(&g, 300);
     guest3_type(&g, "DIR1\r");
     SEES("a new disk", "ANSWER   BAS");
@@ -169,6 +192,38 @@ static int test_demo(const char *picture, int seconds) {
     return 0;
 }
 
+static int by_hand(const char *picture, int seconds, const char *typed, char **file, int n) {
+    CHECK(card_sim_mkdir("/coco/sdc"), "its folder");
+    for (int i = 0; i < n; i++) {
+        char to[300];
+        const char *b = strrchr(file[i], '/');
+        snprintf(to, sizeof to, "/coco/sdc/%s", b ? b + 1 : file[i]);
+        CHECK(card_sim_copy(file[i], to), "%s", file[i]);
+    }
+    CHECK(!power_on(false) && guest3_boot(&g, 600), "no OK");
+    char text[512];
+    size_t k = 0;
+    for (const char *t = typed; *t && k + 1 < sizeof text; t++) {
+        if (t[0] == '\\' && t[1] == 'w') {   /* ten seconds, for what was typed */
+            text[k] = 0;
+            guest3_type(&g, text);
+            guest3_fields(&g, 600);
+            k = 0, t++;
+        } else if (t[0] == '\\' && t[1] == 'n') {
+            text[k++] = '\r', t++;
+        } else {
+            text[k++] = *t;
+        }
+    }
+    text[k] = 0;
+    guest3_type(&g, text);
+    guest3_fields(&g, 60 * seconds);
+    screen();
+    fprintf(stderr, "PC %04X, %u commands, %u failed\n", g.m.cpu.pc, (unsigned)sdcio_commands(),
+            (unsigned)sdcio_failures());
+    return shot(picture);
+}
+
 int main(int argc, char **argv) {
     (void)s_resp, (void)sdc_do, (void)sdc_say;
     const char *dir;
@@ -182,6 +237,8 @@ int main(int argc, char **argv) {
         !card_sim_write("/coco/roms/SDCDOS.ROM", sdc, 16384) ||
         !card_sim_write("/coco/roms/DISK11.ROM", disk, COCO3_DISK_ROM_SIZE))
         return 1;
+    if (argc > 5 && !strcmp(argv[1], "-card"))
+        return by_hand(argv[2], atoi(argv[3]), argv[4], argv + 5, argc - 5);
     if (argc < 2 && test_dos(disk)) return 1;
     if (test_demo(argc > 1 ? argv[1] : NULL, argc > 2 ? atoi(argv[2]) : 20)) return 1;
     TEST_DONE();

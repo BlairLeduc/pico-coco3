@@ -61,6 +61,9 @@ struct cart_s;
 #define SDC_IN_USE     0x20u   /* in the other drive; a folder not empty */
 #define SDC_PROTECTED  0x40u
 #define SDC_FAILED     0x80u
+/* A sector's: a deleted data mark, and a bad CRC, the data given. */
+#define SDC_DELETED    0x20u
+#define SDC_BAD_DATA   (SDC_FAILED | SDC_MISC)
 
 #define SDC_LATCH      0x43u   /* $FF40's command mode                   */
 #define SDC_DRIVES     2u

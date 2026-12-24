@@ -22,6 +22,7 @@
 #include "sd.h"
 #include "sdc.h"
 #include "sdcname.h"
+#include "sdf.h"
 #include "storage.h"
 
 /* The firmware's version, in BCD: the last the User Guide's history has,
@@ -48,7 +49,9 @@ static volatile uint32_t s_commands, s_failures, s_blocks, s_longest;
 
 /* ---- its card ------------------------------------------------------------- */
 
-enum { DRV_EMPTY, DRV_IMAGE, DRV_FILE };
+/* An image is held whole by dskio.c; a file is on the card alone, and out
+ * of the WD1793's reach; a hard disk is both, its first sectors held. */
+enum { DRV_EMPTY, DRV_IMAGE, DRV_FILE, DRV_HARD };
 
 /* Paths are from the card's root, the folder, as sdcname.h's. */
 static struct {
@@ -62,6 +65,10 @@ static char    s_cwd[COCO3_PATH_MAX];
 
 /* The one file held open, and whose; good for one mount of the volume. */
 static FIL      s_f;
+/* Its clusters' map, so that a hard disk's far sectors are not found by
+ * walking the FAT to them: room for 31 fragments, and without it if there
+ * are more. */
+static DWORD    s_map[64];
 static int      s_open = -1;
 static unsigned s_gen;
 
@@ -232,7 +239,7 @@ static bool mounted(const char *rel, int but) {
  * and it keeps its disk (dskio_insert). */
 static bool eject(unsigned d) {
     if (s_open == (int)d) file_close();
-    if (s_drv[d].kind == DRV_IMAGE) {
+    if (s_drv[d].kind == DRV_IMAGE || s_drv[d].kind == DRV_HARD) {
         (void)dskio_insert(NULL, d, "");
         if (dskio_inserted(d)[0]) return false;
         /* dskio.c may have used the volume, but leaves it mounted. */
@@ -249,10 +256,11 @@ static uint8_t put_in(unsigned d, bool raw) {
     uint8_t kind = DRV_FILE;
     uint32_t size = (uint32_t)s_fi.fsize, head = 0;
     bool protect = (s_fi.fattrib & AM_RDO) != 0;
-    if (!raw && size <= DSKIMG_MAX) {
-        const char *why = dskio_insert(NULL, d, s_full);
+    if (!raw) {
+        const char *why = dskio_sdc_insert(d, s_full);
         if (!why) {
-            kind = DRV_IMAGE;
+            kind = dskio_sdc_hard(d) ? DRV_HARD : DRV_IMAGE;
+            protect = dskio_protected(d);
         } else {
             log_core1("  sdc          : drive %u: %s: %s\n", d, s_full, why);
             /* Of another shape than a floppy's here, but still sectors,
@@ -263,11 +271,9 @@ static uint8_t put_in(unsigned d, bool raw) {
             if (r != FR_OK) return failure(r);
             (void)card(f_read(&s_f, magic, sizeof magic, &got));
             (void)f_close(&s_f);
-            if (size % 256u || !memcmp(magic, "SDF1", 4)) return SDC_FAILED;
+            head = size % 256u;
+            if (sdf_is(magic) || (head && (head > JVC_HEADER_MAX || size <= DSKIMG_MAX))) return SDC_FAILED;
         }
-    } else if (!raw) {
-        head = size % 256u;
-        if (head > JVC_HEADER_MAX) return SDC_FAILED;
     }
     s_drv[d].kind = kind;
     s_drv[d].raw = raw;
@@ -275,7 +281,7 @@ static uint8_t put_in(unsigned d, bool raw) {
     s_drv[d].head = head;
     strcpy(s_drv[d].rel, s_rel);
     log_core1("  sdc          : drive %u: %s, %lu bytes%s%s\n", d, s_full, (unsigned long)size,
-              kind == DRV_IMAGE ? "" : raw ? ", raw" : ", on the card", protect ? ", protected" : "");
+              kind == DRV_IMAGE ? "" : kind == DRV_HARD ? ", a hard disk" : raw ? ", raw" : ", on the card", protect ? ", protected" : "");
     return 0;
 }
 
@@ -304,7 +310,8 @@ static uint8_t put_in_set(unsigned d, const char *folder, unsigned want, unsigne
         uint8_t name[11];
         if ((s_fi.fattrib & AM_DIR) || !shown(name)) continue;
         if (ext ? memcmp(name + 8, ext, 3) != 0
-                : memcmp(name + 8, "DSK", 3) != 0 && memcmp(name + 8, "JVC", 3) != 0) continue;
+                : memcmp(name + 8, "DSK", 3) != 0 && memcmp(name + 8, "JVC", 3) != 0 &&
+                  memcmp(name + 8, "SDF", 3) != 0) continue;
         unsigned n = set_number(name);
         if (!n || (want && n != want)) continue;
         /* Above `after` before any other, and then the lowest. */
@@ -344,8 +351,8 @@ static uint8_t next_in_set(unsigned d, unsigned want) {
 }
 
 /* N: and n:. An image that is there is mounted as it is; a new one's
- * sectors are $FF, which Disk BASIC reads as an empty disk. An SDF image
- * is one that names its sides, p[1]: SDC-DOS 1.75's NEW gives a DSK's
+ * sectors are $FF, which Disk BASIC reads as an empty disk. An SDF, with
+ * no sector until it is formatted, is one that names its sides, p[1]: SDC-DOS 1.75's NEW gives a DSK's
  * tracks, 40, and no sides, where the guide has 0 for 35 (design.md
  * §7). */
 static uint8_t mount_new(unsigned d, const char *path, bool raw, const uint8_t p[3]) {
@@ -353,14 +360,17 @@ static uint8_t mount_new(unsigned d, const char *path, bool raw, const uint8_t p
     if (st) return st;
     st = look(s_rel);
     if (st == (SDC_FAILED | SDC_NOT_FOUND)) {
-        if (!raw && (p[1] || p[0] > COCO3_DISK_TRACKS_MAX)) return SDC_FAILED;   /* an SDF image */
+        bool sdf = !raw && p[1];
+        if (!raw && (p[0] > COCO3_DISK_TRACKS_MAX || p[1] > 2u || (sdf && !p[0]))) return SDC_FAILED;
+        uint32_t size = raw ? 0u : sdf ? sdf_size(p[0], p[1]) : (p[0] ? p[0] : NEW_TRACKS) * TRACK_BYTES;
         file_close();
         FRESULT r = card(f_open(&s_f, s_full, FA_WRITE | FA_CREATE_NEW));
         if (r != FR_OK) return failure(r);
         uint8_t *piece = dskio_piece();
         memset(piece, 0xFF, DSKIO_PIECE);
-        for (uint32_t left = raw ? 0u : (p[0] ? p[0] : NEW_TRACKS) * TRACK_BYTES; r == FR_OK && left;) {
+        for (uint32_t left = size; r == FR_OK && left;) {
             UINT n = left < DSKIO_PIECE ? (UINT)left : (UINT)DSKIO_PIECE, put = 0;
+            if (sdf) sdf_blank(piece, size - left, n, p[0], p[1]);
             r = card(f_write(&s_f, piece, n, &put));
             if (r == FR_OK && put != n) r = FR_DISK_ERR;   /* the card is full */
             left -= n;
@@ -386,13 +396,33 @@ static uint8_t file_open(unsigned d) {
     FRESULT r = card(f_open(&s_f, s_full, s_drv[d].protect ? FA_READ : FA_READ | FA_WRITE));
     if (r != FR_OK) return failure(r);
     s_open = (int)d;
+    /* Not for a raw file, which may grow, as one with a map cannot. */
+    if (!s_drv[d].raw) {
+        s_f.cltbl = s_map;
+        s_map[0] = sizeof s_map / sizeof s_map[0];
+        if (f_lseek(&s_f, CREATE_LINKMAP) != FR_OK) s_f.cltbl = NULL;
+    }
     return 0;
+}
+
+/* A sector of an image's as the status has it (the guide's chapter 7). */
+static uint8_t sector_status(lsn_t st) {
+    switch (st) {
+    case LSN_OK:       return 0;
+    case LSN_DELETED:  return SDC_DELETED;
+    case LSN_BAD_DATA: return SDC_BAD_DATA;
+    default:           return SDC_FAILED | SDC_NOT_FOUND;
+    }
+}
+
+/* Whether dskio.c has the sector. */
+static bool held(unsigned d, uint32_t lsn) {
+    return s_drv[d].kind == DRV_IMAGE || (s_drv[d].kind == DRV_HARD && lsn < DSKIMG_HARD_SECTORS);
 }
 
 static uint8_t lsn_read(unsigned d, uint32_t lsn, bool one_side, uint8_t *buf) {
     if (s_drv[d].kind == DRV_EMPTY) return SDC_FAILED | SDC_NOT_FOUND;
-    if (s_drv[d].kind == DRV_IMAGE)
-        return dskio_lsn_read(d, lsn, one_side, buf) ? 0 : SDC_FAILED | SDC_NOT_FOUND;
+    if (held(d, lsn)) return sector_status(dskio_lsn_read(d, lsn, one_side, buf));
     uint8_t st = file_open(d);
     if (st) return st;
     uint64_t at = (uint64_t)lsn * 256u + s_drv[d].head;
@@ -408,8 +438,7 @@ static uint8_t lsn_read(unsigned d, uint32_t lsn, bool one_side, uint8_t *buf) {
 static uint8_t lsn_write(unsigned d, uint32_t lsn, bool one_side, const uint8_t *buf) {
     if (s_drv[d].kind == DRV_EMPTY) return SDC_FAILED | SDC_NOT_FOUND;
     if (s_drv[d].protect) return SDC_FAILED | SDC_PROTECTED;
-    if (s_drv[d].kind == DRV_IMAGE)
-        return dskio_lsn_write(d, lsn, one_side, buf) ? 0 : SDC_FAILED | SDC_NOT_FOUND;
+    if (held(d, lsn)) return sector_status(dskio_lsn_write(d, lsn, one_side, buf));
     uint8_t st = file_open(d);
     if (st) return st;
     uint64_t at = (uint64_t)lsn * 256u + s_drv[d].head, size = f_size(&s_f);
@@ -609,12 +638,13 @@ static uint8_t query(unsigned d, const uint8_t p[3], uint8_t *buf, sdc_reply_t *
         if ((st = look(s_rel)) != 0) return st;
         if (s_drv[d].kind == DRV_IMAGE) s_fi.fsize = dskio_image_size(d);
         entry(buf);
+        if (dskio_sdc_sdf(d)) buf[11] |= 0x04u;
         r->len = 256u;
         return 0;
     case 'Q': {
         if (s_drv[d].kind == DRV_EMPTY) return SDC_FAILED;
         uint32_t size = dskio_image_size(d);
-        if (s_drv[d].kind == DRV_FILE) {
+        if (s_drv[d].kind != DRV_IMAGE) {
             if ((st = file_open(d)) != 0) return st;
             size = (uint32_t)f_size(&s_f);
         }
@@ -640,6 +670,13 @@ static uint8_t query(unsigned d, const uint8_t p[3], uint8_t *buf, sdc_reply_t *
     case 'V':
         r->resp[1] = (uint8_t)(SDCIO_VERSION >> 8);
         r->resp[2] = (uint8_t)SDCIO_VERSION;
+        return 0;
+    case 'e':
+        /* Not in the guide: SDC-DOS 1.75 asks it before it uses a drive,
+         * and goes to the WD1793, not to the sectors' commands, for one
+         * whose bit is set, an SDF's (design.md §7). */
+        for (unsigned i = 0; i < SDC_DRIVES; i++)
+            if (dskio_sdc_sdf(i)) r->resp[2] |= (uint8_t)(1u << i);
         return 0;
     case 'g':   /* the global flags: none that this has */
         return 0;
@@ -668,7 +705,8 @@ static uint8_t carry_out(const sdc_req_t *q, sdc_t *s, uint8_t *buf, sdc_reply_t
     case 0x00u: return power_on(s->block);
     case 0x80u:
         st = lsn_read(d, lsn, one_side, buf);
-        if (!st) r->len = 256u;
+        /* One with a bad CRC is given all the same. */
+        if (!(st & SDC_FAILED) || st == SDC_BAD_DATA) r->len = 256u;
         return st;
     case 0xA0u: return lsn_write(d, lsn, one_side, s->block);
     case 0xC0u: return query(d, q->p, buf, r);
@@ -681,7 +719,7 @@ static uint8_t carry_out(const sdc_req_t *q, sdc_t *s, uint8_t *buf, sdc_reply_t
 static void drives_say(sdc_reply_t *r, uint8_t changed) {
     r->changed = changed;
     for (unsigned d = 0; d < SDC_DRIVES; d++) {
-        if (s_drv[d].kind == DRV_IMAGE) r->loaded |= (uint8_t)(1u << d);
+        if (s_drv[d].kind == DRV_IMAGE || s_drv[d].kind == DRV_HARD) r->loaded |= (uint8_t)(1u << d);
         if (s_drv[d].protect) r->protect |= (uint8_t)(1u << d);
     }
 }
@@ -703,7 +741,6 @@ static void command(sdc_t *s, const sdc_req_t *q) {
         r.status = carry_out(q, s, buf, &r);
         if (!r.status || !again(q, s)) break;
     }
-    if (r.status & SDC_FAILED) r.len = 0;
     if (r.len) memcpy(sdc_io_data(s, 0), buf, r.len);
     /* A sector written under the WD1793 is a changed disk to it: the
      * track it holds is out of date. */
@@ -735,6 +772,12 @@ static void stream(sdc_t *s, const sdc_req_t *q) {
         s_k = 0;
         s_at = (uint32_t)q->p[0] << 16 | (uint32_t)q->p[1] << 8 | q->p[2];
         s_commands++;
+        /* A hard disk streams from the card, so what dskio.c holds goes
+         * there first, and s_f has none of it from before. */
+        if (s_drv[d].kind == DRV_HARD) {
+            file_close();
+            if (ready()) (void)dskio_sdc_flush(d);
+        }
         log_core1("  sdc          : drive %u streams from block %lu\n", d, (unsigned long)s_at);
     }
     if (sdc_io_stopped(s)) {

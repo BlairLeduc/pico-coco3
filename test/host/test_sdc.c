@@ -18,6 +18,17 @@
  *     again; the last block not filled out; the next of a set the lowest;
  *     a raw file not synced; the settings' disks not put back
  *   - cart.c: the bank kept through RESET; snapshot.c: a state saved
+ * and of M17's, the same day:
+ *   - sdc.c: a parameter that does not read back; a deleted sector not
+ *     said to be while its bytes are taken; rsdos.c: the density not told
+ *   - dskio.c: a hard disk not known for one; an SDF's own protection; its
+ *     table not given to the WD1793; dskimg.c: a write by number unmarked
+ *   - sdcio.c: a hard disk's near sectors from the card, or its far ones
+ *     not, or it grown, not put in the WD1793's drive, or not put back; a
+ *     stream begun without what is held; its count of sectors; `e`'s mask;
+ *     an SDF's attribute, twice; one left out of a set, or cut short and
+ *     taken; a sector with a bad CRC withheld; a raw file with a map
+ * One made no difference: the file closed before a hard disk's stream.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -165,6 +176,12 @@ static int test_registers(void) {
     CHECK(bus_read(&s_m, 0xFF49) == 0x5A && bus_read(&s_m, 0xFF4A) == 7, "the WD1793 not back: %02X %02X",
           bus_read(&s_m, 0xFF49), bus_read(&s_m, 0xFF4A));
 
+    /* A parameter reads back, not the last answer: SDC-DOS adds in them. */
+    bus_write(&s_m, 0xFF40, SDC_LATCH);
+    for (unsigned i = 0; i < 3; i++) bus_write(&s_m, (uint16_t)(0xFF49 + i), (uint8_t)(0x81 + i));
+    CHECK(bus_read(&s_m, 0xFF49) == 0x81 && bus_read(&s_m, 0xFF4A) == 0x82 && bus_read(&s_m, 0xFF4B) == 0x83,
+          "a parameter does not read back: %02X", bus_read(&s_m, 0xFF4B));
+
     CHECK(sdc_do(0xC0, 'z', 0, NULL, NULL) & SDC_FAILED, "no such query");
     CHECK(sdc_do(0x70, 0, 0, NULL, NULL) & SDC_FAILED, "no such command");
     CHECK(sdc_do(0xD0, 0, 0, NULL, NULL) == 0, "an abort with nothing to stop");
@@ -212,8 +229,8 @@ static bool sector_is(const uint8_t *b, uint32_t n, uint8_t mark) {
 }
 
 /* The WD1793's read of a sector, by the bus and with HALT unused. */
-static bool fdc_read(unsigned drive, unsigned track, unsigned sector, uint8_t out[256]) {
-    bus_write(&s_m, 0xFF40, (uint8_t)(0x28u | (1u << drive)));
+static bool fdc_read_in(uint8_t latch, unsigned drive, unsigned track, unsigned sector, uint8_t out[256]) {
+    bus_write(&s_m, 0xFF40, (uint8_t)(latch | (1u << drive)));
     bus_write(&s_m, 0xFF4B, (uint8_t)track);
     bus_write(&s_m, 0xFF48, 0x17);
     for (int i = 0; i < 400 && (bus_read(&s_m, 0xFF48) & 1u); i++) {
@@ -233,6 +250,10 @@ static bool fdc_read(unsigned drive, unsigned track, unsigned sector, uint8_t ou
     bus_write(&s_m, 0xFF48, 0xD0);
     bus_write(&s_m, 0xFF40, 0);
     return n == 256u;
+}
+
+static bool fdc_read(unsigned drive, unsigned track, unsigned sector, uint8_t out[256]) {
+    return fdc_read_in(0x28, drive, track, sector, out);
 }
 
 static int test_disks(void) {
@@ -394,7 +415,174 @@ static int test_files(void) {
           "an old one written over");
     CHECK(sdc_say(0xE1, 40, 0, "N:FORTY.DSK") == 0 && sdc_do(0x81, 0, 719, NULL, b) == 0 &&
           sdc_do(0x81, 0, 720, NULL, b) != 0, "40 tracks, as SDC-DOS asks");
-    CHECK(sdc_say(0xE1, 35, 0x0100, "N:NEW.SDF") == SDC_FAILED, "an SDF");
+    CHECK(sdc_say(0xE1, 35, 0x0300, "N:NEW.SDF") == SDC_FAILED &&
+          sdc_say(0xE1, 0, 0x0100, "N:NEW.SDF") == SDC_FAILED &&
+          !card_sim_read("/coco/sdc/NEW.SDF", &n), "three sides, or no tracks");
+    return 0;
+}
+
+/* ---- SDF images (design.md §6 M17) -------------------------------------------- */
+
+/* A track of 18 sectors from the WD1793, each filled with v. */
+static bool fdc_format(unsigned drive, uint8_t v) {
+    static uint8_t t[7000];
+    unsigned p = 0;
+    memset(t, 0x4E, sizeof t);
+    p = 16;
+    for (unsigned i = 1; i <= 18; i++) {
+        static const uint8_t mark[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0xF5, 0xF5, 0xF5 };
+        memcpy(t + p, mark, sizeof mark), p += sizeof mark;
+        const uint8_t id[] = { 0xFE, 0, 0, (uint8_t)i, 1, 0xF7 };
+        memcpy(t + p, id, sizeof id), p += sizeof id + 22u;
+        memset(t + p, 0, 4), p += 4;
+        memcpy(t + p, mark, sizeof mark), p += sizeof mark;
+        t[p++] = 0xFB;
+        memset(t + p, v, 256), p += 256;
+        t[p++] = 0xF7, p += 24;
+    }
+    bus_write(&s_m, 0xFF40, (uint8_t)(0x28u | (1u << drive)));
+    bus_write(&s_m, 0xFF48, 0x03);
+    for (int i = 0; i < 400 && (bus_read(&s_m, 0xFF48) & 1u); i++) core1_turn(), s_m.cpu.cycles += 5000;
+    bus_write(&s_m, 0xFF48, 0xF4);
+    unsigned n = 0;
+    uint8_t st = 1;
+    for (int i = 0; i < 400000 && (st & 1u); i++) {
+        st = bus_read(&s_m, 0xFF48);
+        if ((st & 2u) && n < sizeof t) bus_write(&s_m, 0xFF4B, t[n++]);
+        if (coco3_disk_request(&s_m)) core1_turn();
+        s_m.cpu.cycles += 20;
+    }
+    bus_write(&s_m, 0xFF40, 0);
+    return n >= 6200u && !(st & 0x44u);
+}
+
+static int test_sdf(void) {
+    if (new_card()) return 1;
+    fit(false);
+    uint8_t b[256], w[256];
+    size_t n;
+    CHECK(sdc_do(0xC0, 'e', 0, NULL, NULL) == 0 && s_resp[2] == 0, "a mask of none: %02X", s_resp[2]);
+    CHECK(sdc_say(0xE1, 40, 0x0200, "N:GAMES/NEW.SDF") == 0, "made");
+    CHECK(sdc_do(0xC0, 'e', 0, NULL, NULL) == 0 && s_resp[2] == 2, "the mask: %02X", s_resp[2]);
+    CHECK(sdc_do(0xC1, 'I', 0, NULL, b) == 0 && b[11] == 4, "its attributes: %02X", b[11]);
+    CHECK(sdc_say(0xE0, 0, 0, "L:GAMES/*.SDF") == 0 && sdc_do(0xC0, '>', 0, NULL, b) == 0 && b[11] == 4,
+          "in a listing: %02X", b[11]);
+    CHECK(sdc_do(0x81, 0, 3, NULL, b) == (SDC_FAILED | SDC_NOT_FOUND), "a sector before it is formatted");
+    CHECK(fdc_format(1, 0x5E), "formatted");
+    CHECK(sdc_do(0x81, 0, 3, NULL, b) == 0 && b[0] == 0x5E && b[255] == 0x5E, "sector 3: %02X", b[0]);
+    CHECK(sdc_do(0x81, 0, 18, NULL, b) == (SDC_FAILED | SDC_NOT_FOUND), "the second side");
+    memset(w, 0x77, sizeof w);
+    CHECK(sdc_do(0xA1, 0, 3, w, NULL) == 0 && fdc_read(1, 0, 4, b) && !memcmp(b, w, 256), "seen by the WD1793");
+    CHECK(sdc_say(0xE1, 0, 0, "M:") == 0 && sdc_do(0xC0, 'e', 0, NULL, NULL) == 0 && s_resp[2] == 0, "ejected");
+    uint8_t *f = card_sim_read("/coco/sdc/GAMES/NEW.SDF", &n);
+    CHECK(f && n == 512u + 80u * 6656u && !memcmp(f, "SDF1\x28\x02\0", 7) && f[512] == 18, "on the card");
+    if (!f) return 1;
+
+    /* A bad CRC and a deleted mark: the guide's status, and the bytes. */
+    uint8_t *e = f + 512 + 8 + 8 * 5;
+    f[512 + ((e[2] | e[3] << 8) & 0x3FFF) + 9] ^= 1;
+    e[3] |= 0x80;
+    e[8 + 3] |= 0x40;
+    CHECK(card_sim_write("/coco/sdc/GAMES/ODD.SDF", f, n), "ODD");
+    CHECK(sdc_say(0xE1, 0, 0, "M:GAMES/ODD.SDF") == 0, "mounted");
+    memset(b, 0, sizeof b);
+    CHECK(sdc_do(0x81, 0, 5, NULL, b) == SDC_BAD_DATA && b[0] == 0x5E && b[9] == 0x5F, "bad: %02X", b[9]);
+    CHECK(sdc_do(0x81, 0, 6, NULL, b) == SDC_DELETED && b[0] == 0x5E, "deleted");
+    /* Said while the bytes are still to be taken. */
+    bus_write(&s_m, 0xFF40, SDC_LATCH);
+    for (unsigned i = 0; i < 3; i++) bus_write(&s_m, (uint16_t)(0xFF49 + i), i == 2 ? 6 : 0);
+    bus_write(&s_m, 0xFF48, 0x81);
+    CHECK(sdc_wait(SDC_READY) == (SDC_BUSY | SDC_READY | SDC_DELETED), "deleted, before its bytes");
+    bus_write(&s_m, 0xFF40, 0);
+    CHECK(sdc_do(0xA1, 0, 5, w, NULL) == 0 && sdc_do(0x81, 0, 5, NULL, b) == 0, "mended");
+    CHECK(sdc_say(0xE1, 0, 0, "M:") == 0 && sdc_say(0xE1, 0, 0, "M:GAMES/ODD.SDF") == 0 &&
+          sdc_do(0x81, 0, 5, NULL, b) == 0 && !memcmp(b, w, 256), "mended on the card: %02X", b[0]);
+    /* The latch's density: a double-density sector is not there in single. */
+    CHECK(fdc_read(1, 0, 6, b) && !fdc_read_in(0x08, 1, 0, 6, b), "the density is not the latch's");
+
+    /* Read-only by its header; and one that is not whole. */
+    f[6] = 1;
+    CHECK(card_sim_write("/coco/sdc/GAMES/LOCK.SDF", f, n), "LOCK");
+    CHECK(sdc_say(0xE1, 0, 0, "M:GAMES/LOCK.SDF") == 0, "mounted");
+    CHECK(sdc_do(0xA1, 0, 3, w, NULL) == (SDC_FAILED | SDC_PROTECTED), "written though read-only");
+    CHECK(card_sim_write("/coco/sdc/GAMES/CUT.SDF", f, n - 512u), "CUT");
+    free(f);
+    CHECK(sdc_say(0xE1, 0, 0, "M:GAMES/CUT.SDF") == SDC_FAILED, "one cut short");
+
+    /* In a set. */
+    CHECK(sdc_say(0xE1, 35, 0x0100, "N:EMPTY/GAME1.SDF") == 0 &&
+          sdc_say(0xE1, 35, 0x0100, "N:EMPTY/GAME2.SDF") == 0, "two");
+    CHECK(sdc_say(0xE1, 0, 0, "M:EMPTY") == 0 && sdc_do(0xC1, '+', 0, NULL, NULL) == 0 &&
+          sdc_do(0xC1, 'I', 0, NULL, b) == 0 && !memcmp(b, "GAME2   SDF", 11), "a set: %.11s", (char *)b);
+    return 0;
+}
+
+/* ---- hard disks ---------------------------------------------------------------- */
+
+static unsigned block(uint8_t out[512], bool bytes);
+static void stream_from(uint8_t code, uint32_t at);
+
+static int test_hard(void) {
+    if (new_card()) return 1;
+    enum { SECTORS = 70000 };   /* past 65,535: three bytes of a number */
+    uint8_t *img = malloc(SECTORS * 256u), b[512], w[256];
+    CHECK(img != NULL, "memory");
+    if (!img) return 1;
+    fill(img, SECTORS, 0);
+    CHECK(card_sim_write("/coco/sdc/HARD.VHD", img, SECTORS * 256u), "HARD");
+    fit(false);
+    CHECK(sdc_say(0xE0, 0, 0, "M:HARD.VHD") == 0, "mounted");
+    CHECK(sdc_do(0xC0, 'Q', 0, NULL, NULL) == 0 && s_resp[0] == 1 && s_resp[1] == 0x11 && s_resp[2] == 0x70,
+          "70,000 sectors: %02X%02X%02X", s_resp[0], s_resp[1], s_resp[2]);
+    CHECK(sdc_do(0xC0, 'I', 0, NULL, b) == 0 && b[28] == 0 && b[29] == 0x70 && b[30] == 0x11 && b[31] == 1, "its size");
+    static const uint32_t at[] = { 0, 1439, 1440, 2881, 65536, SECTORS - 1u, 1440 };
+    for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) {
+        memset(b, 0xEE, sizeof b);
+        CHECK(sdc_do(0x80, (uint8_t)(at[i] >> 16), (uint16_t)at[i], NULL, b) == 0 &&
+              !memcmp(b, img + at[i] * 256u, 256), "sector %u", (unsigned)at[i]);
+    }
+    CHECK(sdc_do(0x80, 1, SECTORS - 65536, NULL, b) == (SDC_FAILED | SDC_NOT_FOUND), "past the end");
+    memset(w, 0x99, sizeof w);
+    CHECK(sdc_do(0xA0, 1, SECTORS - 65536, w, NULL) == (SDC_FAILED | SDC_NOT_FOUND), "grown");
+
+    /* The WD1793 has the first 1,440 sectors, as one side of 80 tracks. */
+    CHECK(fdc_read(0, 34, 18, b) && !memcmp(b, img + 629u * 256u, 256), "track 34, sector 18");
+    CHECK(sdc_do(0xA0, 0, 629, w, NULL) == 0 && fdc_read(0, 34, 18, b) && !memcmp(b, w, 256), "written, seen");
+
+    /* A stream has what was written, near and far, though the near is
+     * only held; and the block across the two. */
+    memset(img + 629u * 256u, 0x99, 256);
+    memset(w, 0x9A, sizeof w);
+    CHECK(sdc_do(0xA0, 0, 1439, w, NULL) == 0, "the last held");
+    memset(img + 1439u * 256u, 0x9A, 256);
+    memset(w, 0x9B, sizeof w);
+    CHECK(sdc_do(0xA0, 0, 1440, w, NULL) == 0, "the first not");
+    memset(img + 1440u * 256u, 0x9B, 256);
+    static const uint32_t from[] = { 314, 719, 720 };
+    for (unsigned i = 0; i < 3; i++) {
+        stream_from(0x90, from[i]);
+        for (unsigned k = 0; k < 3; k++)
+            CHECK((block(b, false) & SDC_READY) && !memcmp(b, img + (from[i] + k) * 512u, 512), "block %u",
+                  (unsigned)from[i] + k);
+        bus_write(&s_m, 0xFF48, 0xD0);
+        CHECK(sdc_wait(0) == 0, "stopped");
+        /* Written after a stream has had the file open. */
+        w[0] = (uint8_t)i;
+        CHECK(sdc_do(0xA0, 0, (uint16_t)(629 + i), w, NULL) == 0, "written after a stream");
+        memcpy(img + (629u + i) * 256u, w, 256);
+    }
+    CHECK(sdc_say(0xE0, 0, 0, "M:") == 0, "ejected");
+    size_t n;
+    uint8_t *f = card_sim_read("/coco/sdc/HARD.VHD", &n);
+    CHECK(f && n == SECTORS * 256u && !memcmp(f, img, n), "the card is not as it was written");
+    free(f);
+
+    /* A DSK's shape by its length: 1,440 sectors are two sides of 40. */
+    CHECK(card_sim_write("/coco/sdc/TWO.DSK", img, 1440u * 256u), "TWO");
+    CHECK(sdc_say(0xE0, 0, 0, "M:TWO.DSK") == 0 && fdc_read(0, 1, 3, b) && !memcmp(b, img + 38u * 256u, 256),
+          "track 1 is the third side");
+    CHECK(sdc_do(0x82, 0, 20, NULL, b) == 0 && !memcmp(b, img + 38u * 256u, 256), "by one side's count");
+    free(img);
     return 0;
 }
 
@@ -545,7 +733,7 @@ int main(void) {
     coco3_config_default(&s_cfg);
     if (!dskio_init(true, SIM_PSRAM)) return 1;
     int (*const t[])(void) = { test_names, test_registers, test_busy, test_disks, test_set, test_files,
-                               test_raw, test_stream, test_startup };
+                               test_sdf, test_hard, test_raw, test_stream, test_startup };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
         if (t[i]()) return 1;
     TEST_DONE();

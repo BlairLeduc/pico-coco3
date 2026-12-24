@@ -244,7 +244,7 @@ text. `%` represent a line is reverse text.
 | Cartridge Slot < Single >              | - Single, Multi-Pak
 | Cartridge      < CoCo SDC >            | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
 |   ROM            < SDC-DOS >           | - SDC-DOS
-|   SD Card        < /coco/sdc/DEADAIR > | - /coco/sdc, the folders in it, and the settings' own; takes effect by Apply and Hard Reset
+|   SD Card        /coco/sdc/DEADAIR... | - Enter opens the SD Card page; takes effect by Apply and Hard Reset
 |                                        |
 |                                        |
 |                                        |
@@ -261,6 +261,40 @@ text. `%` represent a line is reverse text.
 | [Apply and Hard Reset]                 |
 |                                        |
 % Enter  < > drive  Tab  Esc back        %
+```
+
+The SD Card page, from the CoCo SDC's row on Machine. It lists the folders
+of the whole card. Enter opens one, or goes up at `..`; Tab goes to the
+button, which takes the folder shown, not the one chosen in the list; Esc
+leaves it as it was.
+
+```
+% PICO-COCO3: SD CARD            BAT 90% %
+|                                        |
+| /coco/sdc                              |
+| ..                                     |
+% DEADAIR/                               %
+| GAMES/                                 |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Use This Folder]                      |
+|                                        |
+|                                        |
+% Enter opens  Tab  Bksp up  Esc back    %
 ```
 
 

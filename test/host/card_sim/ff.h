@@ -15,12 +15,15 @@
 typedef unsigned int UINT;
 typedef uint8_t      BYTE;
 typedef uint32_t     FSIZE_t;
+typedef uint32_t     DWORD;
 
 typedef enum {
     FR_OK = 0, FR_DISK_ERR, FR_INT_ERR, FR_NOT_READY, FR_NO_FILE, FR_NO_PATH, FR_INVALID_NAME,
     FR_DENIED, FR_EXIST, FR_INVALID_OBJECT, FR_WRITE_PROTECTED, FR_INVALID_DRIVE, FR_NOT_ENABLED,
     FR_NO_FILESYSTEM,
 } FRESULT;
+
+#define CREATE_LINKMAP ((FSIZE_t)0 - 1)
 
 #define FA_READ          0x01u
 #define FA_WRITE         0x02u
@@ -36,6 +39,7 @@ typedef struct {
     FILE    *f;
     unsigned mount;
     FSIZE_t  size;
+    DWORD   *cltbl;   /* with one, a file does not grow */
 } FIL;
 
 typedef struct {

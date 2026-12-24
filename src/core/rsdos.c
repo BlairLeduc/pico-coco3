@@ -53,6 +53,7 @@ static void latch(coco3_t *m, cart_t *c, uint8_t v, uint64_t now) {
     else if (v & DK_DS2) drive = 2;
     else if (v & DK_DS3) drive = 3, side = 0;   /* then not the side */
     d->latch = v;
+    wd_density(&d->fdc, !(v & DK_DDEN), now);
     wd_select(&d->fdc, drive, side, now);
     lines(m, c);   /* INTRQ as of now, before the latch's own effects */
     if ((v & DK_DDEN) && d->intrq) d->nmi = true;

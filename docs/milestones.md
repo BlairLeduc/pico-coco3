@@ -4,6 +4,45 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M17: SDF images, hard disks, and the folder chosen
+
+On branch `claude/coco-sdc`, 2026-12-23. **Checked on the host; on the
+board, the firmware runs and the folder page works. No SDF or hard disk
+has been used on the board yet, so it is built, not done.**
+What it does is in `design.md` §6 M17.
+
+On the host, with the real SDC-DOS 1.75 and the port's own card code:
+
+- `DRIVE 1,"GAMES/MADE.SDF",NEW++`, `DSKINI1`, a `COPY` to it and a `RUN`
+  from it work, and the file is right on the card (`test_sdc_rom`).
+- The owner's images, copies of them, by hand and with the screen looked
+  at: FLEX504.SDF, its tracks in both densities, boots FLEX and lists
+  both drives; KIDWRITE.SDF passes its protection and runs; 68SDC.VHD, 134
+  MB, boots NitrOS-9 EOU 1.0.1 to its shell, on the 6809 and, from
+  63SDC.VHD, on the 6309. The BLACKSITE and Midnight Witch demos show
+  their titles, with no command failed.
+- All 45 tests pass, none skipped, and the new ones pass with the
+  address and undefined-behaviour sanitizers. Of 44 bugs planted, 34 were
+  caught at once or once the plant compiled, nine after a test was
+  mended, and one makes no difference there (a file closed before a
+  stream).
+
+One real bug was found by the ROM: the parameter registers did not read
+back, and SDC-DOS does its sums in them. After a DSKINI of an SDF, the
+next command on drive 0 failed. It would also have sent a disk's number
+in a larger image to the wrong sectors.
+
+On the Pimoroni Pico Plus 2, over SWD: the larger slots fit, and the
+panel had 59 frames a second for 17 s with no track failing. The folder
+page was worked by keys written into the UART's ring, and read back from
+its text: a folder that is not there falls back to the nearest that is,
+the whole card can be gone through, a long list scrolls, and the folder
+chosen is staged. Nothing was applied or saved.
+
+Not checked: an SDF or a hard disk on the board, and so the time a far
+sector takes there; a hard disk whose file is in more than 31 pieces,
+which is slower; a real CoCo SDC.
+
 ## M16: the CoCo SDC
 
 On branch `claude/coco-sdc`, 2026-12-23. **Checked on the host, Dead Air

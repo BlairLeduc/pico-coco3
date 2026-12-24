@@ -147,7 +147,7 @@ static void page_send(void) {
 
 /* ---- the menu's state ------------------------------------------------------ */
 
-enum { P_MAIN, P_DISKS, P_SNAPS, P_SETUP, P_MACHINE, P_ABOUT, P_HELP };
+enum { P_MAIN, P_DISKS, P_SNAPS, P_SETUP, P_MACHINE, P_ABOUT, P_HELP, P_FOLDER };
 
 /* The main page: the pages, a blank row, the resets, a blank row, the
  * save and the way back to the shell (docs/menus.md). */
@@ -161,6 +161,12 @@ enum { K_LIST, K_EJECT, K_NEW, K_FOCI };
 #define DISK_HEAD_ROW (ROW_TOP + 2)
 #define DISK_LIST_ROW (ROW_TOP + 3)
 #define DISK_ROWS     (ROW_BUTTONS - 1 - DISK_LIST_ROW)
+
+/* The SD Card page, from the CoCo SDC's row on Machine: the folder's
+ * path, the folders in it, and a button that takes the one shown. */
+enum { F_LIST, F_USE, F_FOCI };
+#define FOLDER_LIST_ROW (ROW_TOP + 1)
+#define FOLDER_ROWS     (ROW_BUTTONS - 1 - FOLDER_LIST_ROW)
 
 /* The Snapshots page: a heading, the slots, then a row of three
  * buttons, chosen by Left and Right. Enter on Save over a state, or on
@@ -258,6 +264,7 @@ static dirlist_t s_list;
 static unsigned  s_slot;                           /* kept between openings */
 static unsigned  s_drive;                          /* likewise              */
 static char      s_dir[COCO3_PATH_MAX] = DSKIO_DIR;   /* likewise           */
+static char      s_folder[COCO3_SDC_DIR_MAX];      /* the SD Card page's: "" the root */
 static machine_t s_st, s_run;                      /* staged, and running   */
 
 static void say(const char *fmt, const char *arg) {
@@ -359,6 +366,13 @@ static void setting(int row, char mark, bool sub, const char *name, const char *
     char l[64];   /* cut at the edge by line() */
     if (sub) snprintf(l, sizeof l, "%c  %-15s< %.18s >", mark, name, value);
     else snprintf(l, sizeof l, "%c%-15s< %.20s >", mark, name, value);
+    line(row, l, sel);
+}
+
+/* A cartridge's setting that opens a page of its own. */
+static void page_row(int row, char mark, const char *name, const char *value, bool sel) {
+    char l[64];
+    snprintf(l, sizeof l, "%c  %-15s%s", mark, name, value);
     line(row, l, sel);
 }
 
@@ -553,6 +567,28 @@ static void insert(const char *path, const char *name) {
     say("%s", t);
 }
 
+/* A list's own keys: its row chosen, of 0 to `last`, `rows` shown. A
+ * screen at a time the selection keeps its row (Shift+Up and Shift+Down,
+ * hardware-notes.md §6.3), as pico-coco's. */
+static void list_move(uint8_t c, int last, int rows) {
+    if (last < 0) return;
+    int top_max = last >= rows ? last - rows + 1 : 0;
+    switch (c) {
+    case PICOCALC_KEY_UP:   if (s.sel > 0) s.sel--; break;
+    case PICOCALC_KEY_DOWN: if (s.sel < last) s.sel++; break;
+    case PICOCALC_KEY_PAGE_UP:
+        s.sel = s.sel > rows ? s.sel - rows : 0;
+        s.top = s.top > rows ? s.top - rows : 0;
+        break;
+    case PICOCALC_KEY_PAGE_DOWN:
+        s.sel = s.sel + rows < last ? s.sel + rows : last;
+        s.top = s.top + rows < top_max ? s.top + rows : top_max;
+        break;
+    }
+    if (s.sel < s.top) s.top = s.sel;
+    if (s.sel >= s.top + rows) s.top = s.sel - rows + 1;
+}
+
 static void key_disks(uint8_t c) {
     int last = disk_rows() - 1;
     bool list = s.focus == K_LIST;
@@ -561,22 +597,6 @@ static void key_disks(uint8_t c) {
     case PICOCALC_KEY_BACKSPACE: disks_up(); return;
     case PICOCALC_KEY_TAB:  s.focus = focus_step(s.focus, K_FOCI, last >= 0, +1); break;
     case PICOCALC_KEY_HOME: s.focus = focus_step(s.focus, K_FOCI, last >= 0, -1); break;
-    case PICOCALC_KEY_UP:   if (list && s.sel > 0) s.sel--; break;
-    case PICOCALC_KEY_DOWN: if (list && s.sel < last) s.sel++; break;
-    /* A screen at a time, the selection keeping its row (Shift+Up and
-     * Shift+Down, hardware-notes.md §6.3), as pico-coco's. */
-    case PICOCALC_KEY_PAGE_UP:
-        if (!list) break;
-        s.sel = s.sel > DISK_ROWS ? s.sel - DISK_ROWS : 0;
-        s.top = s.top > DISK_ROWS ? s.top - DISK_ROWS : 0;
-        break;
-    case PICOCALC_KEY_PAGE_DOWN: {
-        if (!list || last < 0) break;
-        int top_max = last >= DISK_ROWS ? last - DISK_ROWS + 1 : 0;
-        s.sel = s.sel + DISK_ROWS < last ? s.sel + DISK_ROWS : last;
-        s.top = s.top + DISK_ROWS < top_max ? s.top + DISK_ROWS : top_max;
-        break;
-    }
     case PICOCALC_KEY_LEFT:
     case PICOCALC_KEY_RIGHT:
         s_drive = (s_drive + (c == PICOCALC_KEY_RIGHT ? 1u : COCO3_DISK_DRIVES - 1u)) % COCO3_DISK_DRIVES;
@@ -605,10 +625,9 @@ static void key_disks(uint8_t c) {
         return;
     }
     default:
+        if (list) list_move(c, last, DISK_ROWS);
         return;
     }
-    if (s.sel < s.top) s.top = s.sel;
-    if (s.sel >= s.top + DISK_ROWS) s.top = s.sel - DISK_ROWS + 1;
 }
 
 /* ---- Snapshots ---------------------------------------------------------------- */
@@ -995,6 +1014,13 @@ static bool is_sub(int id) {
     return id == R_SUB1 || id == R_SUB2;
 }
 
+/* The CoCo SDC's folder is chosen on a page of its own. */
+static bool sdc_dir_row(void) {
+    int sub[2];
+    return is_sub(s.msel) && machine_subs(s_st.kind[machine_pos()], sub) > s.msel - R_SUB1 &&
+           sub[s.msel - R_SUB1] == S_SDC_DIR;
+}
+
 /* The row the settings rows belong to: CART, or the slot last chosen. */
 static int machine_parent(void) {
     return s_st.mpi ? R_SLOT1 + (int)s.mslot : R_CART;
@@ -1063,7 +1089,8 @@ static void draw_machine(void) {
             case S_SDC_DIR:
                 /* The end of it, where two folders differ. */
                 m2 = strcasecmp(s_st.sdc_dir, s_run.sdc_dir) ? '*' : ' ';
-                setting(row[i], m2, true, "SD Card", s_st.sdc_dir[0] ? tail(s_st.sdc_dir, 18) : "/", sel);
+                snprintf(v, sizeof v, "%s...", s_st.sdc_dir[0] ? tail(s_st.sdc_dir, 18) : "/");
+                page_row(row[i], m2, "SD Card", v, sel);
                 break;
             case S_SNDS:
                 /* The drives' steps and motor (drivesnd.h). */
@@ -1134,32 +1161,100 @@ static void next_rom(unsigned pos, int dir) {
     snprintf(s_st.rom[pos], sizeof s_st.rom[pos], "%s", s_list.e[at].name);
 }
 
-/* The next folder for the CoCo SDC's card: COCO3_SDC_DIR, the folders in
- * it, and the one the settings have if it is neither. The list is the
- * page's, whose cartridges are read into it again after. */
-static void next_sdc_dir(int dir) {
-    dirlist_t *l = &s_list;
+/* ---- the SD Card page: the folder that is the CoCo SDC's card ------------ */
+
+/* ".." inside a folder, then the folders in it. */
+static int folder_first(void) {
+    return s_folder[0] ? 1 : 0;
+}
+
+/* s_folder listed, `select` chosen if it is there. One that is not on the
+ * card is left for the nearest above it that is. With no folder to go
+ * into, the button has the focus: this is the one. */
+static void folder_load(const char *select) {
+    while (!dskio_folders(s_folder, &s_list) && s_folder[0])
+        (void)dirlist_up(s_folder, "", NULL, 0);
+    s.sel = s_list.n ? folder_first() : 0;
+    for (unsigned i = 0; select && i < s_list.n; i++)
+        if (!strcasecmp(s_list.e[i].name, select)) s.sel = folder_first() + (int)i;
+    s.top = s.sel >= FOLDER_ROWS ? s.sel - FOLDER_ROWS + 1 : 0;
+    s.focus = s_list.n ? F_LIST : F_USE;
+    if (s_list.total > s_list.n) {
+        char t[COLS + 1];
+        snprintf(t, sizeof t, " First %u of %u shown", s_list.n, s_list.total);
+        say("%s", t);
+    }
+}
+
+static void open_folder(void) {
     if (!s.card) {
         say(" No card.", "");
         return;
     }
-    if (!dskio_folders(COCO3_SDC_DIR, l)) say(" No folder " COCO3_SDC_DIR, "");
-    /* -1 COCO3_SDC_DIR, 0 up a folder in it, n the settings' own. */
-    int n = (int)l->n, at = -1;
-    bool own = !dirlist_within(g_ui.set.sdc_dir, COCO3_SDC_DIR) ||
-               strchr(dirlist_below(g_ui.set.sdc_dir, COCO3_SDC_DIR), '/');
-    const char *below = dirlist_below(s_st.sdc_dir, COCO3_SDC_DIR);
-    if (own && !strcasecmp(s_st.sdc_dir, g_ui.set.sdc_dir)) at = n;
-    for (int i = 0; i < n; i++)
-        if (!strcasecmp(l->e[i].name, below)) at = i;
-    int choices = n + 1 + (own ? 1 : 0);
-    do {
-        at = (at + 1 + choices + (dir < 0 ? -1 : 1)) % choices - 1;
-        if (at < 0) snprintf(s_st.sdc_dir, sizeof s_st.sdc_dir, "%s", COCO3_SDC_DIR);
-        else if (at == n) snprintf(s_st.sdc_dir, sizeof s_st.sdc_dir, "%s", g_ui.set.sdc_dir);
-    } while (at >= 0 && at < n && !dirlist_join(s_st.sdc_dir, sizeof s_st.sdc_dir, COCO3_SDC_DIR, l->e[at].name));
-    if (!carts_list(l)) dirlist_clear(l);
+    s.page = P_FOLDER;
+    snprintf(s_folder, sizeof s_folder, "%s", s_st.sdc_dir);
+    folder_load(NULL);
+    if (strcasecmp(s_folder, s_st.sdc_dir)) say(" Not there: %.27s", tail(s_st.sdc_dir, 27));
 }
+
+static void draw_folder(void) {
+    char l[COLS + 1];
+    snprintf(l, sizeof l, " %.38s", s_folder[0] ? tail(s_folder, 38) : "/");
+    line(ROW_TOP, l, true);
+    int n = folder_first() + (int)s_list.n;
+    for (int r = 0; r < FOLDER_ROWS && s.top + r < n; r++) {
+        int i = s.top + r;
+        if (i < folder_first()) snprintf(l, sizeof l, " ..");
+        else snprintf(l, sizeof l, " %.37s/", s_list.e[i - folder_first()].name);
+        line(FOLDER_LIST_ROW + r, l, s.focus == F_LIST && i == s.sel);
+    }
+    if (!s_list.n) line(FOLDER_LIST_ROW + n, " No folders in it.", false);
+    static const char *const button[] = { "[Use This Folder]" };
+    draw_buttons(ROW_BUTTONS, 1, button, 1, s.focus - F_USE);
+}
+
+static void folder_up(void) {
+    char left[COCO3_PATH_MAX];
+    if (dirlist_up(s_folder, "", left, sizeof left)) folder_load(left);
+}
+
+/* Back to the Machine page, whose cartridges the list has again. */
+static void folder_close(void) {
+    s.page = P_MACHINE;
+    if (!carts_list(&s_list)) dirlist_clear(&s_list);
+}
+
+static void key_folder(uint8_t c) {
+    int last = folder_first() + (int)s_list.n - 1;
+    s.status[0] = 0;
+    switch (c) {
+    case PICOCALC_KEY_ESC:       folder_close(); return;
+    case PICOCALC_KEY_BACKSPACE: folder_up(); return;
+    case PICOCALC_KEY_TAB:
+    case PICOCALC_KEY_HOME:
+        s.focus = focus_step(s.focus, F_FOCI, last >= 0, c == PICOCALC_KEY_TAB ? 1 : -1);
+        return;
+    case PICOCALC_KEY_ENTER:
+        if (s.focus == F_USE) {
+            snprintf(s_st.sdc_dir, sizeof s_st.sdc_dir, "%s", s_folder);
+            folder_close();
+            if (machine_staged()) say(" Apply hard resets: program lost.", "");
+            return;
+        }
+        if (s.sel < folder_first()) { folder_up(); return; }
+        char in[COCO3_SDC_DIR_MAX];
+        if (!dirlist_join(in, sizeof in, s_folder, s_list.e[s.sel - folder_first()].name)) {
+            say(" The path is too long.", "");
+            return;
+        }
+        snprintf(s_folder, sizeof s_folder, "%s", in);
+        folder_load(NULL);
+        return;
+    }
+    if (s.focus == F_LIST) list_move(c, last, FOLDER_ROWS);
+}
+
+/* ---- the Machine page's keys ------------------------------------------------ */
 
 /* Up or down the rows shown: the settings rows alone while Enter has
  * gone into them, else every other row. A slot chosen is the one the
@@ -1328,7 +1423,7 @@ static void key_machine(uint8_t c) {
         case S_ROM:       next_rom(pos, dir); break;
         case S_RSDOS_ROM:
         case S_SDC_ROM:   return;
-        case S_SDC_DIR:   next_sdc_dir(dir); break;
+        case S_SDC_DIR:   open_folder(); return;
         case S_SNDS:      g_ui.set.disk_sounds = !g_ui.set.disk_sounds; return;
         case S_STEREO:    g_ui.set.stereo = !g_ui.set.stereo; return;
         case S_FILTER:    g_ui.set.orch90_filter = !g_ui.set.orch90_filter; return;
@@ -1433,7 +1528,7 @@ static void draw(void) {
         [P_MAIN] = "PICO-COCO3",            [P_DISKS] = "PICO-COCO3: DISKS",
         [P_SNAPS] = "PICO-COCO3: SNAPSHOTS", [P_SETUP] = "PICO-COCO3: SETUP",
         [P_MACHINE] = "PICO-COCO3: MACHINE", [P_ABOUT] = "PICO-COCO3: ABOUT",
-        [P_HELP] = "PICO-COCO3: KEYS",
+        [P_HELP] = "PICO-COCO3: KEYS",      [P_FOLDER] = "PICO-COCO3: SD CARD",
     };
     static const char *const keys[] = {
         [P_MAIN] = " Up Down  Enter  Esc back",
@@ -1443,6 +1538,7 @@ static void draw(void) {
         [P_MACHINE] = " < > changes  Tab  Esc back",
         [P_ABOUT] = " Esc back",
         [P_HELP] = " Esc back",
+        [P_FOLDER] = " Enter opens  Tab  Bksp up  Esc back",
     };
     draw_frame(title[s.page]);
     switch (s.page) {
@@ -1452,6 +1548,7 @@ static void draw(void) {
     case P_MACHINE: draw_machine(); break;
     case P_ABOUT:   draw_about(); break;
     case P_HELP:    draw_help(); break;
+    case P_FOLDER:  draw_folder(); break;
     default:        draw_main(); break;
     }
     if (s.name.on) {
@@ -1464,7 +1561,7 @@ static void draw(void) {
         line(ROW_STATUS, s.status, false);
         const char *k = keys[s.page];
         if (s.page == P_MACHINE) {
-            if (s.min) k = " < > changes  Esc back";
+            if (s.min) k = sdc_dir_row() ? " Enter chooses  Esc back" : " < > changes  Esc back";
             else if (s.msel == R_APPLY) k = " Enter applies  Tab  Esc back";
             else if (machine_has_subs()) k = " < >  Enter settings  Tab  Esc back";
         }
@@ -1570,6 +1667,7 @@ static void keys(void) {
         case P_MACHINE: key_machine(c); break;
         case P_DISKS:   key_disks(c); break;
         case P_SNAPS:   key_snaps(c); break;
+        case P_FOLDER:  key_folder(c); break;
         case P_ABOUT:
         case P_HELP:
             if (c == PICOCALC_KEY_ESC || c == PICOCALC_KEY_ENTER) s.page = P_MAIN;

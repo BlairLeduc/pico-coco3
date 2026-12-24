@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "hot.h"
+#include "sdf.h"
 
 #define L COCO3_DISK_TRACK_LEN
 
@@ -66,6 +67,7 @@ void wd_init(wd1793_t *f) {
     f->due = WD_NEVER;
     f->index_due = WD_NEVER;
     f->type1 = true;
+    f->step = 1;
     for (unsigned d = 0; d < COCO3_DISK_DRIVES; d++)
         f->drv[d].type = (wd_type_t){ COCO3_DISK_DRIVE_SIDES, COCO3_DISK_DRIVE_TRACKS };
 }
@@ -90,7 +92,15 @@ static void idle(wd1793_t *f) {
     f->due = idle_due(f);
 }
 
+/* A track being formatted when the command is dropped: its table is what
+ * there is of it. A sector's data is marked bad from its first byte. */
+static void cut_short(wd1793_t *f) {
+    if (f->table && f->phase == PH_WRITE && IS_WRITE_TRK(f->cmd))
+        f->nsec = (uint8_t)sdf_index(f->buf, f->step == 2u, f->sec);
+}
+
 void wd_reset(wd1793_t *f) {
+    cut_short(f);
     /* MR: the command register gets $03 (Restore) on a real chip once
      * MR rises, which Disk BASIC issues itself anyway; here the chip is
      * left idle, its registers cleared. */
@@ -130,7 +140,8 @@ static bool need_track(wd1793_t *f) {
 }
 
 static void reindex(wd1793_t *f) {
-    f->nsec = (uint8_t)mfm_index(f->buf, f->sec, COCO3_DISK_SECTORS_MAX);
+    f->nsec = (uint8_t)(f->table ? sdf_index(f->buf, f->step == 2u, f->sec)
+                                 : mfm_index(f->buf, f->sec, COCO3_DISK_SECTORS_MAX));
 }
 
 /* ---- commands ------------------------------------------------------------ */
@@ -161,14 +172,23 @@ static void end_at(wd1793_t *f, uint64_t t, uint8_t bits) {
     f->due = t;
 }
 
+/* The raw bytes of an ID's sync before its mark: three A1s, or in FM the
+ * mark alone. */
+static unsigned lead(const mfm_sector_t *s) {
+    return (s->flags & MFM_FM) ? 0u : 3u;
+}
+
 /* The sector a command wants: the first matching ID to come round from
- * f->from, its sync's byte count in *ks. -1 if none on the track. */
+ * f->from, its sync's byte count in *ks. -1 if none on the track, and
+ * f->bad if one was passed over for its CRC. */
 static int find(wd1793_t *f, uint64_t *ks) {
     uint64_t k0 = k_at(f->from), best = UINT64_MAX;
     int found = -1;
     uint8_t c = f->cmd;
+    f->bad = false;
     for (int i = 0; i < f->nsec; i++) {
         const mfm_sector_t *s = &f->sec[i];
+        if (f->table && ((s->flags & MFM_FM) != 0) != f->fm) continue;
         if (IS_TYPE1(c)) {
             if (s->c != f->track) continue;
         } else if (IS_READ_SEC(c) || IS_WRITE_SEC(c)) {
@@ -176,7 +196,11 @@ static int find(wd1793_t *f, uint64_t *ks) {
             /* C: compare the side with S (1791/1793). */
             if ((c & 0x02u) && s->h != ((c >> 3) & 1u)) continue;
         }
-        uint64_t k = next_k(k0, (s->id + L - 3u) % L);
+        if ((s->flags & MFM_BAD_ID) && !IS_READ_ADDR(c)) {
+            f->bad = true;
+            continue;
+        }
+        uint64_t k = next_k(k0, (s->id + L - lead(s)) % L);
         if (k < best) {
             best = k;
             found = i;
@@ -205,13 +229,15 @@ static void begin_search(wd1793_t *f) {
     uint8_t c = f->cmd;
     if (IS_READ_TRK(c) || IS_WRITE_TRK(c)) {
         uint64_t k = next_k(k_at(f->from), 0);
+        f->step = f->table && f->fm ? 2u : 1u;
+        f->bad = false;
         f->at = 0;
-        f->len = L;
+        f->len = (uint16_t)(L / f->step);
         f->pos = 0;
         f->k0 = k;
         if (IS_READ_TRK(c)) {
             f->phase = PH_READ;
-            f->due = t_of(k + 1u);
+            f->due = t_of(k + f->step);
         } else {
             /* DRQ at once; writing starts at the index (wd1793.h). */
             f->drq = true;
@@ -226,11 +252,15 @@ static void begin_search(wd1793_t *f) {
     uint64_t ks;
     int i = find(f, &ks);
     if (i < 0) {
-        end_at(f, rnf_time(f), IS_TYPE1(c) ? WD_ST_SEEK_ERR : WD_ST_RNF);
+        end_at(f, rnf_time(f), (uint8_t)((IS_TYPE1(c) ? WD_ST_SEEK_ERR : WD_ST_RNF) |
+                                        (f->bad ? WD_ST_CRC : 0u)));
         return;
     }
     const mfm_sector_t *s = &f->sec[i];
-    uint64_t id_end = ks + 10u;    /* A1 A1 A1 FE C H R N and the CRC */
+    f->step = (s->flags & MFM_FM) ? 2u : 1u;
+    f->cur = (uint8_t)i;
+    uint64_t mark = ks + lead(s);
+    uint64_t id_end = mark + 7u * f->step;    /* FE C H R N and the CRC */
     if (IS_TYPE1(c)) {
         end_at(f, t_of(id_end), 0);
         return;
@@ -238,23 +268,25 @@ static void begin_search(wd1793_t *f) {
     if (IS_READ_ADDR(c)) {
         /* The ID's track goes into the sector register (datasheet). */
         f->sector = s->c;
-        f->at = (uint16_t)((s->id + 1u) % L);
+        f->bad = (s->flags & MFM_BAD_ID) != 0;
+        f->at = (uint16_t)((s->id + f->step) % L);
         f->len = 6u;
         f->pos = 0;
-        f->k0 = ks + 4u;
+        f->k0 = mark + f->step;
         f->phase = PH_READ;
-        f->due = t_of(f->k0 + 1u);
+        f->due = t_of(f->k0 + f->step);
         return;
     }
-    uint64_t kd = ks + (s->data + L - (s->id + L - 3u) % L) % L;   /* the mark */
-    f->at = (uint16_t)((s->data + 1u) % L);
+    uint64_t kd = mark + (s->data + L - s->id) % L;   /* the data's mark */
+    f->bad = (s->flags & MFM_BAD_DATA) != 0;
+    f->at = (uint16_t)((s->data + f->step) % L);
     f->len = mfm_size(s->n);
     f->pos = 0;
-    f->k0 = kd + 1u;
+    f->k0 = kd + f->step;
     if (IS_READ_SEC(c)) {
-        if (f->buf[s->data] == 0xF8u) f->status |= WD_ST_RECTYPE;
+        if (f->buf[s->data] == 0xF8u || (s->flags & MFM_DELETED)) f->status |= WD_ST_RECTYPE;
         f->phase = PH_READ;
-        f->due = t_of(f->k0 + 1u);
+        f->due = t_of(f->k0 + f->step);
     } else {
         f->phase = PH_WFOUND;
         f->due = t_of(id_end);
@@ -315,6 +347,7 @@ static void type1(wd1793_t *f, uint8_t v, uint64_t now) {
 }
 
 static void force(wd1793_t *f, uint8_t v, uint64_t now) {
+    cut_short(f);
     if (wd_busy(f)) {
         f->status &= (uint8_t)~WD_ST_BUSY;
         f->drq = false;
@@ -374,6 +407,18 @@ static void write_track_byte(wd1793_t *f, uint8_t *out) {
         v = 0;
     }
     f->drq = true;
+    if (f->step == 2u) {
+        /* FM: a mark presets the CRC and is its first byte; F7 is the CRC
+         * and the rest are themselves (datasheet). */
+        if (v == 0xF7u) {
+            *out = (uint8_t)(f->crc >> 8);
+            f->crc_low = true;
+            return;
+        }
+        f->crc = mfm_crc((v >= 0xF8u && v <= 0xFBu) || v == 0xFEu ? 0xFFFFu : f->crc, v);
+        *out = v;
+        return;
+    }
     switch (v) {
     case 0xF5:
         /* A1 with the CRC preset: as if the generator had already taken
@@ -428,15 +473,16 @@ static void COCO3_HOT1(event)(wd1793_t *f) {
     case PH_READ:
         /* A byte assembled: one the CPU has not taken is lost. */
         if (f->drq) f->status |= WD_ST_LOST;
-        f->data = f->buf[(f->at + f->pos) % L];
+        f->data = f->buf[(f->at + (unsigned)f->pos * f->step) % L];
         f->drq = true;
         f->pos++;
         if (f->pos < f->len) {
-            f->due = t + WD_BYTE_TICKS;
+            f->due = t + (uint64_t)WD_BYTE_TICKS * f->step;
         } else if (IS_READ_SEC(c)) {
             f->phase = PH_DATA_END;
-            f->due = t_of(f->k0 + f->len + 2u);
+            f->due = t_of(f->k0 + (f->len + 2u) * f->step);
         } else {
+            if (f->bad) f->status |= WD_ST_CRC;
             /* An address's CRC, or the track's last byte: INTRQ a byte
              * later, so that the CPU can take it (wd1793.h). */
             f->phase = PH_END;
@@ -470,7 +516,7 @@ static void COCO3_HOT1(event)(wd1793_t *f) {
         /* fall through: the first slot begins at the index */
         /* FALLTHRU */
     case PH_WRITE: {
-        uint8_t *p = &f->buf[(f->at + f->pos) % L];
+        uint8_t *p = &f->buf[(f->at + (unsigned)f->pos * f->step) % L];
         if (IS_WRITE_TRK(c)) {
             write_track_byte(f, p);
         } else {
@@ -481,38 +527,49 @@ static void COCO3_HOT1(event)(wd1793_t *f) {
             }
             /* The mark goes out with the first byte: a write given up
              * before it leaves the sector as it was. a0 is a deleted one. */
-            if (f->pos == 0) f->buf[(f->at + L - 1u) % L] = (c & 1u) ? 0xF8u : 0xFBu;
+            if (f->pos == 0) {
+                uint8_t dm = (c & 1u) ? 0xF8u : 0xFBu;
+                f->buf[(f->at + L - 1u) % L] = dm;
+                if (f->step == 2u) f->buf[(f->at + L - 2u) % L] = dm;
+                if (f->table) {
+                    uint8_t *fl = &f->sec[f->cur].flags;
+                    *fl = (uint8_t)((*fl & (MFM_FM | MFM_BAD_ID)) | MFM_BAD_DATA | ((c & 1u) ? MFM_DELETED : 0u));
+                }
+            }
             *p = v;
             if (f->pos + 1u < f->len) f->drq = true;
         }
+        if (f->step == 2u) f->buf[(f->at + f->pos * 2u + 1u) % L] = *p;
         if (!f->buf_void) f->buf_dirty = true;
         f->pos++;
         if (f->pos < f->len) {
-            f->due = t_of(f->k0 + f->pos);
+            f->due = t_of(f->k0 + (uint64_t)f->pos * f->step);
         } else if (IS_WRITE_TRK(c)) {
             /* The last slot ends at the index. */
             f->drq = false;
             reindex(f);
             f->tracks_written++;
             f->phase = PH_END;
-            f->due = t_of(f->k0 + f->len);
+            f->due = t_of(f->k0 + (uint64_t)f->len * f->step);
         } else {
             /* The data's CRC, over the mark's sync, the mark and the data. */
-            unsigned mark = (f->at + L - 1u) % L;
-            uint16_t crc = mfm_crc_block(0xFFFFu, (const uint8_t *)"\xA1\xA1\xA1", 3);
-            crc = mfm_crc(crc, f->buf[mark]);
-            for (unsigned i = 0; i < f->len; i++) crc = mfm_crc(crc, f->buf[(f->at + i) % L]);
-            f->buf[(f->at + f->len) % L] = (uint8_t)(crc >> 8);
-            f->buf[(f->at + f->len + 1u) % L] = (uint8_t)crc;
+            uint16_t crc = sdf_data_crc(f->buf, &f->sec[f->cur]);
+            for (unsigned i = 0; i < 2u * f->step; i++)
+                f->buf[(f->at + (unsigned)f->len * f->step + i) % L] =
+                    (uint8_t)(i < f->step ? crc >> 8 : crc);
+            f->sec[f->cur].flags &= (uint8_t)~MFM_BAD_DATA;
             f->phase = PH_DATA_END;
-            f->due = t_of(f->k0 + f->len + 2u);
+            f->due = t_of(f->k0 + (f->len + 2u) * f->step);
         }
         return;
     }
     case PH_DATA_END:
         if (IS_READ_SEC(c)) f->sectors_read++;
         else f->sectors_written++;
-        if (c & 0x10u) {             /* m: on to the next sector */
+        if (IS_READ_SEC(c) && f->bad) {   /* which ends a multiple read too */
+            f->status |= WD_ST_CRC;
+            finish(f, t);
+        } else if (c & 0x10u) {             /* m: on to the next sector */
             f->sector++;
             f->from = t;
             begin_search(f);
@@ -599,6 +656,15 @@ static bool searching(const wd1793_t *f) {
     }
 }
 
+static void look_again(wd1793_t *f, uint64_t now) {
+    if (!wd_busy(f) || !searching(f)) return;
+    f->status = WD_ST_BUSY;
+    f->drq = false;
+    f->req.get = false;
+    if (f->from < now) f->from = now;
+    begin_search(f);
+}
+
 void COCO3_HOT1(wd_select)(wd1793_t *f, unsigned drive, unsigned side, uint64_t now) {
     wd_run(f, now);
     unsigned was = surface(f);
@@ -609,13 +675,21 @@ void COCO3_HOT1(wd_select)(wd1793_t *f, unsigned drive, unsigned side, uint64_t 
      * the new one: NitrOS-9's driver writes the command and then the
      * latch, with the side, in that order (wd1793.h). Once bytes move,
      * a change is the disk's garbage, and is not modelled. */
-    if (wd_busy(f) && surface(f) != was && searching(f)) {
-        f->status = WD_ST_BUSY;
-        f->drq = false;
-        f->req.get = false;
-        if (f->from < now) f->from = now;
-        begin_search(f);
-    }
+    if (surface(f) != was) look_again(f, now);
+}
+
+void wd_density(wd1793_t *f, bool fm, uint64_t now) {
+    if (f->fm == fm) return;
+    wd_run(f, now);
+    f->fm = fm;
+    if (f->table) look_again(f, now);
+}
+
+void wd_table(wd1793_t *f, const mfm_sector_t *sec, unsigned n) {
+    if (n > COCO3_DISK_SECTORS_MAX) n = COCO3_DISK_SECTORS_MAX;
+    memcpy(f->sec, sec, n * sizeof f->sec[0]);
+    f->nsec = (uint8_t)n;
+    f->given = true;
 }
 
 /* ---- the port ------------------------------------------------------------ */
@@ -635,8 +709,10 @@ void wd_served(wd1793_t *f, bool ok, uint64_t now) {
         f->buf_side = r.side;
         f->buf_cyl = r.cyl;
         if (!ok) memset(f->buf, MFM_UNFORMATTED, sizeof f->buf);
-        reindex(f);
+        f->table = ok && f->given;
+        if (!f->table) reindex(f);
     }
+    f->given = false;
     if (f->phase == PH_TRACK) {
         if (f->from < now) f->from = now;
         begin_search(f);

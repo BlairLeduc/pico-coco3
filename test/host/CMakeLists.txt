@@ -20,6 +20,7 @@ set(PICO_COCO3_HOST_TESTS
     test_settings
     test_dirlist
     test_dskimg
+    test_sdf
     test_snapshot
     test_mpi
     test_smartwatch

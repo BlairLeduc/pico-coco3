@@ -176,8 +176,8 @@ static uint8_t status(coco3_t *m, sdc_t *s) {
     sdc_poll(m);
     switch (s->phase) {
     case PH_IDLE: return s->status;
-    case PH_RECV:
-    case PH_SEND: return SDC_BUSY | SDC_READY;
+    case PH_RECV: return SDC_BUSY | SDC_READY;
+    case PH_SEND: return SDC_BUSY | SDC_READY | (s->status & SDC_DELETED);
     default:      return SDC_BUSY;
     }
 }
@@ -259,7 +259,9 @@ void sdc_write(coco3_t *m, cart_t *c, uint16_t a, uint8_t v, uint64_t now) {
         if (moved(s, reg, SEND_BYTES)) drain(m, s, AFTER_POST);
         return;
     }
-    s->p[reg - 1u] = v;
+    /* Read back until an answer comes: SDC-DOS does its sums in them
+     * ($D27B, a disk's place in a larger image; design.md §7). */
+    s->p[reg - 1u] = s->resp[reg - 1u] = v;
 }
 
 void sdc_reset(coco3_t *m) {

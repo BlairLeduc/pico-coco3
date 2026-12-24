@@ -40,6 +40,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/mfmdisk.c
     src/core/jvc.c
     src/core/dskimg.c
+    src/core/sdf.c
     src/core/pcm.c
     src/core/drivesnd.c
     src/core/settings.c

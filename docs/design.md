@@ -755,12 +755,35 @@ and a stream is read ahead by 32 blocks, 16 KB, in PSRAM. SDC-DOS is
 `sdc-dos.rom`, found by SHA-1 in `/coco/roms/`; Disk BASIC 1.1 is in the
 second Flash bank where the cartridge pool has room.
 
-What it does not do: program its Flash (the other banks read $FF); SDF
-and VDK images; a snapshot, which is refused with one fitted, as the files
+What it does not do: program its Flash (the other banks read $FF), which
+the owner does not want (2026-12-23); VDK images; a snapshot, which is refused with one fitted, as the files
 a command has open are not state; and an RS-DOS controller beside it, as
-they would be the same WD1793. An image too large for a drive's buffer
-in PSRAM is reached by LSN and stream only. The Disks page does not change
-its disks: SDC-DOS mounts them.
+they would be the same WD1793. The Disks page does not change its disks:
+SDC-DOS mounts them.
+
+**M17, the CoCo SDC's other images, and its folder chosen** (2026-12-23;
+record in `docs/milestones.md`). The SD Card row on the Machine page opens
+a page that goes through the folders of the whole card; the one chosen is
+staged with the rest of the page. The images follow the User Guide's
+chapter 6 (`dskimg_open_sdc`), known by what is in the file and its
+length, not its name:
+
+- **SDF** (`sdf.h`): each track's bytes as they are on the disk, with a
+  table of its sectors, in single or double density. The WD1793 is given
+  the table (`wd_table`), as a sector inside another's data cannot be found
+  by reading the track, and gained single density, bad CRCs and deleted
+  marks from it. One is made by `NEW+` or `NEW++` and formatted by DSKINI.
+  Its sectors have LSNs too, 18 to a track.
+- **A hard disk**, more than 2,880 sectors, a VHD among them. The WD1793
+  sees its first 1,440 as one side of 80 tracks, held in PSRAM as a
+  floppy is; the rest is read and written on the card at the command. A
+  stream reads the card, so what is held goes back there before it.
+- **A DSK** without a header has the guide's shape for its length: one side
+  up to 720 sectors, two of 40 tracks up to 1,440, two of 80 up to 2,880.
+  The Disk Controller's images keep the rules of M10.
+
+A drive's slot in PSRAM grew from the longest JVC image to the longest SDF,
+1,065,472 bytes; the slots now end at about 6.4 MB of the 8.
 
 ## 7. Unverified facts
 
@@ -822,5 +845,9 @@ the host harness) before it becomes a constant:
 | SDC-DOS 1.75's `DRIVE n,"X",NEW` asks for 40 cylinders and 0 sides, and gets a 40-track, one-sided image here | The parameters are the real ROM's, seen on the host (M16, 2026-12-23). The guide gives 0 cylinders for an unformatted 35-track disk and says nothing of 40 with 0, so the size is inferred | Low |
 | A new CoCo SDC image is filled with $FF | Assumed (M16). Disk BASIC reads it as an empty disk, and saves to it on the host | Low |
 | A CoCo SDC mount that fails leaves the drive's old disk in | Assumed (M16); the guide does not say | Low |
-| SDC-DOS 1.75 sends a command the guide does not have, `e`, and goes on when it fails | Seen on the host with the real ROM (M16, 2026-12-23). What it asks for is not known; it is refused here | High that it is sent |
+| SDC-DOS 1.75's command `e`, which the guide does not have, asks which drives hold an SDF: bit 0 of $FF4B drive 0, bit 1 drive 1. It uses the WD1793 for those, and sector commands for the rest | Read in the real ROM ($CB9E, $D145) and followed (M17, 2026-12-23): with it, DSKINI, COPY and RUN work on an SDF on the host; refused, as in M16, DSKINI gives ?IO ERROR. That the bits mean SDF and not something wider is inferred | Medium |
+| The CoCo SDC's parameter registers read back what was written until an answer comes | SDC-DOS 1.75 adds in them ($D27B to $D2A0), a disk's place in a larger image; when they gave the last answer it read the FAT two sectors late (M17, 2026-12-23) | High |
+| An SDF's offsets are of the byte after the mark; in the files here made by the converter a single-density ID's is one byte earlier | The guide has the first; the second is in every single-density track of the owner's FLEX images, one of which boots (M17, 2026-12-23) | High |
+| An SDF's bad CRC flag is to be believed only if the bytes agree | The owner's KIDWRITE.SDF flags every sector of track 0, whose CRCs are all good, and its protection wants sector 19 of it: it calls the disk damaged if the flags are followed, and runs if not (M17, 2026-12-23). What the real cartridge does is not known | Medium |
+| An image of more than 2,880 sectors is a hard disk to the CoCo SDC, its first 1,440 sectors one side of 80 tracks to the WD1793; a shorter one's shape is by its length | The User Guide v4, chapter 6, followed (M17). NitrOS-9's EOU 1.0.1 boots from a 134 MB one on the host, on both CPUs | High |
 | The CoCo SDC's firmware version reads as $0124 | This emulator's choice (M16), for software that wants a late one; no program here was seen to depend on it | Low |

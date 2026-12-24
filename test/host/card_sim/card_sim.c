@@ -238,6 +238,7 @@ FRESULT f_open(FIL *f, const char *path, BYTE mode) {
     f->f = fopen(p, make ? "w+b" : (mode & FA_WRITE) ? "r+b" : "rb");
     if (!f->f) return FR_DENIED;
     f->mount = s_gen;
+    f->cltbl = NULL;
     f->size = make ? 0u : (FSIZE_t)st.st_size;
     return FR_OK;
 }
@@ -261,6 +262,7 @@ FRESULT f_write(FIL *f, const void *from, UINT n, UINT *put) {
     FRESULT r = open_ok(f);
     if (r != FR_OK) return r;
     long at = ftell(f->f);
+    if (f->cltbl && (FSIZE_t)at + n > f->size) return FR_OK;
     fseek(f->f, at, SEEK_SET);   /* between a read and a write */
     *put = (UINT)fwrite(from, 1, n, f->f);
     if ((FSIZE_t)at + *put > f->size) f->size = (FSIZE_t)at + *put;
@@ -269,6 +271,7 @@ FRESULT f_write(FIL *f, const void *from, UINT n, UINT *put) {
 
 FRESULT f_lseek(FIL *f, FSIZE_t at) {
     FRESULT r = open_ok(f);
+    if (at == CREATE_LINKMAP) return f->cltbl ? r : FR_INT_ERR;
     if (r == FR_OK) fseek(f->f, (long)(at > f->size ? f->size : at), SEEK_SET);
     return r;
 }
