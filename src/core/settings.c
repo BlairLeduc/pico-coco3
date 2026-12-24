@@ -20,6 +20,9 @@ void settings_default(settings_t *s) {
     s->volume      = 8u;
     s->backlight   = 0u;
     s->view        = PANEL_AVERAGE;   /* the owner's choice (design.md §6 M5) */
+    s->composite   = 0u;              /* an RGB monitor, as before M18 */
+    s->artefacts   = COMPOSITE_FULL;  /* XRoar's default */
+    s->artefact_red = 0u;             /* as pico-coco */
     s->disk_sounds = true;            /* the drives heard, as pico-coco */
     /* The controller wherever Disk BASIC is on the card, as XRoar fits
      * a DOS cartridge by default (design.md §6 M7, M13). */
@@ -84,6 +87,11 @@ static const unsigned k_ram_k[] = { 128u, 512u, 1024u, 2048u };
 static const char *const k_cpus[] = { "6809", "6309" };
 static const char *const k_gimes[] = { "1987", "1986" };
 static const char *const k_views[] = { "averaged", "subpixel" };
+static const char *const k_videos[] = { "rgb", "composite" };
+static const char *const k_artefacts[] = { "off", "simple", "full" };
+static const char *const k_phases[] = { "blue", "red" };
+_Static_assert(COMPOSITE_OFF == 0 && COMPOSITE_SIMPLE == 1 && COMPOSITE_FULL == 2 &&
+               COMPOSITE_HOWS == 3, "k_artefacts' order");
 _Static_assert(COCO3_CPU_6809 == 0 && COCO3_CPU_6309 == 1, "k_cpus' order");
 _Static_assert(COCO3_GIME_1987 == 0 && COCO3_GIME_1986 == 1, "k_gimes' order");
 _Static_assert(PANEL_AVERAGE == 0 && PANEL_SUB_RGB == 1 && PANEL_VIEWS == 2, "k_views' order");
@@ -104,6 +112,18 @@ const char *settings_gime_str(coco3_gime_t gime) {
 
 const char *settings_view_str(unsigned view) {
     return k_views[view == PANEL_SUB_RGB];
+}
+
+const char *settings_video_str(unsigned composite) {
+    return k_videos[composite != 0u];
+}
+
+const char *settings_artefacts_str(unsigned how) {
+    return k_artefacts[how < COMPOSITE_HOWS ? how : COMPOSITE_FULL];
+}
+
+const char *settings_phase_str(unsigned red) {
+    return k_phases[red != 0u];
 }
 
 /* A value from a list of names, its index into *out. */
@@ -137,7 +157,8 @@ static settings_status_t gime(settings_t *s, const char *v) {
 
 /* Every setting the file may give, in settings.h's order. Only the boot
  * disks, the cartridge and the slots may be left empty, meaning none. */
-enum { K_RAM, K_CPU, K_GIME, K_VOLUME, K_BACKLIGHT, K_LAYOUT, K_VIEW, K_DISK_SOUNDS,
+enum { K_RAM, K_CPU, K_GIME, K_VOLUME, K_BACKLIGHT, K_LAYOUT, K_VIEW, K_VIDEO,
+       K_ARTIFACTS, K_ARTIFACT_PHASE, K_DISK_SOUNDS,
        K_BOOT_DISK, K_BOOT_DISK1, K_BOOT_DISK2, K_BOOT_DISK3,
        K_CART, K_SLOT1, K_SLOT2, K_SLOT3, K_SLOT4, K_MPI_SWITCH, K_STEREO,
        K_ORCH90_FILTER, K_COUNT };
@@ -150,7 +171,8 @@ typedef uint32_t keys_t;
 _Static_assert(K_COUNT <= 32, "the keys seen fit a keys_t");
 
 static const char *const k_names[K_COUNT] = {
-    "ram", "cpu", "gime", "volume", "backlight", "layout", "view", "disk_sounds",
+    "ram", "cpu", "gime", "volume", "backlight", "layout", "view", "video",
+    "artifacts", "artifact_phase", "disk_sounds",
     "boot_disk", "boot_disk1", "boot_disk2", "boot_disk3",
     "cart", "slot1", "slot2", "slot3", "slot4", "mpi_switch", "stereo",
     "orch90_filter",
@@ -172,6 +194,9 @@ static settings_status_t apply(settings_t *s, unsigned k, const char *v) {
     case K_BACKLIGHT:   return number(v, 1u, 15u, &s->backlight);
     case K_LAYOUT:      return layout(s, v);
     case K_VIEW:        return one_of(v, k_views, 2u, &s->view);
+    case K_VIDEO:       return one_of(v, k_videos, 2u, &s->composite);
+    case K_ARTIFACTS:   return one_of(v, k_artefacts, COMPOSITE_HOWS, &s->artefacts);
+    case K_ARTIFACT_PHASE: return one_of(v, k_phases, 2u, &s->artefact_red);
     case K_DISK_SOUNDS: return on_off(v, &s->disk_sounds);
     case K_STEREO:      return on_off(v, &s->stereo);
     case K_ORCH90_FILTER: return on_off(v, &s->orch90_filter);
@@ -298,6 +323,9 @@ static bool key_equal(unsigned k, const settings_t *a, const settings_t *b) {
     case K_BACKLIGHT:   return b->backlight == 0 || a->backlight == b->backlight;
     case K_LAYOUT:      return strcmp(a->layout, b->layout) == 0;
     case K_VIEW:        return a->view == b->view;
+    case K_VIDEO:       return a->composite == b->composite;
+    case K_ARTIFACTS:   return a->artefacts == b->artefacts;
+    case K_ARTIFACT_PHASE: return a->artefact_red == b->artefact_red;
     case K_DISK_SOUNDS: return a->disk_sounds == b->disk_sounds;
     case K_STEREO:      return a->stereo == b->stereo;
     case K_ORCH90_FILTER: return a->orch90_filter == b->orch90_filter;
@@ -328,6 +356,9 @@ static const char *value_of(unsigned k, const settings_t *s, char num[8]) {
     }
     case K_LAYOUT:      return s->layout[0] ? s->layout : "standard";
     case K_VIEW:        return settings_view_str(s->view);
+    case K_VIDEO:       return settings_video_str(s->composite);
+    case K_ARTIFACTS:   return settings_artefacts_str(s->artefacts);
+    case K_ARTIFACT_PHASE: return settings_phase_str(s->artefact_red);
     case K_DISK_SOUNDS: return s->disk_sounds ? "on" : "off";
     case K_STEREO:      return s->stereo ? "on" : "off";
     case K_ORCH90_FILTER: return s->orch90_filter ? "on" : "off";

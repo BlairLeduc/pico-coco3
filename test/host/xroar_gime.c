@@ -77,10 +77,11 @@ static uint16_t fetch_vram(void *sptr, uint32_t a) {
 }
 
 static void render_line(void *sptr, unsigned burst, unsigned npixels, const uint8_t *data) {
-    (void)sptr; (void)burst;
+    (void)sptr;
     xg_field_t *f = &fields[cur];
     if (f->lines < XG_LINES && data) {
         memcpy(f->px[f->lines], data, npixels < XG_LINE_TICKS ? npixels : XG_LINE_TICKS);
+        f->burst[f->lines] = (uint8_t)burst;
         f->lines++;
     }
 }
@@ -129,6 +130,8 @@ void xg_close(void) {
     free(gime);
     gime = NULL;
 }
+
+void xg_set_composite(bool on) { tcc1014_set_composite(gime, on); }
 
 const uint8_t *xg_font(void) { return font_gime; }
 

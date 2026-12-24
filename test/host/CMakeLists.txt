@@ -15,6 +15,7 @@ set(PICO_COCO3_HOST_TESTS
     test_raster
     test_keymap
     test_panel
+    test_composite
     test_audio
     test_pwmshape
     test_settings
@@ -171,17 +172,45 @@ if (EXISTS ${PICO_COCO3_XROAR_DIR}/src/mc6809/mc6809.c)
     target_link_libraries(test_video_oracle PRIVATE pico_coco3_core xroar_gime)
     target_include_directories(test_video_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(test_video_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
+
+    # The composite monitor's (design.md §6 M18): the same GIME, through
+    # XRoar's composite renderer.
+    add_library(xroar_render STATIC
+        ${PICO_COCO3_XROAR_DIR}/src/vo_render.c
+        ${PICO_COCO3_XROAR_DIR}/src/ntsc.c
+        ${PICO_COCO3_XROAR_DIR}/src/filter.c
+        ${PICO_COCO3_XROAR_DIR}/src/colourspace.c
+        ${PICO_COCO3_XROAR_DIR}/src/messenger.c
+        ${PICO_COCO3_XROAR_DIR}/src/ui.c
+        ${PICO_COCO3_XROAR_DIR}/portalib/xmalloc.c
+        ${PICO_COCO3_XROAR_DIR}/portalib/intfuncs.c
+        ${PICO_COCO3_XROAR_DIR}/portalib/slist.c
+        xroar_render.c
+    )
+    target_include_directories(xroar_render PRIVATE
+        ${PICO_COCO3_XROAR_DIR}
+        ${PICO_COCO3_XROAR_DIR}/src
+        ${PICO_COCO3_XROAR_DIR}/portalib
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(xroar_render PROPERTIES C_EXTENSIONS ON)
+    # xroar_gime.c has a stand-in for xmalloc, which this has whole.
+    target_compile_definitions(xroar_render PRIVATE xmalloc=xr_xmalloc)
+
+    add_executable(test_composite_oracle test_composite_oracle.c)
+    target_link_libraries(test_composite_oracle PRIVATE pico_coco3_core xroar_gime xroar_render m)
+    target_include_directories(test_composite_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(test_composite_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
 else()
     message(STATUS "pico-coco3: no XRoar at ${PICO_COCO3_XROAR_DIR}; the oracles will skip "
                    "(tools/trace/build-xroar.sh --checkout-only)")
-    foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle)
+    foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle test_composite_oracle)
         add_executable(${t} test_skip.c)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${t} PRIVATE
             SKIP_REASON="no XRoar checkout at ${PICO_COCO3_XROAR_DIR}: run tools/trace/build-xroar.sh --checkout-only")
     endforeach()
 endif()
-foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle)
+foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle test_composite_oracle)
     add_test(NAME ${t} COMMAND ${t})
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
 endforeach()

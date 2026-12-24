@@ -1009,10 +1009,12 @@ size_t coco3_audio_drain_stereo(coco3_t *m, int16_t *dst, size_t max) {
  * reads it through PIA0's col_source, which an input does not drive);
  * PB1, the single bit set as an input, reads the bus back inverted, high
  * while it is under 0.3 of its full scale, once XRoar's sound has fed it
- * back, and low before; PB0, the serial input, low. */
+ * back, and low before; PB3 low with an RGB monitor, high with a
+ * composite one; PB0, the serial input, low. */
 static uint8_t pia1b_pins(const coco3_t *m) {
     uint8_t in = (m->sound_fed && m->sound_level < COCO3_SOUND_PB1_LOW) ? 0x02u : 0x00u;
     if (m->pia0.b.out & m->pia0.b.ddr & 0x40u) in |= 0x04u;
+    if (m->composite) in |= 0x08u;
     return in;
 }
 
