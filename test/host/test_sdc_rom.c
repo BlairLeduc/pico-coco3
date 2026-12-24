@@ -37,11 +37,16 @@ static void turn(guest3_t *u) {
     }
 }
 
+/* SDC-DOS's file, by a name longer than a setting's path may be: a ROM is
+ * found by its SHA-1 whatever it is called, and must then be read. */
+#define FIFTY    "SDC-DOS under a name as long as a card will allow -"
+#define SDC_FILE FIFTY FIFTY FIFTY FIFTY ".ROM"
+
 static const char *power_on(bool mpi) {
     static roms_report_t r;
     memset(&r, 0, sizeof r);
     r.img_found[CART_IMG_SDC] = r.img_found[CART_IMG_DISK] = true;
-    strcpy(r.img_name[CART_IMG_SDC], "SDCDOS.ROM");
+    strcpy(r.img_name[CART_IMG_SDC], SDC_FILE);
     strcpy(r.img_name[CART_IMG_DISK], "DISK11.ROM");
     const char *ram = getenv("COCO3_RAM"), *cpu = getenv("COCO3_CPU");
     guest3_build(&g, ram ? (unsigned)atoi(ram) : 512u,
@@ -234,7 +239,7 @@ int main(int argc, char **argv) {
         return TEST_SKIP_CODE;
     }
     if (!dskio_init(true, SIM_PSRAM) || !card_sim_new() || !card_sim_mkdir("/coco/roms") ||
-        !card_sim_write("/coco/roms/SDCDOS.ROM", sdc, 16384) ||
+        !card_sim_write("/coco/roms/" SDC_FILE, sdc, 16384) ||
         !card_sim_write("/coco/roms/DISK11.ROM", disk, COCO3_DISK_ROM_SIZE))
         return 1;
     if (argc > 5 && !strcmp(argv[1], "-card"))

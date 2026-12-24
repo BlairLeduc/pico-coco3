@@ -18,7 +18,10 @@ _Static_assert(COCO3_CART_POOL == 0x8000u, "CARTS_NO_ROOM says 32K");
 /* Static, not on core 1's 2 KB stack, as roms.c's (hardware-notes.md
  * §2.3). */
 static FIL  s_f;
-static char s_path[COCO3_PATH_MAX + 16];
+/* A setting's path, or a ROM's by the name the boot found it under, which
+ * is as long as FatFs allows (roms.h). */
+static char s_path[sizeof ROMS_DIR + sizeof ((roms_report_t *)0)->img_name[0]];
+_Static_assert(sizeof s_path >= COCO3_PATH_MAX + sizeof CARTS_DIR, "a setting's path");
 
 cart_kind_t carts_kind(const char *name) {
     if (!name[0]) return CART_NONE;
