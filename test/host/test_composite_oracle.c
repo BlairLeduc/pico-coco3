@@ -71,6 +71,7 @@ static uint8_t shade(void) {
 }
 
 static unsigned scenes, failed, coloured, pixels;
+static uint8_t bright[256];   /* panel_bright, a table for speed */
 
 #define RGB565(r, g, b) \
     ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
@@ -95,8 +96,11 @@ static void compare(const char *name) {
             unsigned first = how == COMPOSITE_FULL && x->aa_w == 640u ? 4u : 0u;
             for (unsigned i = first; i < COCO3_PANEL_W; i++) {
                 const uint8_t *a = xr[2u * i], *b = xr[2u * i + 1u];
-                uint16_t want = RGB565((a[0] + b[0] + 1u) / 2u, (a[1] + b[1] + 1u) / 2u,
-                                       (a[2] + b[2] + 1u) / 2u);
+                uint16_t want = RGB565(a[0], a[1], a[2]);
+                if (want != RGB565(b[0], b[1], b[2]))   /* blended by brightness (panel.h) */
+                    want = (uint16_t)((p.code[(bright[a[0]] + bright[b[0]] + 1u) / 2u] & 0xF800u) |
+                                      (p.code[(bright[a[1]] + bright[b[1]] + 1u) / 2u] & 0x07E0u) |
+                                      (p.code[(bright[a[2]] + bright[b[2]] + 1u) / 2u] & 0x001Fu));
                 pixels++;
                 coloured += memcmp(a, plain[2u * i], 3) != 0;
                 if (row[i] != want && !bad++)
@@ -148,6 +152,7 @@ int main(void) {
                                       COMPOSITE_BPI | COMPOSITE_MOCH };
     /* Every colour, by every burst, as XRoar's renderer has it. */
     panel_init(&p);
+    for (unsigned g = 0; g < 256; g++) bright[g] = panel_bright((uint8_t)g);
     for (unsigned f = 0; f < 4; f++) {
         unsigned burst = (flags[f] & COMPOSITE_MOCH) ? 0u : (flags[f] & COMPOSITE_BPI) ? 2u : 1u;
         static uint8_t line[912], out[640][3];

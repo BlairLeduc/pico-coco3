@@ -143,7 +143,8 @@ int main(void) {
     double lc = 0, lr = 0;
     for (unsigned i = 0; i < 8; i++) {
         const uint8_t *g = composite_guns(0)[cmp8[i]];
-        const uint8_t *r = p.gun[PANEL_RGB][rgb8[i]];
+        uint8_t r[3];
+        video_rgb(rgb8[i], &r[0], &r[1], &r[2]);
         lc += lightness(g[0], g[1], g[2]) / 8;
         lr += lightness(r[0], r[1], r[2]) / 8;
     }

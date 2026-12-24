@@ -420,8 +420,11 @@ panel's stripes (red, green, blue from the left, §7): each stripe takes the thi
 its pixel's two ticks it sits over, filtered (1, 2, 3, 2, 1) across five
 stripes, which works through to six weights on the ticks about the
 pixel; a line whose tick pairs are all equal stays 1:1, and Alt+V steps
-the view. The owner looked at both and chose averaged as the default,
-2026-12-05, the sub-pixel view kept behind Alt+V since which pleases
+the view. Since 2026-12-24 both views blend brightness and not codes:
+blended in codes, thin white strokes on black all but vanished on this
+panel's curve (HW §4.12). `PANEL_BLEND_GAMMA` sets the balance between
+white on black and black on white. The owner looked at both views and
+chose averaged as the default, 2026-12-05, the sub-pixel view kept behind Alt+V since which pleases
 more may depend on what is shown; a BGR view, tried while the order was
 unknown, was dropped. The keyboard's layer comes with its test, Ctrl as the CoCo 3's
 CTRL and F1 and F2 as its own, the joysticks into `coco3.c`. Audio, the
@@ -781,13 +784,17 @@ to draw artefacts (CoCo §9.5), and `panel.c` draws a line with them.
   pixels two ticks wide. A real set would colour 80-column text.
 - PIA1's PB3, as an input, reads low with an RGB monitor and high with a
   composite one, by XRoar's coco3.c.
-- pico-coco's correction for the panel's curve (HW §4.12) is not here: this
-  project draws neither monitor through it.
+- pico-coco's correction for the panel's curve (HW §4.12) is not here:
+  this project draws neither monitor's colours through it. Where two share
+  a panel pixel in a 640- or 512-wide mode, they are blended by it, on
+  both monitors (M5, 2026-12-24).
 
 SRAM had 528 bytes to spare in M16's UART0 build, and this needs more. The
 8 KB table of every two colours averaged went: a colour's guns packed in a
 word add to the same average, exactly (`panel_average`), and both monitors
-now share one loop.
+now share one loop. Later that day the packed words went too, for each
+colour's pixel and brightnesses, so that a blend can follow the panel's
+curve (M5).
 
 ## 7. Unverified facts
 
