@@ -61,12 +61,23 @@ static int first_active(void) {
 int main(void) {
     panel_init(&p);
 
-    /* The table: two colours averaged per gun, rounded half up. */
-    CHECK(p.pair[0][0] == 0 && p.pair[0x3F][0x3F] == 0xFFFFu, "black and white");
-    CHECK(p.pair[0x00][0x3F] == RGB565(128, 128, 128), "black and white: grey %04X",
-          p.pair[0x00][0x3F]);
-    CHECK(p.pair[0x24][0x12] == RGB565(255 / 2 + 1, 255 / 2 + 1, 0), "red and green: %04X",
-          p.pair[0x24][0x12]);
+    /* Two colours averaged per gun, rounded half up. */
+    #define PAIR(a, b) panel_average(p.pack[PANEL_RGB][a], p.pack[PANEL_RGB][b])
+    CHECK(PAIR(0, 0) == 0 && PAIR(0x3F, 0x3F) == 0xFFFFu, "black and white");
+    CHECK(PAIR(0x00, 0x3F) == RGB565(128, 128, 128), "black and white: grey %04X",
+          PAIR(0x00, 0x3F));
+    CHECK(PAIR(0x24, 0x12) == RGB565(255 / 2 + 1, 255 / 2 + 1, 0), "red and green: %04X",
+          PAIR(0x24, 0x12));
+    /* Every pair in every set of colours, against the sum written out. */
+    unsigned off565 = 0;
+    for (unsigned k = 0; k < PANEL_COLOURS; k++)
+        for (unsigned i = 0; i < 64u * 64u; i++) {
+            const uint8_t *g = p.gun[k][i >> 6], *h = p.gun[k][i & 63u];
+            off565 += panel_average(p.pack[k][i >> 6], p.pack[k][i & 63u]) !=
+                      RGB565((g[0] + h[0] + 1u) / 2u, (g[1] + h[1] + 1u) / 2u,
+                             (g[2] + h[2] + 1u) / 2u);
+        }
+    CHECK(off565 == 0, "%u pairs of colours are not their average", off565);
 
     boot();
     mode640(0x00);
@@ -260,7 +271,7 @@ int main(void) {
             static unsigned in[3][960];
             for (unsigned x = 0; x < 320; x++)
                 for (unsigned c = 0; c < 3; c++) {
-                    unsigned g0 = q.gun[ticks[2 * x] & 63][c], g1 = q.gun[ticks[2 * x + 1] & 63][c];
+                    unsigned g0 = q.gun[PANEL_RGB][ticks[2 * x] & 63][c], g1 = q.gun[PANEL_RGB][ticks[2 * x + 1] & 63][c];
                     in[c][3 * x] = 2 * g0;
                     in[c][3 * x + 1] = g0 + g1;
                     in[c][3 * x + 2] = 2 * g1;

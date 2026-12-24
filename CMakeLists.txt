@@ -24,6 +24,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/keymatrix.c
     src/core/keymap_picocalc.c
     src/core/keylayout.c
+    src/core/composite.c
     src/core/panel.c
     src/core/sha1.c
     src/core/cart.c

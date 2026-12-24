@@ -12,8 +12,8 @@
 #      slots shown, None while the port runs one cartridge; Esc, not
 #      applied. Then CPU to the other, Apply and Hard Reset: the log's
 #      power-on names it. Then back again, applied.
-#   3. Setup: the backlight down a step and up again; Video says RGB
-#      alone.
+#   3. Setup: the backlight down a step and up again; Video to the other
+#      monitor and back (M18).
 #   4. Snapshots: slot 8 saved, its row shown with its date (the DS3231's
 #      day, on the UART0 build) and deleted again.
 #
@@ -65,11 +65,12 @@ type '\t\t\r'; sleep 14; dump    # Tab to the button, Apply and Hard Reset
 type $'\x85'; sleep 1
 type '\006\t\t\r'; sleep 14; dump   # back again
 
-mark "3. Setup: the backlight down and up, Video RGB alone"
+mark "3. Setup: the backlight down and up, Video to and fro"
 type $'\x84'; sleep 1
-type '\016\016\016\002'; dump 0  # Backlight down
+type '\016\016\016\016\016\002'; dump 0  # Backlight down
 type '\006'; dump 0              # and up
-type '\020\020\006'; dump 0      # Video: RGB alone
+type '\020\020\020\020\006'; dump 0   # Video: the other
+type '\006'; dump 0              # and back
 type '\033'; sleep 1
 
 mark "4. Snapshots: slot 8 saved, shown with its date, deleted"

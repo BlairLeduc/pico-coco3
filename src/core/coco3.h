@@ -85,6 +85,11 @@ typedef struct coco3_s {
     uint16_t joy_axis[COCO3_JOYSTICKS][2];
     uint8_t  joy_buttons;
 
+    /* The monitor is a composite one, not RGB: PIA1's PB3 as an input,
+     * which an RGB monitor pulls low, reads high (design.md §7). The
+     * port's, like the keys, not state. */
+    bool     composite;
+
     /* Time, in oscillator ticks: the tick count at the CPU cycle count
      * cyc0, and the ticks a cycle takes from there. */
     uint64_t tick0, cyc0;

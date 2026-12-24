@@ -13,21 +13,31 @@
 
 void panel_init(panel_t *p) {
     memset(p, 0, sizeof *p);
-    for (unsigned a = 0; a < 64u; a++)
-        for (unsigned b = 0; b < 64u; b++) {
-            uint8_t r0, g0, b0, r1, g1, b1;
-            video_rgb((uint8_t)a, &r0, &g0, &b0);
-            video_rgb((uint8_t)b, &r1, &g1, &b1);
-            /* Rounded as coco3-shot rounds, so the two agree. */
-            p->pair[a][b] = RGB565((r0 + r1 + 1u) / 2u, (g0 + g1 + 1u) / 2u, (b0 + b1 + 1u) / 2u);
+    static const uint8_t vmode[PANEL_COLOURS] = { 0, 0, COMPOSITE_BPI, COMPOSITE_MOCH };
+    for (unsigned k = 0; k < PANEL_COLOURS; k++) {
+        const uint8_t (*from)[3] = composite_guns(vmode[k]);
+        for (unsigned c = 0; c < 64u; c++) {
+            uint8_t *g = p->gun[k][c];
+            if (k == PANEL_RGB) video_rgb((uint8_t)c, &g[0], &g[1], &g[2]);
+            else memcpy(g, from[c], 3);
+            p->pack[k][c] = (2u * g[1] + 1u) << 22 | (2u * g[0] + 1u) << 11 | (2u * g[2] + 1u);
         }
-    for (unsigned c = 0; c < 64u; c++) video_rgb((uint8_t)c, &p->gun[c][0], &p->gun[c][1], &p->gun[c][2]);
+    }
     p->top = 0;
     p->view = PANEL_AVERAGE;
 }
 
 void panel_set_view(panel_t *p, unsigned view) {
     p->view = (uint8_t)(view < PANEL_VIEWS ? view : PANEL_AVERAGE);
+    p->valid = false;
+}
+
+void panel_set_video(panel_t *p, bool composite, unsigned artefacts, bool red) {
+    if (artefacts >= COMPOSITE_HOWS) artefacts = COMPOSITE_OFF;
+    if (p->composite == composite && p->artefacts == artefacts && p->red == red) return;
+    p->composite = composite;
+    p->artefacts = (uint8_t)artefacts;
+    p->red = red;
     p->valid = false;
 }
 
@@ -53,14 +63,16 @@ int panel_top(const panel_t *p, const video_frame_t *f) {
  * row's. A border line is drawn from its colour alone, and the writes
  * within it: the mode, the row counter, the timer's flip and the palette
  * it carries besides change from field to field without changing it
- * (seen on the board, M5). */
-static uint32_t line_hash(const video_frame_t *f, const video_line_t *l) {
+ * (seen on the board, M5). On a composite monitor VMODE's BPI and MOCH
+ * change that colour, so there they are read too. */
+static uint32_t line_hash(const video_frame_t *f, const video_line_t *l, bool composite) {
     uint32_t h = 2166136261u;
     const video_change_t *c = video_changes(f, l);
     unsigned nc = c ? l->nchg : 0u;
     if (l->kind != VIDEO_ACTIVE) {
         h = (h ^ l->kind) * 16777619u;
         h = (h ^ l->border) * 16777619u;
+        if (composite) h = (h ^ (l->vmode & (COMPOSITE_BPI | COMPOSITE_MOCH))) * 16777619u;
         /* Where in it a write shows. */
         if (nc) h = (h ^ video_window_tick(l)) * 16777619u;
     } else {
@@ -96,7 +108,7 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
     unsigned n = 0;
     for (unsigned y = 0; y < COCO3_PANEL_H; y++) {
         const video_line_t *l = row_line(p, f, y);
-        uint32_t h = l ? line_hash(f, l) : 0u;
+        uint32_t h = l ? line_hash(f, l, p->composite) : 0u;
         dirty[y] = !p->valid || h != p->hash[y];
         p->hash[y] = h;
         n += dirty[y];
@@ -115,9 +127,8 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
  * (0, 0, 4, 8, 5, 1)/18; ticks past the line's ends are its end ticks.
  * Where those six ticks are one colour, the pixel is that colour, as
  * the filter would make it. */
-static void COCO3_HOT2(subpixel_row)(const panel_t *p, const uint8_t px[COCO3_VIDEO_WIDTH],
+static void COCO3_HOT2(subpixel_row)(const uint8_t (*gun)[3], const uint8_t px[COCO3_VIDEO_WIDTH],
                                      uint16_t out[COCO3_PANEL_W]) {
-    const uint8_t (*gun)[3] = p->gun;
     /* The six ticks t - 2 to t + 3 slide on by two a pixel. */
     uint8_t c0 = px[0] & 63u, c1 = c0, c2 = px[0] & 63u, c3 = px[1] & 63u;
     uint8_t c4 = px[2] & 63u, c5 = px[3] & 63u;
@@ -129,7 +140,7 @@ static void COCO3_HOT2(subpixel_row)(const panel_t *p, const uint8_t px[COCO3_VI
             c5 = px[t + 3u < COCO3_VIDEO_WIDTH ? t + 3u : COCO3_VIDEO_WIDTH - 1u] & 63u;
         }
         if (c0 == c1 && c1 == c2 && c2 == c3 && c3 == c4 && c4 == c5) {
-            out[x] = p->pair[c0][c0];
+            out[x] = RGB565(gun[c0][0], gun[c0][1], gun[c0][2]);
             continue;
         }
         const uint8_t *g0 = gun[c0], *g1 = gun[c1], *g2 = gun[c2];
@@ -145,6 +156,13 @@ static void COCO3_HOT2(subpixel_row)(const panel_t *p, const uint8_t px[COCO3_VI
     }
 }
 
+/* Is any pixel's pair of ticks two colours? */
+static bool COCO3_HOT2(split_pairs)(const uint8_t px[COCO3_VIDEO_WIDTH]) {
+    for (unsigned x = 0; x < COCO3_PANEL_W; x++)
+        if (px[2u * x] != px[2u * x + 1u]) return true;
+    return false;
+}
+
 void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
                uint16_t out[COCO3_PANEL_W]) {
     const video_line_t *l = row_line(p, f, y);
@@ -154,14 +172,30 @@ void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
     }
     uint8_t *px = p->px;
     video_render(l, video_changes(f, l), px);
-    if (p->view != PANEL_AVERAGE && l->kind == VIDEO_ACTIVE) {
-        for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
-            if (px[2u * x] != px[2u * x + 1u]) {
-                subpixel_row(p, px, out);
-                return;
-            }
+    bool active = l->kind == VIDEO_ACTIVE;
+    unsigned k = PANEL_RGB;
+    if (p->composite) {
+        k = (l->vmode & COMPOSITE_MOCH) ? PANEL_CMP_MONO
+          : (l->vmode & COMPOSITE_BPI) ? PANEL_CMP_BPI : PANEL_CMP;
+        /* With MOCH the GIME's own modes put out each intensity's grey,
+         * and the rest their colours' luminance (XRoar's cmask). */
+        if (active && k == PANEL_CMP_MONO && !(l->init0 & 0x80u)) {
+            unsigned a0 = (COCO3_VIDEO_WIDTH - video_active_ticks(l)) / 2u;
+            for (unsigned i = a0; i < COCO3_VIDEO_WIDTH - a0; i++) px[i] &= 0x30u;
         }
     }
-    for (unsigned x = 0; x < COCO3_PANEL_W; x++)
-        out[x] = p->pair[px[2u * x] & 63u][px[2u * x + 1u] & 63u];
+    if (p->view != PANEL_AVERAGE && active && split_pairs(px)) {
+        subpixel_row((const uint8_t (*)[3])p->gun[k], px, out);
+    } else {
+        const uint32_t *pack = p->pack[k];
+        for (unsigned x = 0; x < COCO3_PANEL_W; x++)
+            out[x] = panel_average(pack[px[2u * x] & 63u], pack[px[2u * x + 1u] & 63u]);
+    }
+    if (p->composite) {
+        /* A 640-wide active area's neighbours are the border, outside px. */
+        bool whole = active && video_active_ticks(l) == COCO3_VIDEO_WIDTH;
+        composite_artefacts(px, l->vmode, p->artefacts, p->red,
+                            whole ? l->border & 63u : px[0],
+                            whole ? l->border & 63u : px[COCO3_VIDEO_WIDTH - 1u], out);
+    }
 }

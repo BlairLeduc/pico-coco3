@@ -135,10 +135,10 @@ void video_render(const video_line_t *l, const video_change_t *chg,
                   uint8_t out[COCO3_VIDEO_WIDTH]);
 
 /* The six-bit colour as an RGB monitor shows it: RGBrgb, each gun's two
- * bits a level of four, in the ratio of the voltages XRoar cites as
- * measured, 0, 1, 1.6 and 2 V, white at full (design.md §7). */
+ * bits a level of four, as measured off the scope photographs in Tandy's
+ * Service Manual: 0, 0.29, 0.69 and 1 of the swing (design.md §7). */
 static inline void video_rgb(uint8_t c, uint8_t *r, uint8_t *g, uint8_t *b) {
-    static const uint8_t lv[4] = { 0, 128, 204, 255 };
+    static const uint8_t lv[4] = { 0, 75, 176, 255 };
     *r = lv[((c >> 4) & 2u) | ((c >> 2) & 1u)];
     *g = lv[((c >> 3) & 2u) | ((c >> 1) & 1u)];
     *b = lv[((c >> 2) & 2u) | (c & 1u)];

@@ -13,7 +13,8 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M15 done, 2026-12-08; M16 and M17, the CoCo SDC, done 2026-12-24** (`docs/milestones.md` is the log,
+**Status: M15 done, 2026-12-08; M16 and M17, the CoCo SDC, and M18, the
+composite monitor, done 2026-12-24** (`docs/milestones.md` is the log,
 newest first; `docs/design.md` §6 the plan). Guest facts in `design.md`
 are from memory until §7 says how they were settled.
 
@@ -106,6 +107,7 @@ tools/mame/fetch-mame.sh
 # a field of the picture as the panel will show it (design.md §6 M4)
 build/host/coco3-shot -type 'WIDTH 40\n' out/shot.ppm   # BASIC, the ROM in roms/
 build/host/coco3-shot -card 2 out/card2.ppm              # a test card, no ROM
+build/host/coco3-shot -composite -phase red out/cmp.ppm  # on a composite monitor
 
 # firmware: the newest SDK and toolchain under ~/.pico-sdk, unless
 # PICO_SDK_PATH names one that exists

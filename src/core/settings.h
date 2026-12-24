@@ -15,6 +15,10 @@
  *                                  R DIGITAL, R ANALOG (CoCo §11.4)
  *   view        = averaged | subpixel  how a 640-wide line is drawn on
  *                                  the panel's 320 (panel.h)
+ *   video       = rgb | composite  the monitor (composite.h)
+ *   artifacts   = off | simple | full    a composite monitor's artefact
+ *                                  colours, spelt as the CoCo's manuals
+ *   artifact_phase = blue | red    which of their two colours is which
  *   disk_sounds = on | off         the drives' steps and motor heard
  *   boot_disk   = <file>           a disk in /coco/disks/ put in drive 0;
  *   boot_disk1 .. boot_disk3       and in drives 1 to 3
@@ -77,6 +81,9 @@ typedef struct {
     unsigned    backlight;   /* 1-15, as the menu shows it; 0 leaves the
                                 panel's own, and a save keeps the file's  */
     unsigned    view;        /* PANEL_AVERAGE or PANEL_SUB_RGB            */
+    unsigned    composite;   /* 1 for a composite monitor, 0 for RGB      */
+    unsigned    artefacts;   /* COMPOSITE_OFF, _SIMPLE or _FULL           */
+    unsigned    artefact_red;   /* 1 for the red phase, 0 for the blue    */
     bool        disk_sounds; /* the drives' steps and motor (drivesnd.h)  */
     /* A layout's name, upper case; "" is the standard map. */
     char        layout[COCO3_KEYMAP_NAME_LEN + 1];
@@ -152,5 +159,8 @@ const char *settings_ram_str(unsigned ram_k);
 const char *settings_cpu_str(coco3_cpu_t cpu);
 const char *settings_gime_str(coco3_gime_t gime);
 const char *settings_view_str(unsigned view);
+const char *settings_video_str(unsigned composite);
+const char *settings_artefacts_str(unsigned how);
+const char *settings_phase_str(unsigned red);
 
 #endif /* PICO_COCO3_SETTINGS_H */

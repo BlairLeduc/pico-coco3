@@ -61,6 +61,17 @@ floppy images work, and so do hard disk images such as VHD files. The CoCo
 SDC replaces the disk controller, and snapshots are not available with one
 fitted. Its flash memory cannot be programmed.
 
+### Use a composite monitor
+
+Some games were drawn for a composite monitor or a TV, where fine
+black-and-white patterns show as colours. In **Setup** (F4), set
+**Video** to **Composite**. If blue and orange are the wrong way round,
+change **Phase**. **Artifacts** sets how those colours are drawn.
+
+BASIC's colours are different on each monitor: type `PALETTE CMP` for a
+composite one, or `PALETTE RGB` for RGB. The settings file has the same
+choices, as `video`, `artifacts` and `artifact_phase`.
+
 ## Controls
 
 F1 and F2 go to the emulated CoCo 3. Use F3 for **Disks**, F4 for

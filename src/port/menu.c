@@ -179,8 +179,8 @@ _Static_assert(SNAP_BUTTONS < ROW_STATUS, "the Snapshots page's rows fit");
 
 /* Setup's rows, in groups a blank row apart: the arrows; the picture
  * and the backlight; the volume. */
-enum { D_ARROWS, D_VIDEO, D_VIEW, D_BACKLIGHT, D_VOLUME, D_COUNT };
-static const int k_setup_row[D_COUNT] = { 0, 2, 3, 4, 6 };
+enum { D_ARROWS, D_VIDEO, D_ARTEFACTS, D_PHASE, D_VIEW, D_BACKLIGHT, D_VOLUME, D_COUNT };
+static const int k_setup_row[D_COUNT] = { 0, 2, 3, 4, 5, 6, 8 };
 
 /* The Machine page's rows. The CPU and RAM; then CONNECT, one cartridge
  * or a Multi-Pak; one cartridge has CART, a Multi-Pak SWITCH and its
@@ -381,9 +381,14 @@ static void draw_setup(void) {
     char v[24];
     setting(ROW_TOP + k_setup_row[D_ARROWS], ' ', false, "Arrows",
             arrows_label(arrows_index(st->layout), v), s.setup == D_ARROWS);
-    /* RGB alone: the composite monitor's colours are not modelled
-     * (design.md §6 M4; the owner, 2026-12-07). */
-    setting(ROW_TOP + k_setup_row[D_VIDEO], ' ', false, "Video", "RGB", s.setup == D_VIDEO);
+    /* The monitor, and a composite one's artefacts (design.md §6 M18). */
+    static const char *const how[COMPOSITE_HOWS] = { "None", "Simple", "Full" };
+    setting(ROW_TOP + k_setup_row[D_VIDEO], ' ', false, "Video",
+            st->composite ? "Composite" : "RGB", s.setup == D_VIDEO);
+    setting(ROW_TOP + k_setup_row[D_ARTEFACTS], ' ', false, "Artifacts",
+            how[st->artefacts % COMPOSITE_HOWS], s.setup == D_ARTEFACTS);
+    setting(ROW_TOP + k_setup_row[D_PHASE], ' ', false, "Phase",
+            st->artefact_red ? "Red" : "Blue", s.setup == D_PHASE);
     setting(ROW_TOP + k_setup_row[D_VIEW], ' ', false, "640px",
             st->view == PANEL_SUB_RGB ? "Sub-pixel" : "Average", s.setup == D_VIEW);
     snprintf(v, sizeof v, "%u", s.backlight / BKL_STEP);
@@ -872,7 +877,15 @@ static void key_setup(uint8_t c) {
         break;
     }
     case D_VIDEO:
-        say(" Composite is not in this firmware.", "");
+        st->composite = !st->composite;
+        break;
+    case D_ARTEFACTS:
+        st->artefacts = (st->artefacts + COMPOSITE_HOWS + (unsigned)dir) % COMPOSITE_HOWS;
+        if (!st->composite) say(" Shown when Video is Composite.", "");
+        break;
+    case D_PHASE:
+        st->artefact_red = !st->artefact_red;
+        if (!st->composite) say(" Shown when Video is Composite.", "");
         break;
     case D_VIEW:
         st->view = st->view == PANEL_SUB_RGB ? PANEL_AVERAGE : PANEL_SUB_RGB;

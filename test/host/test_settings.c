@@ -29,6 +29,8 @@ int main(void) {
               "512 KB and the MC6809E, the machine's own");
         CHECK(d.volume == 8u && d.backlight == 0u, "full volume, the panel's backlight");
         CHECK(d.view == PANEL_AVERAGE, "averaged, the owner's choice (design.md §6 M5)");
+        CHECK(!d.composite && d.artefacts == COMPOSITE_FULL && !d.artefact_red,
+              "an RGB monitor; a composite one's artefacts full, in the blue phase");
         CHECK(d.disk_sounds && !d.layout[0], "the drives heard, the standard keys");
         CHECK(d.stereo, "an Orchestra-90 in stereo, as pico-coco");
         CHECK(!strcmp(d.sdc_dir, "/coco/sdc"), "the CoCo SDC's card: %s", d.sdc_dir);
@@ -56,6 +58,9 @@ int main(void) {
             "backlight = 15\r\n"
             "layout    = l analog\r\n"
             "VIEW      = SubPixel\r\n"
+            "Video     = Composite\r\n"
+            "artifacts = Simple\r\n"
+            "artifact_phase = RED\r\n"
             "disk_sounds = Off\r\n"
             "stereo    = OFF\r\n"
             "orch90_filter = off\r\n"
@@ -69,6 +74,8 @@ int main(void) {
         CHECK(strcmp(s.layout, "L ANALOG") == 0, "the layout in capitals with its space: %s",
               s.layout);
         CHECK(s.view == PANEL_SUB_RGB, "view = subpixel");
+        CHECK(s.composite && s.artefacts == COMPOSITE_SIMPLE && s.artefact_red,
+              "video, artifacts, artifact_phase");
         CHECK(!s.disk_sounds, "disk_sounds = off");
         CHECK(!s.stereo, "stereo = off");
         CHECK(!s.orch90_filter, "orch90_filter = off");
@@ -134,7 +141,10 @@ int main(void) {
             { "disc_sounds = on\n",    SET_UNKNOWN },     /* the CoCo's word is disk */
             { "basic = extended\n",    SET_UNKNOWN },     /* pico-coco's keys */
             { "vdg = 6847t1\n",        SET_UNKNOWN },
-            { "artifacts = full\n",    SET_UNKNOWN },
+            { "artefacts = full\n",    SET_UNKNOWN },     /* the CoCo's spelling */
+            { "artifacts = on\n",      SET_BAD_VALUE },
+            { "artifact_phase = random\n", SET_BAD_VALUE },   /* pico-coco's (design.md §6 M18) */
+            { "video = cmp\n",         SET_BAD_VALUE },
             { "boot_disk4 = x.dsk\n",  SET_UNKNOWN },     /* four drives, 0 to 3 */
         };
         for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
