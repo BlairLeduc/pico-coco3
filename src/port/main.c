@@ -66,7 +66,7 @@ int main(void) {
 
     /* Core 1 is not running yet, so printf may block. */
     board_log_banner(&g_board);
-    printf("  firmware     : %s (M14)\n", PICO_COCO3_VERSION);
+    printf("  firmware     : %s (M16)\n", PICO_COCO3_VERSION);
     if (!clocks_ok) printf("  WARNING: clk_sys is not at 300 MHz (design.md §5, D3)\n");
     board_psram_t ps;
     board_psram_check(&ps);

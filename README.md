@@ -41,6 +41,24 @@ Put ordinary cartridge images in `/coco/carts/` and select them from
 **Machine**. The emulator stores snapshots in `/coco/snaps3/`. Choose
 **Save Settings** in the main menu to write `/coco/coco3.ini`.
 
+### Use a CoCo SDC
+
+Some software needs a CoCo SDC and reads files straight from its SD
+card. Here, a folder on the PicoCalc's card takes the place of that card.
+
+1. Put the **SDC-DOS** ROM in `/coco/roms/`. Version 1.75 is tested.
+2. Copy the files you would put on the CoCo SDC's card to `/coco/sdc/`,
+   or to a folder inside it.
+3. In **Machine**, set the cartridge, or a Multi-Pak slot, to
+   **CoCo SDC**. Choose the folder under **SD Card**, then
+   **Apply and Hard Reset**.
+
+If the folder has a `STARTUP.CFG`, its disks are mounted at power-on.
+Otherwise mount one from BASIC with `DRIVE 0,"NAME"`. For a folder
+elsewhere on the card, set `sdc_dir` in `/coco/coco3.ini`. The CoCo SDC
+replaces the disk controller, and snapshots are not available with one
+fitted.
+
 ## Controls
 
 F1 and F2 go to the emulated CoCo 3. Use F3 for **Disks**, F4 for

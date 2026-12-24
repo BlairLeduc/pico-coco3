@@ -39,6 +39,7 @@
 #include "pico_coco3_version.h"
 #include "rtc.h"
 #include "sd.h"
+#include "sdcio.h"
 #include "settingsio.h"
 #include "snapio.h"
 #include "southbridge.h"
@@ -182,13 +183,13 @@ static const int k_setup_row[D_COUNT] = { 0, 2, 3, 4, 6 };
 enum { R_CPU, R_RAM, R_GIME, R_CONNECT, R_CART, R_SWITCH, R_SLOT1, R_SLOT2, R_SLOT3, R_SLOT4,
        R_SUB1, R_SUB2, R_APPLY, R_COUNT };
 _Static_assert(R_SLOT4 - R_SLOT1 + 1 == COCO3_MPI_SLOTS, "a row for each slot");
-enum { S_ROM, S_RSDOS_ROM, S_SNDS, S_STEREO, S_FILTER };
+enum { S_ROM, S_RSDOS_ROM, S_SNDS, S_STEREO, S_FILTER, S_SDC_ROM, S_SDC_DIR };
 #define MACHINE_SUB_ROW_MPI (ROW_TOP + 12)   /* the slot's settings, under a blank row */
 _Static_assert(MACHINE_SUB_ROW_MPI + 1 < ROW_BUTTONS, "the Machine page's rows fit");
 
 /* A cartridge as the Machine page steps through them; the SmartWatch in
  * a Multi-Pak's slots only, as pico-coco (the owner, 2026-12-07). */
-enum { MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_RS232, MK_CLOCK, MK_ROM, MK_COUNT };
+enum { MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_RS232, MK_SDC, MK_CLOCK, MK_ROM, MK_COUNT };
 
 /* The staged positions: the four slots, then the single cartridge. */
 #define POS_SINGLE COCO3_MPI_SLOTS
@@ -203,6 +204,7 @@ typedef struct {
     int         kind[POSITIONS];
     char        rom[POSITIONS][COCO3_PATH_MAX];   /* a ROM's image, kept
                                              while another kind is shown */
+    char        sdc_dir[COCO3_SDC_DIR_MAX];  /* the CoCo SDC's card    */
 } machine_t;
 
 /* The arrows' choices, in the Setup row's order: the left stick's two,
@@ -410,6 +412,11 @@ static const char *tail(const char *p, size_t n) {
     return len > n ? p + (len - n) : p;
 }
 
+/* A CoCo SDC's drives are its software's to change (sdcio.h). */
+static bool sdc_drives(void) {
+    return s.m->port.sdc_slot >= 0;
+}
+
 static void draw_disks(void) {
     char l[COLS + 1];
     const char *in = dskio_inserted(s_drive);
@@ -440,6 +447,7 @@ static void draw_disks(void) {
     }
     if (!disk_rows() && s.card) line(DISK_LIST_ROW, " No disks here.", false);
     if (!coco3_disk_fdc(s.m)) line(ROW_BUTTONS - 1, " No disk controller: see Machine.", false);
+    if (sdc_drives()) line(ROW_BUTTONS - 1, " The CoCo SDC mounts its own disks.", false);
     static const char *const button[] = { "[Eject]", "[New Disk]" };
     draw_buttons(ROW_BUTTONS, 1, button, 2, s.focus - K_EJECT);
 }
@@ -577,10 +585,14 @@ static void key_disks(uint8_t c) {
     case PICOCALC_KEY_ENTER: {
         s.status[0] = 0;
         if (!s.card) { say(" No card.", ""); return; }
+        const dirlist_entry_t *e = s.focus == K_LIST ? disk_entry(s.sel) : NULL;
+        if (sdc_drives() && (s.focus != K_LIST || (e && !(e->flags & DIRLIST_FOLDER)))) {
+            say(" Mount it from the CoCo: DRIVE 0,\"X\"", "");
+            return;
+        }
         if (s.focus == K_EJECT) { insert(NULL, NULL); return; }
         if (s.focus == K_NEW) { name_start(); return; }
         if (s.sel == 0 && disk_up()) { disks_up(); return; }
-        const dirlist_entry_t *e = disk_entry(s.sel);
         if (!e) return;
         char full[COCO3_PATH_MAX];
         if (!dirlist_join(full, sizeof full, s_dir, e->name)) { say(" The path is too long.", ""); return; }
@@ -859,7 +871,7 @@ static void key_setup(uint8_t c) {
 /* ---- the Machine page ------------------------------------------------------ */
 
 static const char *const k_kind_label[MK_COUNT] = {
-    "None", "Disk Controller", "Speech/Sound", "Orchestra-90", "RS-232 Pak", "SmartWatch",
+    "None", "Disk Controller", "Speech/Sound", "Orchestra-90", "RS-232 Pak", "CoCo SDC", "SmartWatch",
     "ROM Cartridge",
 };
 
@@ -870,6 +882,7 @@ static void stage_name(machine_t *mc, unsigned pos, const char *name) {
     case CART_SSC:        mc->kind[pos] = MK_SSC; break;
     case CART_ORCH90:     mc->kind[pos] = MK_ORCH90; break;
     case CART_RS232:      mc->kind[pos] = MK_RS232; break;
+    case CART_SDC:        mc->kind[pos] = MK_SDC; break;
     case CART_SMARTWATCH: mc->kind[pos] = MK_CLOCK; break;
     case CART_ROM:
         mc->kind[pos] = MK_ROM;
@@ -886,6 +899,7 @@ static const char *staged_name(const machine_t *mc, unsigned pos) {
     case MK_SSC:    return CARTS_SSC;
     case MK_ORCH90: return CARTS_ORCH90;
     case MK_RS232:  return CARTS_RS232;
+    case MK_SDC:    return CARTS_SDC;
     case MK_CLOCK:  return CARTS_SMARTWATCH;
     case MK_ROM:    return mc->rom[pos];
     }
@@ -898,6 +912,7 @@ static void stage_running(machine_t *mc) {
     mc->cpu = g_ui.cpu;
     mc->ram_k = g_ui.ram_k;
     mc->gime = g_ui.gime;
+    snprintf(mc->sdc_dir, sizeof mc->sdc_dir, "%s", g_ui.set.sdc_dir);
     const port_media_t *pm = &g_boot.port;
     mc->mpi = pm->mpi;
     mc->sw = pm->mpi ? pm->mpi_switch + 1u : g_ui.set.mpi_switch;
@@ -914,6 +929,7 @@ static unsigned machine_pos(void) {
 
 static bool pos_differs(unsigned pos) {
     if (s_st.kind[pos] != s_run.kind[pos]) return true;
+    if (s_st.kind[pos] == MK_SDC) return strcasecmp(s_st.sdc_dir, s_run.sdc_dir) != 0;
     return s_st.kind[pos] == MK_ROM && strcasecmp(base(s_st.rom[pos]), base(s_run.rom[pos]));
 }
 
@@ -949,6 +965,7 @@ static bool row_changed(int id) {
 static int machine_subs(int kind, int out[2]) {
     if (kind == MK_ROM) { out[0] = S_ROM; return 1; }
     if (kind == MK_RSDOS) { out[0] = S_RSDOS_ROM; out[1] = S_SNDS; return 2; }
+    if (kind == MK_SDC) { out[0] = S_SDC_ROM; out[1] = S_SDC_DIR; return 2; }
     if (kind == MK_ORCH90) { out[0] = S_STEREO; out[1] = S_FILTER; return 2; }
     return 0;
 }
@@ -1040,6 +1057,14 @@ static void draw_machine(void) {
             case S_RSDOS_ROM:
                 setting(row[i], m2, true, "ROM", "RS-DOS", sel);
                 break;
+            case S_SDC_ROM:
+                setting(row[i], m2, true, "ROM", "SDC-DOS", sel);
+                break;
+            case S_SDC_DIR:
+                /* The end of it, where two folders differ. */
+                m2 = strcasecmp(s_st.sdc_dir, s_run.sdc_dir) ? '*' : ' ';
+                setting(row[i], m2, true, "SD Card", s_st.sdc_dir[0] ? tail(s_st.sdc_dir, 18) : "/", sel);
+                break;
             case S_SNDS:
                 /* The drives' steps and motor (drivesnd.h). */
                 setting(row[i], m2, true, "Sounds", on_off(g_ui.set.disk_sounds), sel);
@@ -1109,6 +1134,33 @@ static void next_rom(unsigned pos, int dir) {
     snprintf(s_st.rom[pos], sizeof s_st.rom[pos], "%s", s_list.e[at].name);
 }
 
+/* The next folder for the CoCo SDC's card: COCO3_SDC_DIR, the folders in
+ * it, and the one the settings have if it is neither. The list is the
+ * page's, whose cartridges are read into it again after. */
+static void next_sdc_dir(int dir) {
+    dirlist_t *l = &s_list;
+    if (!s.card) {
+        say(" No card.", "");
+        return;
+    }
+    if (!dskio_folders(COCO3_SDC_DIR, l)) say(" No folder " COCO3_SDC_DIR, "");
+    /* -1 COCO3_SDC_DIR, 0 up a folder in it, n the settings' own. */
+    int n = (int)l->n, at = -1;
+    bool own = !dirlist_within(g_ui.set.sdc_dir, COCO3_SDC_DIR) ||
+               strchr(dirlist_below(g_ui.set.sdc_dir, COCO3_SDC_DIR), '/');
+    const char *below = dirlist_below(s_st.sdc_dir, COCO3_SDC_DIR);
+    if (own && !strcasecmp(s_st.sdc_dir, g_ui.set.sdc_dir)) at = n;
+    for (int i = 0; i < n; i++)
+        if (!strcasecmp(l->e[i].name, below)) at = i;
+    int choices = n + 1 + (own ? 1 : 0);
+    do {
+        at = (at + 1 + choices + (dir < 0 ? -1 : 1)) % choices - 1;
+        if (at < 0) snprintf(s_st.sdc_dir, sizeof s_st.sdc_dir, "%s", COCO3_SDC_DIR);
+        else if (at == n) snprintf(s_st.sdc_dir, sizeof s_st.sdc_dir, "%s", g_ui.set.sdc_dir);
+    } while (at >= 0 && at < n && !dirlist_join(s_st.sdc_dir, sizeof s_st.sdc_dir, COCO3_SDC_DIR, l->e[at].name));
+    if (!carts_list(l)) dirlist_clear(l);
+}
+
 /* Up or down the rows shown: the settings rows alone while Enter has
  * gone into them, else every other row. A slot chosen is the one the
  * settings rows are for. */
@@ -1144,6 +1196,7 @@ static void machine_apply(void) {
     want_set.gime = s_st.gime;
     want_set.ram_k = s_st.ram_k;
     want_set.mpi_switch = s_st.sw;
+    snprintf(want_set.sdc_dir, sizeof want_set.sdc_dir, "%s", s_st.sdc_dir);
     if (s_st.mpi) {
         snprintf(want_set.cart, sizeof want_set.cart, "%s", CARTS_MPI);
         for (unsigned k = 0; k < COCO3_MPI_SLOTS; k++) {
@@ -1167,6 +1220,10 @@ static void machine_apply(void) {
         carts_from_settings(&want, &want_set);
         if (carts_has(&want, CART_RSDOS) && !g_boot.report.img_found[CART_IMG_DISK]) {
             say(" No Disk BASIC in " ROMS_DIR, "");
+            return;
+        }
+        if (carts_has(&want, CART_SDC) && !g_boot.report.img_found[CART_IMG_SDC]) {
+            say(" No SDC-DOS in " ROMS_DIR, "");
             return;
         }
         if (!s.card) {
@@ -1269,7 +1326,9 @@ static void key_machine(uint8_t c) {
         /* The settings beside the image take effect at once, as Setup's. */
         switch (sub[s.msel - R_SUB1]) {
         case S_ROM:       next_rom(pos, dir); break;
-        case S_RSDOS_ROM: return;
+        case S_RSDOS_ROM:
+        case S_SDC_ROM:   return;
+        case S_SDC_DIR:   next_sdc_dir(dir); break;
         case S_SNDS:      g_ui.set.disk_sounds = !g_ui.set.disk_sounds; return;
         case S_STEREO:    g_ui.set.stereo = !g_ui.set.stereo; return;
         case S_FILTER:    g_ui.set.orch90_filter = !g_ui.set.orch90_filter; return;
@@ -1311,6 +1370,7 @@ static void draw_about(void) {
         { "Speech/Sound Language ROM", CART_IMG_SSC_AL2 },
         { "Orchestra-90 ROM", CART_IMG_ORCH90 },
         { "RS-232 Pak ROM", CART_IMG_RS232 },
+        { "SDC-DOS ROM", CART_IMG_SDC },
     };
     const roms_report_t *rr = &g_boot.report;
     for (unsigned i = 0; i < sizeof rom / sizeof rom[0]; i++) {
@@ -1318,9 +1378,9 @@ static void draw_about(void) {
         snprintf(l, sizeof l, "   %-28s %7s", rom[i].name, found ? "FOUND" : "MISSING");
         line(ROW_TOP + 5 + (int)i, l, false);
     }
-    line(ROW_TOP + 12, " ROMs identified by SHA-1", false);
+    line(ROW_TOP + 13, " ROMs identified by SHA-1", false);
 
-    line(ROW_TOP + 14, " " SETTINGSIO_PATH ":", false);
+    line(ROW_TOP + 15, " " SETTINGSIO_PATH ":", false);
     const char *st;
     switch (settingsio_state()) {
     case SETTINGSIO_NO_CARD:    st = "No card"; break;
@@ -1329,7 +1389,7 @@ static void draw_about(void) {
     default:                    st = "Read"; break;
     }
     snprintf(l, sizeof l, "   %.37s", settingsio_error()[0] ? settingsio_error() : st);
-    line(ROW_TOP + 15, l, false);
+    line(ROW_TOP + 16, l, false);
 }
 
 static void draw_help(void) {
@@ -1579,6 +1639,7 @@ void menu_run(coco3_t *m, unsigned page, bool alt) {
         const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
         if (err) settingsio_fail("cart", err);
     }
+    if (g_ui.power && s.card) sdcio_port(&g_boot.port, &g_ui.set);
     if (s.card) storage_unmount();
     log_core1("  menu         : closed%s%s\n", g_ui.reset ? ", the reset button" : "",
               g_ui.power ? ", off and on" : "");

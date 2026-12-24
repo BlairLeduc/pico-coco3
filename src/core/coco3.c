@@ -1215,6 +1215,12 @@ bool coco3_load_ssc_roms(coco3_t *m, const uint8_t *rom, const uint8_t *al2) {
     return cart_load_ssc(m, rom, al2);
 }
 
+bool coco3_sdc_bank1_placed(coco3_t *m, uint32_t at) {
+    if (!cart_sdc_bank1(m, at)) return false;
+    map(m);
+    return true;
+}
+
 bool coco3_ssc_roms_placed(coco3_t *m, uint32_t rom_at, uint32_t al2_at) {
     return cart_ssc_placed(m, rom_at, al2_at);
 }
@@ -1435,6 +1441,7 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
      * hears it sooner (ssc.h); then the field's samples, for the port to
      * drain (design.md §6 M8). */
     if (cart_ssc_live(&m->port)) cart_ssc_run(m, coco3_ticks(m));
+    if (m->port.sdc_slot >= 0) sdc_poll(m);
     pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
     return (uint32_t)(coco3_ticks(m) - start);
 }

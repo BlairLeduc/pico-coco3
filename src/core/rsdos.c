@@ -36,7 +36,7 @@ void rsdos_lines(coco3_t *m, cart_t *c) {
  * touched, so the guest's sound is sample for sample what it was. */
 static drivesnd_t *drive_sound(coco3_t *m) {
     drivesnd_t *s = &m->pcm.drive;
-    if (!s->on) return NULL;
+    if (!s->on || m->port.sdc_slot >= 0) return NULL;   /* the CoCo SDC has none to hear */
     pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
     return s;
 }
@@ -158,7 +158,7 @@ void coco3_disk_flush(coco3_t *m) {
 
 /* Whether the controller's latch has the drives' motors on. */
 static bool motor_on(const coco3_t *m) {
-    return cart_rsdos_c(m) && (m->port.dk.latch & DK_MOTOR);
+    return cart_rsdos_c(m) && m->port.sdc_slot < 0 && (m->port.dk.latch & DK_MOTOR);
 }
 
 void coco3_disk_restored(coco3_t *m) {

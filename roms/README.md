@@ -36,8 +36,9 @@ when a slot is given its kind (`src/port/carts.h`).
 | `ssc` | `sp0256-al2.bin` | 2048 | `b504ac15` | `e60fcb5fa16ff3f3b69d36c7a6e955744d3feafc` |
 | `orch90` | `orch90.rom` | 8192 | `15fb39af` | `6a20fee9c70b36a6435ac8378f31d5b626017df0` |
 | `rs232` | `rs232.rom` | 4096 | `d990e1f9` | `3fad25f3462a0b581b9c182ac11ad90c8fa08cb6` |
+| `sdc` | `sdc-dos.rom` (1.75) | 16384 | `0a16c181` | `16e110743914e0682ec21e5d905476fb1eec174e` |
 
-Disk BASIC 1.1 is the RS-DOS controller's (M7). The other four are
+Disk BASIC 1.1 is the RS-DOS controller's (M7). SDC-DOS is the CoCo SDC's (below). The other four are
 M14's, as pico-coco took them (its M18 and M19): the Speech/Sound
 Cartridge's two are MAME's `coco_ssc` set; the Orchestra-90's is MAME's
 and XRoar's image and the Color Computer Archive's `.ccc`, and a copy in
@@ -45,3 +46,19 @@ and XRoar's image and the Color Computer Archive's `.ccc`, and a copy in
 Pak's is MAME's `coco_rs232` set. Without its ROM the RS-232 pak is its
 6551 alone. The owner's copies match each row (checked by the host tests
 on 2026-12-06).
+
+### SDC-DOS
+
+The CoCo SDC's ROM (M16) is taken bare, 16,384 bytes, or as the LOADM
+file it is given out as, 16,394 bytes, whose wrapping is left off
+before the SHA-1. Version 1.75 is the one tested. The others below are
+known but were not run; their SHA-1s are of the bare ROM, 2026-12-23.
+
+| Version | SHA-1 |
+|---|---|
+| 1.75 | `16e110743914e0682ec21e5d905476fb1eec174e` |
+| 1.6 | `b39cb4e20c0111249352c746e13461e1b131d181` |
+| 1.5 | `2643103f92598fcce7eea5a90df84f465ba35e3a` |
+| 1.4 | `bf2fdd0e9e48bed399aff88cfe19c5cff4132286` |
+| 1.3 | `91ebd6810d085c496bf672d8cbf79c41b0d88d67` |
+| 1.2 | `ca62dd05969f25306a15aec145b9235f12ee220d` |

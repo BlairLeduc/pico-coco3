@@ -27,6 +27,7 @@ cart_kind_t carts_kind(const char *name) {
     if (strcasecmp(name, CARTS_SSC) == 0) return CART_SSC;
     if (strcasecmp(name, CARTS_ORCH90) == 0) return CART_ORCH90;
     if (strcasecmp(name, CARTS_RS232) == 0) return CART_RS232;
+    if (strcasecmp(name, CARTS_SDC) == 0) return CART_SDC;
     if (strcasecmp(name, CARTS_MPI) == 0) return CART_MPI;
     return CART_ROM;
 }
@@ -81,11 +82,13 @@ static const char *read_known(const roms_report_t *r, cart_img_t id, uint8_t *ds
     snprintf(s_path, sizeof s_path, "%s/%s", ROMS_DIR, r->img_name[id]);
     if (f_open(&s_f, s_path, FA_READ) != FR_OK) return why;
     UINT got = 0;
-    bool ok = f_read(&s_f, dst, im->size, &got) == FR_OK && got == im->size;
+    /* Alone, or as LOADM has it (cart_image_skip): its SHA-1 says. */
+    bool ok = f_lseek(&s_f, f_size(&s_f) > im->size ? CART_LOADM_HEAD : 0u) == FR_OK &&
+              f_read(&s_f, dst, im->size, &got) == FR_OK && got == im->size;
     f_close(&s_f);
     uint8_t d[SHA1_DIGEST_LEN];
     if (ok) sha1(dst, im->size, d);
-    if (!ok || memcmp(d, im->sha1, sizeof d) != 0) return why;
+    if (!ok || cart_image_of(d, im->size) != id) return why;
     return NULL;
 }
 
@@ -93,17 +96,24 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
     static char why[41];
     const char *first = NULL;
     uint32_t at = 0;
+    pm->sdc_bank1 = false;
+    bool sdc = false;
     bool rsdos = false, ssc = false, rs232 = false;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         slot_media_t *sm = &pm->slot[s];
         sm->at = sm->len = 0;
         cart_kind_t k = carts_kind(sm->name);
-        if (k != CART_ROM && k != CART_RSDOS && k != CART_SSC && k != CART_ORCH90 && k != CART_RS232)
+        if (k != CART_ROM && k != CART_RSDOS && k != CART_SSC && k != CART_ORCH90 && k != CART_RS232 &&
+            k != CART_SDC)
             continue;
         const char *err;
         uint32_t len = 0, max = COCO3_CART_POOL - at;
-        if (k == CART_RSDOS && rsdos) {
+        if ((k == CART_RSDOS || k == CART_SDC) && rsdos) {
             err = "ONE DISK CONTROLLER";   /* cart.h */
+        } else if (k == CART_SDC) {
+            err = read_known(r, CART_IMG_SDC, g_cart_pool + at, max);
+            len = cart_images[CART_IMG_SDC].size;
+            rsdos = sdc = err == NULL;
         } else if (k == CART_RSDOS) {
             err = read_known(r, CART_IMG_DISK, g_cart_pool + at, max);
             len = COCO3_DISK_ROM_SIZE;
@@ -153,6 +163,12 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
         sm->at = at;
         sm->len = len;
         at += room;
+    }
+    /* The CoCo SDC's bank 1, last, so that it takes no cartridge's room;
+     * without it, erased. */
+    if (sdc && !read_known(r, CART_IMG_DISK, g_cart_pool + at, COCO3_CART_POOL - at)) {
+        pm->sdc_bank1 = true;
+        pm->sdc_bank1_at = at;
     }
     return first;
 }
@@ -207,7 +223,8 @@ bool carts_drop_rsdos(port_media_t *pm) {
  * SmartWatch has none to have loaded, nor the RS-232 pak's 6551. */
 static cart_kind_t loaded(const slot_media_t *sm) {
     cart_kind_t k = carts_kind(sm->name);
-    bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90;
+    bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90 ||
+                 k == CART_SDC;
     return needs && !sm->len ? CART_NONE : k;
 }
 
@@ -232,6 +249,7 @@ bool carts_place(const port_media_t *pm, coco3_t *m) {
         else
             ok &= coco3_slot_rom_placed(m, s, sm->at, sm->len);
     }
+    if (pm->sdc_bank1) ok &= coco3_sdc_bank1_placed(m, pm->sdc_bank1_at);
     return ok;
 }
 
@@ -248,6 +266,7 @@ const char *carts_label(const char *name) {
     case CART_SSC:        return "Speech/Sound";
     case CART_ORCH90:     return "Orchestra-90";
     case CART_RS232:      return "RS-232 pak";
+    case CART_SDC:        return "CoCo SDC";
     case CART_MPI:        return "Multi-Pak";
     default:              return base_of(name);
     }

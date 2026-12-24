@@ -54,6 +54,14 @@ void dskimg_get(const dskimg_t *d, unsigned h, unsigned c, uint8_t *trk, uint8_t
  * shape (the write is then lost, as the card's image lost it). */
 unsigned dskimg_put(dskimg_t *d, unsigned h, unsigned c, const uint8_t *trk, uint8_t *scratch);
 
+/* The image as the CoCo SDC's logical sectors (sdc.h): 256 bytes each,
+ * from the end of the header, whatever the shape. one_side counts them
+ * as if a two-sided image had its first side alone. False past the end of
+ * the image, which a write does not grow; a last sector cut short reads
+ * as zeros, and is filled out by a write. */
+bool dskimg_lsn_read(const dskimg_t *d, uint32_t lsn, bool one_side, uint8_t buf[256]);
+bool dskimg_lsn_write(dskimg_t *d, uint32_t lsn, bool one_side, const uint8_t buf[256]);
+
 /* The first part to put back, from `from` (0 to start): a side's number
  * (c * sides + h) or DSKIMG_HEAD, with the bytes [*at, *at + *len) of the
  * image that hold it. False when none is left from there. */

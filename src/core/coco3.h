@@ -262,6 +262,10 @@ bool     coco3_load_ssc_roms(coco3_t *m, const uint8_t *rom, const uint8_t *al2)
  * which reads them there off the card). */
 bool     coco3_ssc_roms_placed(coco3_t *m, uint32_t rom_at, uint32_t al2_at);
 
+/* Disk BASIC in the pool at `at` as the CoCo SDC's bank 1
+ * (cart_sdc_bank1). */
+bool     coco3_sdc_bank1_placed(coco3_t *m, uint32_t at);
+
 /* The Deluxe RS-232 Program Pak's line (cart.h, CoCo §12.11): a
  * character from the line now, false if its ring is full or there is no
  * pak; the next character the guest sent, -1 for none; and its 6551, for

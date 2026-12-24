@@ -27,6 +27,7 @@ void settings_default(settings_t *s) {
     s->mpi_switch  = 1u + cfg.mpi_switch;   /* slot 4, as pico-coco */
     s->stereo      = true;            /* as the cartridge's own jacks, as pico-coco */
     s->orch90_filter = true;          /* through its jacks' network, as pico-coco */
+    memcpy(s->sdc_dir, COCO3_SDC_DIR, sizeof COCO3_SDC_DIR);
 }
 
 /* strcasecmp is POSIX, not C11. */
@@ -66,6 +67,19 @@ static settings_status_t path(const char *v, char out[COCO3_PATH_MAX]) {
     size_t n = strlen(v);
     if (n >= COCO3_PATH_MAX) return SET_TOO_LONG;
     memcpy(out, v, n + 1);
+    return SET_OK;
+}
+
+/* A folder, from the card's root whether or not it says so, without the
+ * slash it may end in: "/" is "". */
+static settings_status_t folder(const char *v, char out[COCO3_SDC_DIR_MAX]) {
+    size_t lead = v[0] != '/', n = strlen(v);
+    while (n && v[n - 1u] == '/') n--;
+    if (lead + n >= COCO3_SDC_DIR_MAX) return SET_TOO_LONG;
+    out[0] = '/';
+    memcpy(out + lead, v, n);
+    out[lead + n] = 0;
+    if (!n) out[0] = 0;
     return SET_OK;
 }
 
@@ -140,7 +154,7 @@ static settings_status_t gime(settings_t *s, const char *v) {
 enum { K_RAM, K_CPU, K_GIME, K_VOLUME, K_BACKLIGHT, K_LAYOUT, K_VIEW, K_DISK_SOUNDS,
        K_BOOT_DISK, K_BOOT_DISK1, K_BOOT_DISK2, K_BOOT_DISK3,
        K_CART, K_SLOT1, K_SLOT2, K_SLOT3, K_SLOT4, K_MPI_SWITCH, K_STEREO,
-       K_ORCH90_FILTER, K_COUNT };
+       K_ORCH90_FILTER, K_SDC_DIR, K_COUNT };
 _Static_assert(K_BOOT_DISK3 - K_BOOT_DISK + 1 == COCO3_DISK_DRIVES, "a key for each drive");
 _Static_assert(K_SLOT4 - K_SLOT1 + 1 == COCO3_MPI_SLOTS, "a key for each Multi-Pak slot");
 
@@ -153,7 +167,7 @@ static const char *const k_names[K_COUNT] = {
     "ram", "cpu", "gime", "volume", "backlight", "layout", "view", "disk_sounds",
     "boot_disk", "boot_disk1", "boot_disk2", "boot_disk3",
     "cart", "slot1", "slot2", "slot3", "slot4", "mpi_switch", "stereo",
-    "orch90_filter",
+    "orch90_filter", "sdc_dir",
 };
 
 static settings_status_t apply(settings_t *s, unsigned k, const char *v) {
@@ -175,6 +189,7 @@ static settings_status_t apply(settings_t *s, unsigned k, const char *v) {
     case K_DISK_SOUNDS: return on_off(v, &s->disk_sounds);
     case K_STEREO:      return on_off(v, &s->stereo);
     case K_ORCH90_FILTER: return on_off(v, &s->orch90_filter);
+    case K_SDC_DIR:     return folder(v, s->sdc_dir);
     }
     return SET_UNKNOWN;
 }
@@ -301,6 +316,7 @@ static bool key_equal(unsigned k, const settings_t *a, const settings_t *b) {
     case K_DISK_SOUNDS: return a->disk_sounds == b->disk_sounds;
     case K_STEREO:      return a->stereo == b->stereo;
     case K_ORCH90_FILTER: return a->orch90_filter == b->orch90_filter;
+    case K_SDC_DIR:     return same_name(a->sdc_dir, b->sdc_dir);
     case K_BOOT_DISK: case K_BOOT_DISK1: case K_BOOT_DISK2: case K_BOOT_DISK3:
         return same_path(SETTINGS_DISK_DIR, a->boot_disk[k - K_BOOT_DISK],
                          b->boot_disk[k - K_BOOT_DISK]);
@@ -331,6 +347,7 @@ static const char *value_of(unsigned k, const settings_t *s, char num[8]) {
     case K_DISK_SOUNDS: return s->disk_sounds ? "on" : "off";
     case K_STEREO:      return s->stereo ? "on" : "off";
     case K_ORCH90_FILTER: return s->orch90_filter ? "on" : "off";
+    case K_SDC_DIR:     return s->sdc_dir[0] ? s->sdc_dir : "/";
     case K_BOOT_DISK: case K_BOOT_DISK1: case K_BOOT_DISK2: case K_BOOT_DISK3:
         return s->boot_disk[k - K_BOOT_DISK];
     case K_CART:        return s->cart;

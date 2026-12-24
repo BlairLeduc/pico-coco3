@@ -78,6 +78,8 @@ void dskio_idle(void);
  * (dirlist.h): as many as it holds, l->total counting them all. The
  * card must be mounted. False if the folder cannot be read. */
 bool dskio_list(const char *dir, dirlist_t *l);
+/* Its folders alone, likewise. */
+bool dskio_folders(const char *dir, dirlist_t *l);
 
 /* A written track the controller has in hand taken into its image
  * (wd_flush), and every image's changes put back on the card. The card
@@ -115,6 +117,28 @@ void dskio_attach(coco3_t *m);
  * problem (settingsio_fail). The card must be mounted. Returns the disks
  * in. */
 unsigned dskio_boot(const settings_t *set);
+
+/* ---- the CoCo SDC's (sdcio.h, design.md §6 M16) -------------------------
+ *
+ * Its two drives are the first two here when what is mounted is a disk
+ * image that fits. All core 1's, while the guest runs: the guest has a
+ * command posted then, and its own disk controller at rest.
+ *
+ * A logical sector (dskimg.h), and the file's bytes as they are: how many
+ * were copied, 0 at the end. A sector past the end is false. */
+bool     dskio_lsn_read(unsigned drive, uint32_t lsn, bool one_side, uint8_t buf[256]);
+bool     dskio_lsn_write(unsigned drive, uint32_t lsn, bool one_side, const uint8_t buf[256]);
+uint32_t dskio_image_size(unsigned drive);
+uint32_t dskio_image_read(unsigned drive, uint32_t at, uint8_t *to, uint32_t len);
+
+/* COCO3_SDC_FIFO bytes of the PSRAM after the images, past the cache, for
+ * the cartridge's answers; NULL without it. */
+uint8_t *dskio_sdc_fifo(void);
+
+/* DSKIO_PIECE bytes of SRAM the card can read whole sectors into: core
+ * 1's until it next calls anything here. */
+#define DSKIO_PIECE 4096u
+uint8_t *dskio_piece(void);
 
 /* Tracks read and written since boot, written tracks no image could
  * keep, requests failed and the longest served, the pieces put back on the card and those still to go, and the

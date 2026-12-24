@@ -81,6 +81,29 @@ target_include_directories(test_pkb2 PRIVATE sdk_sim ${PROJECT_SOURCE_DIR}/src/p
 target_compile_options(test_pkb2 PRIVATE ${PICO_COCO3_WARNINGS})
 add_test(NAME test_pkb2 COMMAND test_pkb2)
 
+# The CoCo SDC (design.md §6 M16): the port's own disk, cartridge and SDC
+# files over a card and a PSRAM of the host's (card_sim/).
+add_library(card_sim STATIC
+    card_sim/card_sim.c
+    ${PROJECT_SOURCE_DIR}/src/port/carts.c
+    ${PROJECT_SOURCE_DIR}/src/port/dskio.c
+    ${PROJECT_SOURCE_DIR}/src/port/sdcio.c)
+target_link_libraries(card_sim PUBLIC pico_coco3_core)
+target_include_directories(card_sim PUBLIC card_sim ${PROJECT_SOURCE_DIR}/src/port)
+target_compile_definitions(card_sim PRIVATE "BOARD_PSRAM_NOCACHE=(uintptr_t)sim_psram")
+target_compile_options(card_sim PRIVATE ${PICO_COCO3_WARNINGS})
+add_executable(test_sdc test_sdc.c)
+target_link_libraries(test_sdc PRIVATE card_sim)
+target_compile_options(test_sdc PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_sdc COMMAND test_sdc)
+add_executable(test_sdc_rom test_sdc_rom.c guest3.c)
+target_link_libraries(test_sdc_rom PRIVATE card_sim)
+target_include_directories(test_sdc_rom PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_sdc_rom PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_sdc_rom PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME test_sdc_rom COMMAND test_sdc_rom)
+set_tests_properties(test_sdc_rom PROPERTIES SKIP_RETURN_CODE 77)
+
 # SHA-1 and the digest the board looks for (design.md §6 M5): runs
 # everywhere, and checks the owner's image too where guest3.c finds it.
 add_executable(test_sha1 test_sha1.c guest3.c)

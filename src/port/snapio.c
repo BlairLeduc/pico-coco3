@@ -14,6 +14,7 @@
 #include "core0.h"
 #include "dirlist.h"
 #include "dskio.h"
+#include "sdcio.h"
 #include "handoff.h"
 #include "kbd.h"
 #include "log.h"
@@ -63,6 +64,7 @@ static bool fread_cb(void *ctx, uint8_t *dst, size_t n) {
 snap_status_t snapio_save(const coco3_t *m, unsigned slot, uint32_t *us, uint32_t *bytes) {
     *us = 0;
     *bytes = 0;
+    if (m->port.sdc_slot >= 0) return SNAP_SDC;
     if (coco3_disk_busy(m)) return SNAP_BUSY;
     uint32_t t0 = time_us_32();
     char tmp[40], dst[40];
@@ -216,6 +218,7 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         return why;
     }
     g_boot.port = want;
+    sdcio_port(&g_boot.port, &g_ui.set);
     core0_power_on(m, info->ram_k, info->cpu, info->gime);
     *st = SNAP_OK;
     return NULL;

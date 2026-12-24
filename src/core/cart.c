@@ -34,12 +34,48 @@ const cart_img_info_t cart_images[CART_IMGS] = {
     [CART_IMG_SSC_AL2] = { "sp0256-al2.bin", 2048u,
         { 0xe6, 0x0f, 0xcb, 0x5f, 0xa1, 0x6f, 0xf3, 0xf3, 0xb6, 0x9d,
           0x36, 0xc7, 0xa6, 0xe9, 0x55, 0x74, 0x4d, 0x3f, 0xea, 0xfc } },
+    /* SDC-DOS 1.75, distributed with firmware 1.27 and 1.29. */
+    [CART_IMG_SDC] = { "sdc-dos.rom", 16384u,
+        { 0x16, 0xe1, 0x10, 0x74, 0x39, 0x14, 0xe0, 0x68, 0x2e, 0xc2,
+          0x1e, 0x5d, 0x90, 0x54, 0x76, 0xfb, 0x1e, 0xec, 0x17, 0x4e } },
 };
+
+/* SDC-DOS's earlier releases, as the CoCo SDC card's image of 2026-04-03
+ * has them. */
+static const uint8_t k_sdcdos[][SHA1_DIGEST_LEN] = {
+    /* 1.6, with firmware 1.21 */
+    { 0xb3, 0x9c, 0xb4, 0xe2, 0x0c, 0x01, 0x11, 0x24, 0x93, 0x52,
+      0xc7, 0x46, 0xe1, 0x34, 0x61, 0xe1, 0xb1, 0x31, 0xd1, 0x81 },
+    /* 1.5, with 1.20 */
+    { 0x26, 0x43, 0x10, 0x3f, 0x92, 0x59, 0x8f, 0xcc, 0xe7, 0xee,
+      0xa5, 0xa9, 0x0d, 0xf8, 0x4f, 0x46, 0x5b, 0xa3, 0x5e, 0x3a },
+    /* 1.4, with 1.16 */
+    { 0xbf, 0x2f, 0xdd, 0x0e, 0x9e, 0x48, 0xbe, 0xd3, 0x99, 0xaf,
+      0xf8, 0x8c, 0xfe, 0x19, 0xc5, 0xcf, 0xf4, 0x13, 0x22, 0x86 },
+    /* 1.3, with 1.16 */
+    { 0x91, 0xeb, 0xd6, 0x81, 0x0d, 0x08, 0x5c, 0x49, 0x6b, 0xf6,
+      0x72, 0xd8, 0xcb, 0xf7, 0x9c, 0x41, 0xb0, 0xd8, 0x8d, 0x67 },
+    /* 1.2, with 1.15 and 1.16 */
+    { 0xca, 0x62, 0xdd, 0x05, 0x96, 0x9f, 0x25, 0x30, 0x6a, 0x15,
+      0xae, 0xc1, 0x45, 0xb9, 0x23, 0x5f, 0x12, 0xee, 0x22, 0x0d },
+};
+
+uint32_t cart_image_skip(const uint8_t head[5], size_t file_len) {
+    if (file_len <= CART_LOADM_HEAD + CART_LOADM_TAIL) return 0;
+    size_t len = file_len - CART_LOADM_HEAD - CART_LOADM_TAIL;
+    if (head[0] || (size_t)(head[1] << 8 | head[2]) != len) return 0;
+    for (unsigned i = 0; i < CART_IMGS; i++)
+        if (len == cart_images[i].size) return CART_LOADM_HEAD;
+    return 0;
+}
 
 cart_img_t cart_image_of(const uint8_t h[20], size_t len) {
     for (unsigned i = 0; i < CART_IMGS; i++)
         if (len == cart_images[i].size && !memcmp(h, cart_images[i].sha1, SHA1_DIGEST_LEN))
             return (cart_img_t)i;
+    if (len == cart_images[CART_IMG_SDC].size)
+        for (unsigned i = 0; i < sizeof k_sdcdos / sizeof k_sdcdos[0]; i++)
+            if (!memcmp(h, k_sdcdos[i], SHA1_DIGEST_LEN)) return CART_IMG_SDC;
     return CART_IMGS;
 }
 
@@ -51,6 +87,7 @@ void cart_init(coco3_t *m) {
     memset(p, 0, sizeof *p);
     p->mpi = cfg->cart == CART_MPI;
     p->rsdos_slot = -1;
+    p->sdc_slot = -1;
     p->ssc_slot = -1;
     p->rs232_slot = -1;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
@@ -58,9 +95,10 @@ void cart_init(coco3_t *m) {
         if (p->mpi) k = cfg->slot[s];
         else if (s == 0) k = cfg->cart;
         if (k == CART_MPI || k >= CART_KINDS) k = CART_NONE;   /* not in a slot */
-        if (k == CART_RSDOS) {
+        if (k == CART_RSDOS || k == CART_SDC) {
             if (p->rsdos_slot >= 0) k = CART_NONE;   /* one controller (cart.h) */
             else p->rsdos_slot = (int8_t)s;
+            if (k == CART_SDC) p->sdc_slot = (int8_t)s;
         }
         if (k == CART_SSC) {
             if (p->ssc_slot >= 0) k = CART_NONE;     /* one cartridge (cart.h) */
@@ -74,6 +112,7 @@ void cart_init(coco3_t *m) {
         if (k == CART_SMARTWATCH) smartwatch_init(&p->slot[s].u.clock);
     }
     if (p->rsdos_slot >= 0) wd_init(&p->dk.fdc);
+    sdc_init(&p->sdc);
     if (p->rs232_slot >= 0) acia_init(&p->acia, 0);
     p->switch_slot = p->mpi ? (uint8_t)(cfg->mpi_switch & 3u) : 0u;
     p->cts = p->scs = p->switch_slot;
@@ -166,6 +205,14 @@ bool cart_load_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t len) {
     return true;
 }
 
+bool cart_sdc_bank1(coco3_t *m, uint32_t at) {
+    cart_port_t *p = &m->port;
+    if (p->sdc_slot < 0 || at > COCO3_CART_POOL - COCO3_DISK_ROM_SIZE) return false;
+    p->sdc.bank1_at = at;
+    if (at + COCO3_DISK_ROM_SIZE > p->pool_used) p->pool_used = at + COCO3_DISK_ROM_SIZE;
+    return true;
+}
+
 void cart_remove_rom(coco3_t *m, unsigned s) {
     cart_port_t *p = &m->port;
     if (s >= COCO3_MPI_SLOTS) return;
@@ -181,8 +228,19 @@ void cart_remove_rom(coco3_t *m, unsigned s) {
     c->rom_at = c->rom_room = 0;
 }
 
+/* The CoCo SDC's Flash where nothing is programmed. */
+#define FF8  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+#define FF64 FF8, FF8, FF8, FF8, FF8, FF8, FF8, FF8
+static const uint8_t k_erased[COCO3_PAGE_SIZE] = { FF64, FF64, FF64, FF64 };
+
 const uint8_t *cart_page(const coco3_t *m, uint16_t a) {
     const cart_t *c = &m->port.slot[m->port.cts];
+    if (c->kind == CART_SDC && m->port.sdc.bank) {
+        const sdc_t *s = &m->port.sdc;
+        uint32_t off = a & 0x3F00u;   /* a bank is 16 KB; Disk BASIC is 8 */
+        if (s->bank != 1u || s->bank1_at == SDC_NO_BANK || off >= COCO3_DISK_ROM_SIZE) return k_erased;
+        return &m->cart[s->bank1_at + off];
+    }
     if (!c->rom) return NULL;
     /* A14 inverted, then the image repeating through the window
      * (cart.h): only a 32 KB room can tell. */
@@ -197,6 +255,8 @@ static uint8_t COCO3_HOT1(scs_read)(coco3_t *m, cart_t *c, uint16_t a, uint8_t b
     switch (c->kind) {
     case CART_RSDOS:
         return rsdos_read(m, c, a, bus, now);
+    case CART_SDC:
+        return sdc_read(m, c, a, bus, now);
     case CART_SMARTWATCH:
         return (a & 0xFFu) >= SMARTWATCH_LOW ? smartwatch_read(&c->u.clock, a, bus) : bus;
     default:
@@ -231,6 +291,7 @@ bool COCO3_HOT1(cart_io_write)(coco3_t *m, uint16_t a, bool scs, uint8_t v, uint
     if (scs) {
         cart_t *c = &p->slot[p->scs];
         if (c->kind == CART_RSDOS) rsdos_write(m, c, a, v, now);
+        else if (c->kind == CART_SDC) sdc_write(m, c, a, v, now);
         return false;
     }
     if ((a == SSC_RESET || a == SSC_DATA) && cart_ssc_live(p)) {
@@ -319,6 +380,7 @@ void cart_net(coco3_t *m) {
 void cart_reset_select(coco3_t *m) {
     cart_port_t *p = &m->port;
     p->cts = p->scs = p->switch_slot;
+    p->sdc.bank = 0;   /* the CoCo SDC's switches, all off */
 }
 
 void cart_ssc_run(coco3_t *m, uint64_t now) {
@@ -364,10 +426,11 @@ void cart_reset(coco3_t *m) {
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         cart_t *c = &p->slot[s];
         /* The SmartWatch keeps its state: the DS1216 does not see RESET. */
-        if (c->kind != CART_RSDOS) c->nmi = c->halt = false;
+        if ((int)s != p->rsdos_slot) c->nmi = c->halt = false;
     }
     if (p->rsdos_slot >= 0) rsdos_reset(m, &p->slot[p->rsdos_slot]);   /* sets the lines */
     else cart_lines(m);
+    if (p->sdc_slot >= 0) sdc_reset(m);
     /* RESET reaches the 6551's RES: the hardware reset, its /IRQ high.
      * A CART line not on Q is high, pulled up, whichever slot is CTS,
      * so the 6551's first interrupt is an edge once it reaches CB1. */

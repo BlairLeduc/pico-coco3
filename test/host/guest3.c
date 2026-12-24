@@ -67,13 +67,16 @@ const uint8_t *guest3_find_image(cart_img_t id) {
         FILE *f = fopen(path, "rb");
         if (!f) continue;
         static uint8_t buf[COCO3_CART_SIZE + 1];
+        uint32_t skip;
         size_t n = fread(buf, 1, sizeof buf, f);
         fclose(f);
         uint8_t h[SHA1_DIGEST_LEN];
+        skip = n > CART_LOADM_HEAD ? cart_image_skip(buf, n) : 0u;
+        if (skip) n -= CART_LOADM_HEAD + CART_LOADM_TAIL;
         if (n != size) continue;
-        sha1(buf, n, h);
+        sha1(buf + skip, n, h);
         if (cart_image_of(h, n) == id) {
-            memcpy(img[id], buf, n);
+            memcpy(img[id], buf + skip, n);
             found[id] = true;
         }
     }

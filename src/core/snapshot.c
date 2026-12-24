@@ -586,7 +586,7 @@ static bool port_plausible(const st_t *s) {
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         uint8_t k = s->slot_kind[i];
         bool rom = s->slot_rom[i];
-        if (k >= CART_KINDS || k == CART_MPI) return false;
+        if (k >= CART_KINDS || k == CART_MPI || k == CART_SDC) return false;
         if (!s->mpi && i > 0 && k != CART_NONE) return false;
         /* A ROM pak has its image; the controller, an Orchestra-90 and the
          * RS-232 pak may have theirs or not (cart.h); the rest have none,
@@ -916,6 +916,7 @@ _Static_assert(COCO3_BANK_SIZE % sizeof s_piece == 0, "a block is whole pieces")
 
 snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_write_fn write,
                             void *ctx) {
+    if (m->port.sdc_slot >= 0) return SNAP_SDC;
     /* Not while the disk controller has a command or a written track in
      * hand: neither is state (rsdos.h). */
     if (coco3_disk_busy(m)) return SNAP_BUSY;
@@ -1158,6 +1159,7 @@ const char *snapshot_status_str(snap_status_t st) {
     case SNAP_OTHER_RAM:     return "for another RAM size";
     case SNAP_OTHER_MACHINE: return "for another CPU or cartridges";
     case SNAP_BUSY:          return "the disk is busy";
+    case SNAP_SDC:           return "not with a CoCo SDC fitted";
     case SNAP_NO_ROM:        return "a ROM it needs is missing";
     case SNAP_TORN:          return "cut short while loading";
     }

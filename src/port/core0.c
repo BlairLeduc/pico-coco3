@@ -32,6 +32,7 @@
 #include "log.h"
 #include "panel.h"
 #include "rtc.h"
+#include "sdcio.h"
 #include "serial.h"
 #include "settings.h"
 #include "southbridge.h"
@@ -155,6 +156,7 @@ static void uart_keys(keymatrix_t *k, const coco3_t *m) {
  * core 1 last read them into the pool (g_boot.port, design.md §6 M13);
  * RAM cleared, and the drives' disks back in. */
 void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu, coco3_gime_t gime) {
+    sdcio_detach();       /* core 1 off the CoCo SDC that goes */
     m->cfg.gime = gime;   /* which coco3_power_on takes */
     coco3_reconfigure(m, ram_k, cpu);
     coco3_config_t cfg = m->cfg;
@@ -162,7 +164,10 @@ void core0_power_on(coco3_t *m, unsigned ram_k, coco3_cpu_t cpu, coco3_gime_t gi
     coco3_set_port(m, &cfg);
     (void)carts_place(&g_boot.port, m);
     coco3_power_on(m);
-    dskio_attach(m);
+    /* The disks in their drives; a CoCo SDC's are its own to mount
+     * (sdcio.h). */
+    if (coco3_sdc(m)) sdcio_attach(m);
+    else dskio_attach(m);
     g_ui.ram_k = m->cfg.ram_k;
     g_ui.cpu = m->cfg.cpu;
     g_ui.gime = m->cfg.gime;
@@ -587,6 +592,10 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                            (unsigned long)dskio_failed(), (unsigned long)dskio_lost(),
                            (unsigned long)dskio_longest_us(), (unsigned long)dskio_put_back(),
                            (unsigned long)dskio_to_put_back(), (unsigned long)dskio_back_failed());
+            if (sdcio_commands())
+                log_printf("  sdc          : %lu commands, %lu failed, longest %lu us; %lu blocks streamed\n",
+                           (unsigned long)sdcio_commands(), (unsigned long)sdcio_failures(),
+                           (unsigned long)sdcio_longest_us(), (unsigned long)sdcio_blocks());
             window_start(&hb, m, late);
         }
     }

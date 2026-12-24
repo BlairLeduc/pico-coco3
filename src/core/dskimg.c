@@ -106,3 +106,36 @@ void dskimg_clean(dskimg_t *d, unsigned part) {
     d->dirty[part >> 3] &= (uint8_t)~(1u << (part & 7u));
     d->ndirty--;
 }
+
+/* Where a logical sector starts, or the image's size for none. */
+static uint32_t lsn_at(const dskimg_t *d, uint32_t lsn, bool one_side) {
+    const jvc_geom_t *g = &d->geom;
+    uint32_t side = jvc_side_bytes(g) / 256u;
+    if (lsn >= DSKIMG_MAX / 256u) return d->size;
+    if (one_side && g->sides == 2u && side) lsn += lsn / side * side;
+    uint32_t at = g->header + lsn * 256u;
+    return at < d->size && at + 256u <= DSKIMG_MAX ? at : d->size;
+}
+
+bool dskimg_lsn_read(const dskimg_t *d, uint32_t lsn, bool one_side, uint8_t buf[256]) {
+    uint32_t at = lsn_at(d, lsn, one_side), have = d->size - at;
+    if (!have) return false;
+    if (have > 256u) have = 256u;
+    memcpy(buf, d->data + at, have);
+    memset(buf + have, 0, 256u - have);
+    return true;
+}
+
+bool dskimg_lsn_write(dskimg_t *d, uint32_t lsn, bool one_side, const uint8_t buf[256]) {
+    uint32_t at = lsn_at(d, lsn, one_side), n = jvc_side_bytes(&d->geom);
+    if (at >= d->size || !n) return false;
+    memcpy(d->data + at, buf, 256u);
+    if (d->size < at + 256u) {
+        d->size = at + 256u;
+        (void)jvc_resize(&d->geom, d->size);
+    }
+    /* A shape whose side is no whole number of these has one across two. */
+    dskimg_mark(d, (at - d->geom.header) / n);
+    dskimg_mark(d, (at + 255u - d->geom.header) / n);
+    return true;
+}

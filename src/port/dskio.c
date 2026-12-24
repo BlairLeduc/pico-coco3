@@ -29,6 +29,8 @@
 #define DSKIO_PSRAM_AT  0x200000u
 #define DSKIO_SLOT      ((DSKIMG_MAX + 4095u) & ~4095u)
 #define DSKIO_SLOTS_END (DSKIO_PSRAM_AT + COCO3_DISK_DRIVES * DSKIO_SLOT)
+/* Then the CoCo SDC's answers (sdc.h). */
+#define DSKIO_END       (DSKIO_SLOTS_END + COCO3_SDC_FIFO)
 
 static FIL s_file;
 
@@ -73,7 +75,7 @@ static uint8_t s_data[COCO3_DISK_TRACK_DATA_MAX];
 
 /* The card is read in pieces of whole sectors, which FatFs reads straight
  * into s_data. */
-#define DSKIO_PIECE 4096u
+_Static_assert(DSKIO_PIECE <= sizeof s_data, "a piece fits");
 
 static bool serve_request(coco3_t *m, uint32_t t0, uint32_t *us);
 
@@ -91,13 +93,13 @@ static void count_backlog(void) {
 bool dskio_init(bool psram_ok, uint32_t psram_bytes) {
     s_slots = NULL;
     if (!s_lock) s_lock = spin_lock_init(spin_lock_claim_unused(true));
-    if (!psram_ok || psram_bytes < DSKIO_SLOTS_END) return false;
+    if (!psram_ok || psram_bytes < DSKIO_END) return false;
     /* The check reached the whole PSRAM through the cache: no line of the
      * slots may stay there, clean or not, once they are reached past it
      * (hardware-notes.md §2.4, §9.3). */
     uintptr_t at = BOARD_PSRAM_BASE - XIP_BASE + DSKIO_PSRAM_AT;
-    xip_cache_clean_range(at, COCO3_DISK_DRIVES * DSKIO_SLOT);
-    xip_cache_invalidate_range(at, COCO3_DISK_DRIVES * DSKIO_SLOT);
+    xip_cache_clean_range(at, DSKIO_END - DSKIO_PSRAM_AT);
+    xip_cache_invalidate_range(at, DSKIO_END - DSKIO_PSRAM_AT);
     s_slots = (uint8_t *)(BOARD_PSRAM_NOCACHE + DSKIO_PSRAM_AT);
     return true;
 }
@@ -219,7 +221,7 @@ static bool is_disk(const char *fname) {
     return n > 4 && (strcasecmp(fname + n - 4, ".dsk") == 0 || strcasecmp(fname + n - 4, ".jvc") == 0);
 }
 
-bool dskio_list(const char *path, dirlist_t *l) {
+static bool list(const char *path, dirlist_t *l, bool disks) {
     DIR dir;
     static FILINFO fi;
     dirlist_clear(l);
@@ -228,7 +230,7 @@ bool dskio_list(const char *path, dirlist_t *l) {
     while ((fr = f_readdir(&dir, &fi)) == FR_OK && fi.fname[0]) {
         if (fi.fname[0] == '.' || (fi.fattrib & (AM_HID | AM_SYS))) continue;
         bool folder = (fi.fattrib & AM_DIR) != 0;
-        if (!folder && !is_disk(fi.fname)) continue;
+        if (!folder && (!disks || !is_disk(fi.fname))) continue;
         (void)dirlist_add(l, fi.fname,
                           (uint8_t)((folder ? DIRLIST_FOLDER : 0u) |
                                     ((fi.fattrib & AM_RDO) ? DIRLIST_RDONLY : 0u)),
@@ -242,6 +244,14 @@ bool dskio_list(const char *path, dirlist_t *l) {
     }
     dirlist_sort(l);
     return true;
+}
+
+bool dskio_list(const char *path, dirlist_t *l) {
+    return list(path, l, true);
+}
+
+bool dskio_folders(const char *path, dirlist_t *l) {
+    return list(path, l, false);
 }
 
 /* A bare name is in DSKIO_DIR, as the settings file writes it. */
@@ -286,10 +296,12 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
     /* The disk in the drive stays in while its changes cannot go back:
      * taking it out would lose them. */
     if (!settle_drive(m, drive)) return "CARD FAILED: THE DISK STAYS IN";
+    /* Under the lock, as core 0 may be serving when the CoCo SDC changes
+     * a disk (put_track). */
+    lock();
     s_drive[drive].path[0] = 0;
     s_drive[drive].protect = false;
     memset(&s_drive[drive].img, 0, sizeof s_drive[drive].img);
-    lock();
     count_backlog();
     unlock();
     if (m) coco3_disk_eject(m, drive);
@@ -312,8 +324,9 @@ const char *dskio_insert(coco3_t *m, unsigned drive, const char *path) {
         memset(&s_drive[drive].img, 0, sizeof s_drive[drive].img);
         return why;
     }
-    strcpy(s_drive[drive].path, full);
     s_drive[drive].protect = protect;
+    __dmb();   /* whole before core 0 can see it */
+    strcpy(s_drive[drive].path, full);
     if (m) coco3_disk_insert(m, drive, protect);
     log_core1("  disk         : drive %u: %s, %u track%s, %u side%s of %u x %u bytes%s%s, "
               "read in %lu us\n", drive, full,
@@ -428,6 +441,10 @@ static bool put_track(unsigned drive, unsigned h, unsigned c, const uint8_t *trk
     if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0] || s_drive[drive].protect) return false;
     dskimg_t *d = &s_drive[drive].img;
     lock();
+    if (!s_drive[drive].path[0]) {
+        unlock();
+        return false;
+    }
     unsigned sides = d->geom.sides;
     unsigned found = dskimg_put(d, h, c, trk, s_serve);
     count_backlog();
@@ -474,6 +491,43 @@ static bool serve_request(coco3_t *m, uint32_t t0, uint32_t *us) {
     dlog("  disk         : %s%s%s, %lu us\n", put, get, ok ? "ok" : "FAILED", (unsigned long)*us);
     coco3_disk_served(m, ok);
     return ok;
+}
+
+/* ---- the CoCo SDC's ------------------------------------------------------- */
+
+bool dskio_lsn_read(unsigned drive, uint32_t lsn, bool one_side, uint8_t buf[256]) {
+    if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0]) return false;
+    return dskimg_lsn_read(&s_drive[drive].img, lsn, one_side, buf);
+}
+
+bool dskio_lsn_write(unsigned drive, uint32_t lsn, bool one_side, const uint8_t buf[256]) {
+    if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0] || s_drive[drive].protect) return false;
+    lock();
+    bool ok = dskimg_lsn_write(&s_drive[drive].img, lsn, one_side, buf);
+    count_backlog();
+    unlock();
+    s_last_serve = time_us_32();
+    return ok;
+}
+
+uint32_t dskio_image_size(unsigned drive) {
+    return drive < COCO3_DISK_DRIVES && s_drive[drive].path[0] ? s_drive[drive].img.size : 0u;
+}
+
+uint32_t dskio_image_read(unsigned drive, uint32_t at, uint8_t *to, uint32_t len) {
+    uint32_t size = dskio_image_size(drive);
+    if (at >= size) return 0;
+    if (len > size - at) len = size - at;
+    memcpy(to, s_drive[drive].img.data + at, len);
+    return len;
+}
+
+uint8_t *dskio_sdc_fifo(void) {
+    return s_slots ? s_slots + COCO3_DISK_DRIVES * DSKIO_SLOT : NULL;
+}
+
+uint8_t *dskio_piece(void) {
+    return s_data;
 }
 
 /* ---- the boot's disks ---------------------------------------------------- */

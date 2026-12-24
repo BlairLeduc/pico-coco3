@@ -48,10 +48,12 @@ static bool try_file(const char *path, FSIZE_t size, uint8_t rom[COCO3_ROM_SIZE]
     return memcmp(d, coco3_rom_sha1, sizeof d) == 0;
 }
 
-/* Whether len is a cartridge image's size (cart_images). */
+/* Whether len is a cartridge image's size (cart_images), alone or as
+ * LOADM has it (cart_image_skip). */
 static bool img_size(FSIZE_t len) {
     for (unsigned i = 0; i < CART_IMGS; i++)
-        if (len == cart_images[i].size) return true;
+        if (len == cart_images[i].size || len == cart_images[i].size + CART_LOADM_HEAD + CART_LOADM_TAIL)
+            return true;
     return false;
 }
 
@@ -62,8 +64,12 @@ static cart_img_t try_image(const char *path, FSIZE_t len) {
     static sha1_t h;
     if (f_open(&s_f, path, FA_READ) != FR_OK) return CART_IMGS;
     sha1_init(&h);
+    UINT five = 0;
+    bool ok = f_read(&s_f, piece, CART_LOADM_HEAD, &five) == FR_OK && five == CART_LOADM_HEAD;
+    uint32_t skip = ok ? cart_image_skip(piece, (size_t)len) : 0u;
+    ok = ok && f_lseek(&s_f, skip) == FR_OK;
+    if (skip) len -= CART_LOADM_HEAD + CART_LOADM_TAIL;
     FSIZE_t left = len;
-    bool ok = true;
     while (ok && left) {
         UINT want = left < sizeof piece ? (UINT)left : (UINT)sizeof piece, got = 0;
         ok = f_read(&s_f, piece, want, &got) == FR_OK && got == want;
@@ -78,10 +84,11 @@ static cart_img_t try_image(const char *path, FSIZE_t len) {
 }
 
 /* Disk BASIC's file, known by its SHA-1, into disk. */
-static bool read_disk(const char *path, uint8_t disk[COCO3_DISK_ROM_SIZE]) {
+static bool read_disk(const char *path, FSIZE_t len, uint8_t disk[COCO3_DISK_ROM_SIZE]) {
     if (f_open(&s_f, path, FA_READ) != FR_OK) return false;
     UINT got = 0;
-    bool ok = f_read(&s_f, disk, COCO3_DISK_ROM_SIZE, &got) == FR_OK && got == COCO3_DISK_ROM_SIZE;
+    bool ok = f_lseek(&s_f, len > COCO3_DISK_ROM_SIZE ? CART_LOADM_HEAD : 0u) == FR_OK &&
+              f_read(&s_f, disk, COCO3_DISK_ROM_SIZE, &got) == FR_OK && got == COCO3_DISK_ROM_SIZE;
     f_close(&s_f);
     return ok;
 }
@@ -110,7 +117,7 @@ void roms_load(uint8_t rom[COCO3_ROM_SIZE], uint8_t disk[COCO3_DISK_ROM_SIZE], r
                  * is given one (carts_load), checked again then. */
                 cart_img_t id = try_image(s_path, s_fi.fsize);
                 if (id != CART_IMGS && !r->img_found[id] &&
-                    (id != CART_IMG_DISK || read_disk(s_path, disk))) {
+                    (id != CART_IMG_DISK || read_disk(s_path, s_fi.fsize, disk))) {
                     r->img_found[id] = true;
                     snprintf(r->img_name[id], sizeof r->img_name[id], "%s", s_fi.fname);
                 }

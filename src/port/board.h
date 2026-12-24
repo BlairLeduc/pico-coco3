@@ -54,7 +54,9 @@ bool board_psram_check(board_psram_t *r);
  * nor evicts a line (hardware-notes.md §9.3). Memory reached here must
  * never be reached through the cached window, or a line there goes
  * stale. */
+#ifndef BOARD_PSRAM_NOCACHE   /* the host tests' is an array (card_sim) */
 #define BOARD_PSRAM_NOCACHE 0x15000000u
+#endif
 
 /* The die temperature, hardware-notes.md §8.1: init once, then whole
  * degrees C, uncalibrated, averaged over sixteen conversions. Core 1's. */

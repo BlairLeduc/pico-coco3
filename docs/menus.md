@@ -182,7 +182,7 @@ text. `%` represent a line is reverse text.
 | GIME           < 1987 >                | - 1986, 1987
 |                                        |
 | Cartridge Slot < Single >              | - Single, Multi-Pak
-| Cartridge      < ROM >                 | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+| Cartridge      < ROM >                 | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
 |   ROM            < DOODLE BUG.ccc >    | - files in /coco/carts
 |                                        |
 |                                        |
@@ -212,9 +212,39 @@ text. `%` represent a line is reverse text.
 | GIME           < 1987 >                | - 1986, 1987
 |                                        |
 | Cartridge Slot < Single >              | - Single, Multi-Pak
-| Cartridge      < Orchestra-90 >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+| Cartridge      < Orchestra-90 >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
 |   Stereo         < On >                | - On, Off
 |   Filter         < On >                | - On, Off
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+| [Apply and Hard Reset]                 |
+|                                        |
+% Enter  < > drive  Tab  Esc back        %
+```
+
+
+```
+% PICO-COCO3: MACHINE            BAT 90% %
+|                                        |
+| CPU            < MC6809E >             | - MC6809E, HD6309E
+| RAM            < 512 KB >              | - 128 KB, 512 KB, 1024 KB, 2048 KB
+| GIME           < 1987 >                | - 1986, 1987
+|                                        |
+| Cartridge Slot < Single >              | - Single, Multi-Pak
+| Cartridge      < CoCo SDC >            | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   ROM            < SDC-DOS >           | - SDC-DOS
+|   SD Card        < /coco/sdc/DEADAIR > | - /coco/sdc, the folders in it, and the settings' own; takes effect by Apply and Hard Reset
 |                                        |
 |                                        |
 |                                        |
@@ -244,10 +274,10 @@ text. `%` represent a line is reverse text.
 | Cartridge Slot < Multi-Pak >           | - Single, Multi-Pak
 | Switch         < 4 >                   | - 1 to 4
 | Slots                                  |
-|   1            < Orchestra-90 >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-%   4            < Disk Controller >     % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+|   1            < Orchestra-90 >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+%   4            < Disk Controller >     % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
 |                                        |
 |   ROM            < RS-DOS >            | - RS-DOS
 |   Sounds         < On >                | - On, Off
@@ -274,10 +304,10 @@ text. `%` represent a line is reverse text.
 | Cartridge Slot < Multi-Pak >           | - Single, Multi-Pak
 | Switch         < 4 >                   | - 1 to 4
 | Slots                                  |
-%   1            < Orchestra-90 >        % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   4            < Disk Controller >     | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+%   1            < Orchestra-90 >        % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   4            < Disk Controller >     | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
 |                                        |
 |   Stereo         < On >                | - On, Off
 |   Filter         < On >                | - On, Off
@@ -304,10 +334,10 @@ text. `%` represent a line is reverse text.
 | Cartridge Slot < Multi-Pak >           | - Single, Multi-Pak
 | Switch         < 4 >                   | - 1 to 4
 | Slots                                  |
-%   1            < Orchestra-90 >        % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
-|   4            < Disk Controller >     | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, ROM Cartridge
+%   1            < Orchestra-90 >        % - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   2            < RS232 Pak >           | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   3            < Speech/Sound >        | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
+|   4            < Disk Controller >     | - None, Disk Controller, Speech/Sound, Orchestra-90, RS-232 Pak, CoCo SDC, ROM Cartridge
 |                                        |
 |   Stereo         < On >                | - On, Off
 |   Filter         < On >                | - On, Off
@@ -338,12 +368,12 @@ text. `%` represent a line is reverse text.
 |   Speech/Sound Language ROM      FOUND |
 |   Orchestra-90 ROM               FOUND |
 |   RS-232 Pak ROM                 FOUND |
+|   SDC-DOS ROM                    FOUND |
 |                                        |
 | ROMs identified by SHA-1               |
 |                                        |
 | /coco/coco3.ini:                       |
 |   Read                                 | - Read, Missing, errors
-|                                        |
 |                                        |
 |                                        |
 |                                        |

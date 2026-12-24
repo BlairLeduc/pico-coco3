@@ -4,6 +4,43 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M16: the CoCo SDC
+
+On branch `claude/coco-sdc`, 2026-12-23. **Checked on the host, Dead Air
+included, and by the owner on the PicoCalc, where the demo runs.**
+It reverses the decision of 2026-12-05 (M9, below) not to emulate one
+(`design.md` §6 M16).
+
+On the host, with the port's own card code run on a folder of the Mac's:
+
+- SDC-DOS 1.75 signs on with the cartridge alone and in a Multi-Pak's
+  slot 4. `DIR -`, `DRIVE 0,"BLANK"`, `SAVE`, `RUN`, `DRIVE 1,...,NEW` and
+  `COPY` work, and the files are right on the card afterwards.
+- Dead Air ran for 20 seconds, 791 blocks streamed; its title and a scene
+  were looked at.
+- All 44 tests pass, none skipped. Of 25 bugs planted, 22 were caught at
+  once and three after `test_sdc` was mended. The test found one real bug:
+  `STARTUP.CFG` was passed over if the card's first access failed.
+
+On the Pimoroni Pico Plus 2, over SWD:
+
+- The firmware boots with the settings and ROMs already on the card. That
+  card has no SDC-DOS, so the cartridge was tried with a throwaway build
+  that carried the ROM. Its banner showed, and a 6809 program streamed a
+  161,280-byte image in 1.326 s: **122 KB/s**, where Dead Air needs about
+  11. The longest command took 26.4 ms.
+- The audio's underrun count did not rise after the stream. It was 7,851
+  samples, and 9,131 in the ordinary build without a stream, so it is the
+  boot's.
+
+Not checked: the notice on Disks; a real CoCo SDC.
+
+Two traps. Attaching GDB lets OpenOCD probe the flash, which upsets the
+QMI and so the PSRAM, and the guest then faults, in the release before
+this one too: read memory through OpenOCD instead. And the archive's
+SDC-DOS files are LOADM files, 16,394 bytes for the 16,384 of the ROM,
+so both forms are accepted.
+
 ## GIMETST1, and the 1987 GIME
 
 On branch `claude/gime-test1`, 2026-12-21. **Checked on the host, and by
