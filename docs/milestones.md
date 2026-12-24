@@ -4,6 +4,35 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## v1.4: the CoCo SDC, composite and 80 columns together
+
+On `main` at 78e8d6f, 2026-12-24. **Done: released as v1.4, and the owner
+reports that it runs on the PicoCalc with a Plus 2.** It has M16, M17, M18
+and the 80-column contrast below, which until then had each been on the
+board without all of the others.
+
+- Before the merge the owner ran the release build of 4409f25, whose tree
+  is the same as 78e8d6f's, on the Plus 2, and reports that all three
+  things asked for work: the CoCo SDC with an image; the CoCo SDC with a
+  composite monitor, on something that loads or streams a lot; and 80
+  columns with the CoCo SDC fitted, in both views. Which programs were
+  used was not recorded.
+- All 47 host tests pass on the Mac, none skipped, and CI passes, where
+  those that need a ROM skip. The three firmware builds link.
+- The release's file was built again from the tag, so that it reports
+  `v1.4`. The one on the card is the one downloaded from GitHub, compared
+  byte for byte with the build.
+
+One bug was found by CI, whose GCC refused a line of `carts.c` that the
+Mac's Clang takes. The boot finds a ROM by its SHA-1 under any name, but
+the path to read a cartridge's was built in a buffer for a setting's path,
+so a name over 132 characters was cut short and the ROM reported missing;
+v1.3 has it too. `test_sdc_rom` now gives SDC-DOS a name of 208
+characters, and fails without the mend.
+
+Not measured: the load on either core with all of it in, as the PicoCalc
+on the Debug Probe is out of order.
+
 ## 80 columns, white on black
 
 On branch `claude/80-column-contrast`, 2026-12-24. **Done: checked on the
