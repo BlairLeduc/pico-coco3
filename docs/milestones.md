@@ -6,10 +6,12 @@ file keeps the record (EL §14.3).
 
 ## 80 columns, white on black
 
-On branch `claude/80-column-contrast`, 2026-12-24. **Checked on the host,
-and by the owner on the PicoCalc, where both views look right in both
-polarities.** That was a build from before M18 was merged under it; as
-committed here it has run on the host only.
+On branch `claude/80-column-contrast`, 2026-12-24. **Done: checked on the
+host, and by the owner on a PicoCalc with a Plus 2, where both views look
+right in both polarities.** The owner looked first at a build from before
+M18 was merged under it, then at the release build of 132c3d5, and found
+that it looks the same, that 80 columns scroll at a similar speed in both
+views, and that a composite monitor's 80 columns look the same too.
 
 The owner found 80 columns by sub-pixel easy to read in black on white
 and not in white on black. The filter averaged codes, and the panel gives
@@ -33,9 +35,10 @@ than it was: the two polarities are now about equal.
   presenting by sub-pixel 54.0 % of wall against 50.7 %, 5.4 frames
   dropped a second against 4.0.
 
-Not checked: the speed on the board of the averaged view as it is here,
-whose loop looks up a pair of different colours where M18's added two
-words; and a composite 640-wide mode by eye.
+Not measured: the averaged view's time on core 1 as it is here, whose loop
+looks up a pair of different colours where M18's added two words. The
+PicoCalc on the Debug Probe was out of order, so its speed was judged by
+eye alone.
 
 ## M18: the composite monitor
 
