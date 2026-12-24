@@ -6,8 +6,11 @@ file keeps the record (EL §14.3).
 
 ## M18: the composite monitor
 
-On branch `t3/add-composite-monitor-support`, 2026-12-23. **Checked on the
-host, and for speed on the PicoCalc; its look there is not recorded yet.**
+On branch `t3/add-composite-monitor-support`, 2026-12-23. **Done:
+checked on the host, for speed on the PicoCalc, and by the owner there on
+2026-12-24, who tested games with artefact colours, composite colours and
+RGB, and found that they look great.** That was the final colours, in the
+build made before the move to `main` described below.
 Setup's Video row, or `video = composite`, shows the picture as a
 composite monitor would, with artefacts off, simple or full (`design.md`
 §6 M18). It was written on top of M16, the CoCo SDC, and moved to `main`
@@ -67,8 +70,7 @@ sitting, the guest at 1.79 MHz, windows of 10 s:
 - One run of the older build's second loop was thrown out: its rows a present
   fell from 70 to 17, so it was not running the program. It was repeated.
 
-Not checked: the look on the panel, and the Setup rows there;
-`board-m15.sh`, whose menu steps were changed for them; a real CoCo 3 on a
+Not checked: each Setup row on the board, one by one; `board-m15.sh`, whose menu steps were changed for them; a real CoCo 3 on a
 composite set.
 
 A trap: two sessions used one Debug Probe at once. The board's clock ran
