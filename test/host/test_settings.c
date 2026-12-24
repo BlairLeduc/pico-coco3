@@ -33,6 +33,7 @@ int main(void) {
               "an RGB monitor; a composite one's artefacts full, in the blue phase");
         CHECK(d.disk_sounds && !d.layout[0], "the drives heard, the standard keys");
         CHECK(d.stereo, "an Orchestra-90 in stereo, as pico-coco");
+        CHECK(!strcmp(d.sdc_dir, "/coco/sdc"), "the CoCo SDC's card: %s", d.sdc_dir);
         CHECK(d.orch90_filter, "an Orchestra-90 through its jacks' network, as pico-coco");
         for (unsigned i = 0; i < COCO3_DISK_DRIVES; i++)
             CHECK(!d.boot_disk[i][0], "drive %u empty", i);
@@ -421,6 +422,14 @@ int main(void) {
      * keys: given, taken out, saved and read back --------------------- */
     {
         CHECK(parse(&s, "cart =\n", &line) == SET_OK && !s.cart[0], "no cartridge");
+        CHECK(parse(&s, "cart = sdc\nsdc_dir = coco/sdc/Dead Air/\n", &line) == SET_OK &&
+              !strcmp(s.sdc_dir, "/coco/sdc/Dead Air"), "sdc_dir: %s", s.sdc_dir);
+        CHECK(parse(&s, "sdc_dir = /\n", &line) == SET_OK && !s.sdc_dir[0], "the card's root: %s", s.sdc_dir);
+        CHECK(parse(&s, "sdc_dir = /234567890123456789012345678901234567890123456789012345678901234\n", &line) ==
+              SET_TOO_LONG, "64 characters taken");
+        CHECK(parse(&s, "sdc_dir = /23456789012345678901234567890123456789012345678901234567890123\n", &line) ==
+              SET_OK && strlen(s.sdc_dir) == 63u, "63 not: %s", s.sdc_dir);
+        CHECK(parse(&s, "sdc_dir =\n", &line) == SET_SYNTAX, "no folder at all");
         CHECK(parse(&s, "cart = Dungeons of Daggorath.ccc # a game\n", &line) == SET_OK &&
                   !strcmp(s.cart, "Dungeons of Daggorath.ccc"), "cart: %s", s.cart);
         CHECK(parse(&s, "cart = mpi\nslot1 = game.ccc\nslot3 = rsdos\nslot4 = smartwatch\n"
@@ -447,6 +456,17 @@ int main(void) {
         settings_default(&back);
         CHECK(settings_parse(&back, out, out_len, &line) == SET_OK &&
                   !strcmp(back.slot[3], "smartwatch") && back.mpi_switch == 3u, "and read back");
+
+        /* The CoCo SDC and its folder, and the root as its card. */
+        k = d;
+        snprintf(k.cart, sizeof k.cart, "sdc");
+        snprintf(k.sdc_dir, sizeof k.sdc_dir, "/coco/sdc/DEADAIR");
+        CHECK(REWRITE("ram = 512\n", &k) == SET_OK &&
+                  IS("ram = 512\ncart = sdc\nsdc_dir = /coco/sdc/DEADAIR\n"),
+              "the CoCo SDC saved:\n%.*s", (int)out_len, out);
+        k.sdc_dir[0] = 0;
+        CHECK(REWRITE("cart = sdc\nsdc_dir = /coco/sdc\n", &k) == SET_OK &&
+                  IS("cart = sdc\nsdc_dir = /\n"), "the card's root saved:\n%.*s", (int)out_len, out);
 
         /* No cartridge differs from the default, and is written. */
         k = d;

@@ -10,6 +10,7 @@
  *   FF_FS_EXFAT 0                FAT12/16/32 only (hardware-notes §7.1)
  *   FF_FS_REENTRANT 0, LOCK 0    the card belongs to core 1 alone (CoCo §6)
  *   FF_USE_FIND 0, STRFUNC 0     not needed yet
+ *   FF_USE_FASTSEEK 1            a hard disk image's far sectors (sdcio.c)
  *   FF_USE_LFN 1                 long names, static buffer, not reentrant
  *   FF_FS_NORTC 0                files stamped by the DS3231 (rtc.c,
  *                                get_fattime), else the date below
@@ -70,7 +71,7 @@
 /* This option switches f_mkfs() function. (0:Disable or 1:Enable) */
 
 
-#define FF_USE_FASTSEEK	0
+#define FF_USE_FASTSEEK	1
 /* This option switches fast seek function. (0:Disable or 1:Enable) */
 
 

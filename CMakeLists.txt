@@ -35,10 +35,13 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/tms7000.c
     src/core/ssc.c
     src/core/rsdos.c
+    src/core/sdc.c
+    src/core/sdcname.c
     src/core/wd1793.c
     src/core/mfmdisk.c
     src/core/jvc.c
     src/core/dskimg.c
+    src/core/sdf.c
     src/core/pcm.c
     src/core/drivesnd.c
     src/core/settings.c
@@ -278,6 +281,7 @@ else()
         src/port/diskio.c
         src/port/storage.c
         src/port/dskio.c
+        src/port/sdcio.c
         src/port/audio.c
         src/port/settingsio.c
         src/port/menu.c

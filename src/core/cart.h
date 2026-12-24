@@ -63,6 +63,11 @@
  *                    chip is the port's, `acia`. A ROM whose SHA-1 is the
  *                    pak's makes its slot one; the configuration may fit
  *                    one without
+ *   CART_SDC         the CoCo SDC (sdc.h, design.md §6 M16): the RS-DOS
+ *                    controller's chips, `dk`, and its own registers on
+ *                    SCS at $FF40-$FF4F, with SDC-DOS on CTS, in banks,
+ *                    and as the controller's not on Q. It or the RS-DOS
+ *                    controller, one in the port at most
  * CART_MPI is a Multi-Pak, and only ever the port's. The kinds after it
  * were added after pico-coco's save states had numbered the first five.
  *
@@ -82,6 +87,7 @@
 #include "acia6551.h"
 #include "config.h"
 #include "rsdos.h"
+#include "sdc.h"
 #include "smartwatch.h"
 #include "ssc.h"
 
@@ -96,6 +102,7 @@ typedef enum {
     CART_ORCH90,
     CART_SSC,
     CART_RS232,
+    CART_SDC,
     CART_KINDS
 } cart_kind_t;
 
@@ -118,10 +125,12 @@ typedef struct {
     bool     mpi;            /* a Multi-Pak: four slots, else slot 0      */
     uint8_t  cts, scs;       /* the slots selected, 0 to 3                */
     uint8_t  switch_slot;    /* the front switch, 0 to 3                  */
-    int8_t   rsdos_slot;     /* the RS-DOS controller's, or -1            */
+    int8_t   rsdos_slot;     /* the RS-DOS controller's or CoCo SDC's, or -1 */
+    int8_t   sdc_slot;       /* the CoCo SDC's, or -1                     */
     uint32_t pool_used;      /* of coco3_t.cart                           */
     cart_t   slot[COCO3_MPI_SLOTS];
     rsdos_t  dk;             /* the RS-DOS controller's chips             */
+    sdc_t    sdc;            /* the CoCo SDC's own                        */
     int8_t   ssc_slot;       /* the Speech/Sound Cartridge's, or -1       */
     bool     ssc_roms;       /* its two ROMs are in the pool              */
     uint32_t ssc_rom_at;     /* the TMS7040's 4 KB, in the pool           */
@@ -141,6 +150,7 @@ typedef enum {
     CART_IMG_RS232,          /* rs232.rom, the Deluxe RS-232 Program Pak's */
     CART_IMG_SSC_PIC,        /* pic-7040-510.bin, the SSC's TMS7040       */
     CART_IMG_SSC_AL2,        /* sp0256-al2.bin, its SP0256-AL2            */
+    CART_IMG_SDC,            /* sdc-dos.rom, the CoCo SDC's, any version  */
     CART_IMGS
 } cart_img_t;
 
@@ -152,7 +162,17 @@ typedef struct {
 
 extern const cart_img_info_t cart_images[CART_IMGS];
 
-/* The image of len bytes whose SHA-1 is h, or CART_IMGS. */
+/* A file that is an image as LOADM has it, as some of SDC-DOS's releases
+ * are given out: five bytes first, a zero, its length and its address,
+ * and five after. Returns the bytes before the image, from the file's
+ * first five and its length: 0 for an image alone. */
+#define CART_LOADM_HEAD 5u
+#define CART_LOADM_TAIL 5u
+uint32_t cart_image_skip(const uint8_t head[5], size_t file_len);
+
+/* The image of len bytes whose SHA-1 is h, or CART_IMGS. SDC-DOS has been
+ * released often, and each release is CART_IMG_SDC: cart_images has the
+ * last one's SHA-1. */
 cart_img_t cart_image_of(const uint8_t h[20], size_t len);
 
 #define COCO3_DISK_ROM_SIZE 0x2000u
@@ -179,6 +199,10 @@ void cart_pool_finish(uint8_t *room, size_t len);
  * cart_pool_finish made whole: an empty slot becomes a CART_ROM. False
  * if the room is outside the pool. */
 bool cart_rom_placed(struct coco3_s *m, unsigned s, uint32_t at, size_t len);
+
+/* Disk BASIC's 8 KB, already whole at `at` in the pool, as the CoCo SDC's
+ * bank 1. False without one, or outside the pool. */
+bool cart_sdc_bank1(struct coco3_s *m, uint32_t at);
 
 /* Slot s's ROM taken out; a CART_ROM leaves it empty. */
 void cart_remove_rom(struct coco3_s *m, unsigned s);
@@ -279,7 +303,7 @@ static inline bool cart_on_q(const cart_port_t *p) {
     return c->rom && c->autostart;
 }
 
-/* The RS-DOS controller's slot, or NULL. */
+/* The RS-DOS controller's slot, or the CoCo SDC's, or NULL. */
 cart_t       *cart_rsdos(struct coco3_s *m);
 const cart_t *cart_rsdos_c(const struct coco3_s *m);
 

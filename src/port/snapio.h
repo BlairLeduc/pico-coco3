@@ -40,7 +40,7 @@
 #define SNAPIO_DIR   "/coco/snaps3"
 
 /* *us is the wall time the save took, *bytes the file's length.
- * SNAP_BUSY, before the card is touched, while the disk controller has a
+ * SNAP_SDC with a CoCo SDC fitted, and SNAP_BUSY, before the card is touched, while the disk controller has a
  * command or a written track in hand. */
 snap_status_t snapio_save(const coco3_t *m, unsigned slot, uint32_t *us, uint32_t *bytes);
 

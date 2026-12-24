@@ -26,6 +26,7 @@
 #include "roms.h"
 #include "rtc.h"
 #include "sd.h"
+#include "sdcio.h"
 #include "serial.h"
 #include "settingsio.h"
 #include "southbridge.h"
@@ -127,6 +128,7 @@ static void serve_park(void) {
         if (sd_present() && storage_mount() == 0) {
             const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
             if (err) settingsio_fail("cart", err);
+            sdcio_port(&g_boot.port, &g_ui.set);
             storage_unmount();
         }
         g_ui.power = true;
@@ -176,7 +178,9 @@ void core1_main(void) {
             const char *err = carts_from_card(&g_boot.port, &g_ui.set, &g_boot.report);
             if (err) settingsio_fail("cart", err);
         }
-        if (g_boot.report.state == ROMS_FOUND && g_boot.report.img_found[CART_IMG_DISK])
+        /* A CoCo SDC mounts its own (sdcio.h). */
+        if (g_boot.report.state == ROMS_FOUND && g_boot.report.img_found[CART_IMG_DISK] &&
+            !carts_has(&g_boot.port, CART_SDC))
             g_boot.disks_in = dskio_boot(&g_ui.set);
         storage_unmount();
     } else {
@@ -226,6 +230,8 @@ void core1_main(void) {
          * (dskio.h). After serve_park, on the same core: never while the
          * menu, which serve_park runs, has the card. */
         dskio_idle();
+        /* The CoCo SDC's commands, likewise. */
+        sdcio_poll();
         rtc_poll();
         log_pump();
         serial_pump();

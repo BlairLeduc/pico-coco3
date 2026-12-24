@@ -234,6 +234,19 @@
 #define COCO3_DISK_LIST_MAX     320u
 #define COCO3_DIR_POOL         8192u
 
+/* ---- The CoCo SDC (sdc.h, design.md §6 M16) --------------------------- */
+
+/* A stream's block, the card's own; and the answers the port may have
+ * ready: 16 KB read ahead, 0.2 s of a stream at 80 KB/s, against core 1's
+ * longest turn, a whole frame drawn, of about 20 ms. */
+#define COCO3_SDC_BLOCK      512u
+#define COCO3_SDC_SLOTS       32u
+#define COCO3_SDC_FIFO       (COCO3_SDC_SLOTS * COCO3_SDC_BLOCK)
+/* The folder that is its card, unless the settings name another, and the
+ * longest name of one. */
+#define COCO3_SDC_DIR     "/coco/sdc"
+#define COCO3_SDC_DIR_MAX     64u
+
 /* ---- Settings (design.md §6 M8), as pico-coco's ------------------------ */
 
 /* /coco/coco3.ini: the largest file read or written, and its longest

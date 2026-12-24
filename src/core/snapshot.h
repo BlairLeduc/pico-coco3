@@ -114,6 +114,8 @@ typedef enum {
     SNAP_OTHER_MACHINE,   /* another CPU, or another port                */
     SNAP_BUSY,            /* a disk command or written track in hand
                              (rsdos.h)                                   */
+    SNAP_SDC,             /* a CoCo SDC is fitted, whose card's files are
+                             not state (sdc.h)                           */
     SNAP_NO_ROM,          /* the port's: a ROM it needs is not on the card */
     SNAP_TORN,            /* snapshot_load's read failed once m had begun
                              to change: it must be powered on again      */
@@ -149,7 +151,8 @@ typedef bool (*snap_write_fn)(void *ctx, const uint8_t *src, size_t n);
 typedef bool (*snap_read_fn)(void *ctx, uint8_t *dst, size_t n);
 
 /* `media` NULL writes empty drives. SNAP_BUSY, and nothing written,
- * while the disk controller has a command or a written track in hand.
+ * while the disk controller has a command or a written track in hand;
+ * SNAP_SDC, likewise, with a CoCo SDC in the port.
  * Always the latest version. */
 snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_write_fn write,
                             void *ctx);

@@ -36,6 +36,7 @@ unsigned mfm_index(const uint8_t *trk, mfm_sector_t *out, unsigned max) {
         s->r = trk[i + 6u];
         s->n = trk[i + 7u];
         s->data = MFM_NO_DATA;
+        s->flags = 0;
         /* After the ID's CRC, the data mark's sync within the window. */
         unsigned from = i + 10u;
         for (unsigned j = from; j <= from + MFM_DAM_WINDOW && j + 4u <= L; j++) {

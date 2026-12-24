@@ -115,6 +115,90 @@ firmware and did not happen again with the probe to itself. The battery was
 at 16 %, so that is not ruled out as the cause. Look for another `openocd`
 before believing such a thing.
 
+## M17: SDF images, hard disks, and the folder chosen
+
+On branch `claude/coco-sdc`, built 2026-12-23. **Done, 2026-12-24:
+checked on the host, and by the owner on the PicoCalc, where an SDF and
+hard disks work.**
+What it does is in `design.md` §6 M17.
+
+On the host, with the real SDC-DOS 1.75 and the port's own card code:
+
+- `DRIVE 1,"GAMES/MADE.SDF",NEW++`, `DSKINI1`, a `COPY` to it and a `RUN`
+  from it work, and the file is right on the card (`test_sdc_rom`).
+- The owner's images, copies of them, by hand and with the screen looked
+  at: FLEX504.SDF, its tracks in both densities, boots FLEX and lists
+  both drives; KIDWRITE.SDF passes its protection and runs; 68SDC.VHD, 134
+  MB, boots NitrOS-9 EOU 1.0.1 to its shell, on the 6809 and, from
+  63SDC.VHD, on the 6309. The BLACKSITE and Midnight Witch demos show
+  their titles, with no command failed.
+- All 45 tests pass, none skipped, and the new ones pass with the
+  address and undefined-behaviour sanitizers. Of 44 bugs planted, 34 were
+  caught at once or once the plant compiled, nine after a test was
+  mended, and one makes no difference there (a file closed before a
+  stream).
+
+One real bug was found by the ROM: the parameter registers did not read
+back, and SDC-DOS does its sums in them. After a DSKINI of an SDF, the
+next command on drive 0 failed. It would also have sent a disk's number
+in a larger image to the wrong sectors.
+
+On the Pimoroni Pico Plus 2, over SWD: the larger slots fit, and the
+panel had 59 frames a second for 17 s with no track failing. The folder
+page was worked by keys written into the UART's ring, and read back from
+its text: a folder that is not there falls back to the nearest that is,
+the whole card can be gone through, a long list scrolls, and the folder
+chosen is staged. Nothing was applied or saved.
+
+On the PicoCalc, 2026-12-24, the owner reports that FLEX504.SDF and
+68SDC.VHD both work, and that NitrOS-9 boots from two 31 MB `.dsk`
+images: `nos9l2.dsk`, and `nos9l263.dsk` on the HD6309 once repaired. As
+given out (2014) the second restarts for ever at NITROS9 BOOT, here and
+on the host: its boot track has REL and Krn but no Boot, and the image
+has no Boot for the SDC anywhere. With the one from `nos9l2.dsk` put
+between them, which fills the track exactly, it boots; `nos9l2.dsk`
+with its Boot taken out fails in the same way.
+
+Not checked: the time a far sector takes on the board; a hard disk
+whose file is in more than 31 pieces, which is slower; a real CoCo SDC.
+
+## M16: the CoCo SDC
+
+On branch `claude/coco-sdc`, 2026-12-23. **Checked on the host, Dead Air
+included, and by the owner on the PicoCalc, where the demo runs.**
+It reverses the decision of 2026-12-05 (M9, below) not to emulate one
+(`design.md` §6 M16).
+
+On the host, with the port's own card code run on a folder of the Mac's:
+
+- SDC-DOS 1.75 signs on with the cartridge alone and in a Multi-Pak's
+  slot 4. `DIR -`, `DRIVE 0,"BLANK"`, `SAVE`, `RUN`, `DRIVE 1,...,NEW` and
+  `COPY` work, and the files are right on the card afterwards.
+- Dead Air ran for 20 seconds, 791 blocks streamed; its title and a scene
+  were looked at.
+- All 44 tests pass, none skipped. Of 25 bugs planted, 22 were caught at
+  once and three after `test_sdc` was mended. The test found one real bug:
+  `STARTUP.CFG` was passed over if the card's first access failed.
+
+On the Pimoroni Pico Plus 2, over SWD:
+
+- The firmware boots with the settings and ROMs already on the card. That
+  card has no SDC-DOS, so the cartridge was tried with a throwaway build
+  that carried the ROM. Its banner showed, and a 6809 program streamed a
+  161,280-byte image in 1.326 s: **122 KB/s**, where Dead Air needs about
+  11. The longest command took 26.4 ms.
+- The audio's underrun count did not rise after the stream. It was 7,851
+  samples, and 9,131 in the ordinary build without a stream, so it is the
+  boot's.
+
+Not checked: the notice on Disks; a real CoCo SDC.
+
+Two traps. Attaching GDB lets OpenOCD probe the flash, which upsets the
+QMI and so the PSRAM, and the guest then faults, in the release before
+this one too: read memory through OpenOCD instead. And the archive's
+SDC-DOS files are LOADM files, 16,394 bytes for the 16,384 of the ROM,
+so both forms are accepted.
+
 ## GIMETST1, and the 1987 GIME
 
 On branch `claude/gime-test1`, 2026-12-21. **Checked on the host, and by

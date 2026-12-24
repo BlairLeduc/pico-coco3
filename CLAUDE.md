@@ -13,10 +13,10 @@ pico-atom family and a sibling of **pico-coco** (the CoCo 1/2), from
 which it takes its 6809, PIAs, cartridges and port layer
 (`docs/design.md` §1, §2).
 
-**Status: M15 done, 2026-12-08; M18, the composite monitor, done
-2026-12-24** (`docs/milestones.md` is the log, newest first;
-`docs/design.md` §6 the plan). Guest facts in `design.md` are from memory
-until §7 says how they were settled.
+**Status: M15 done, 2026-12-08; M16 and M17, the CoCo SDC, and M18, the
+composite monitor, done 2026-12-24** (`docs/milestones.md` is the log,
+newest first; `docs/design.md` §6 the plan). Guest facts in `design.md`
+are from memory until §7 says how they were settled.
 
 ## The documents
 

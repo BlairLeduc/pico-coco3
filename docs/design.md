@@ -740,6 +740,54 @@ old layout and are left as their milestones' records; `tools/board-m15.sh`
 drives this one. The owner looked the menus over on the panel, in the
 release build, on 2026-12-08.
 
+**M16, the CoCo SDC** (2026-12-23; record in `docs/milestones.md`). The
+owner had decided against it on 2026-12-05 and reopened it for a demo,
+Dead Air, that streams from one. A cartridge kind, `sdc`, alone or in a
+Multi-Pak slot (`sdc.h`), and a setting, `sdc_dir`, for the folder of the
+PicoCalc's card that stands for the SD card in it: `/coco/sdc` unless set,
+and nothing outside it can be named (`sdcname.h`). To a program that does
+not know it, it is the RS-DOS controller; with $43 in $FF40 it takes the
+commands of the CoCo SDC User Guide v4's chapter 7: sectors by LSN, streams of
+512-byte blocks, mounting, new images, listings, folders, renaming and
+deleting. `STARTUP.CFG` is followed at power-on.
+
+The commands are carried out on core 1 (`sdcio.h`), so the guest reads
+BUSY meanwhile, as it does while the real cartridge's processor works. A
+request and its answers pass through the machine's struct without a lock,
+and a stream is read ahead by 32 blocks, 16 KB, in PSRAM. SDC-DOS is
+`sdc-dos.rom`, found by SHA-1 in `/coco/roms/`; Disk BASIC 1.1 is in the
+second Flash bank where the cartridge pool has room.
+
+What it does not do: program its Flash (the other banks read $FF), which
+the owner does not want (2026-12-23); VDK images; a snapshot, which is refused with one fitted, as the files
+a command has open are not state; and an RS-DOS controller beside it, as
+they would be the same WD1793. The Disks page does not change its disks:
+SDC-DOS mounts them.
+
+**M17, the CoCo SDC's other images, and its folder chosen** (2026-12-23;
+record in `docs/milestones.md`). The SD Card row on the Machine page opens
+a page that goes through the folders of the whole card; the one chosen is
+staged with the rest of the page. The images follow the User Guide's
+chapter 6 (`dskimg_open_sdc`), known by what is in the file and its
+length, not its name:
+
+- **SDF** (`sdf.h`): each track's bytes as they are on the disk, with a
+  table of its sectors, in single or double density. The WD1793 is given
+  the table (`wd_table`), as a sector inside another's data cannot be found
+  by reading the track, and gained single density, bad CRCs and deleted
+  marks from it. One is made by `NEW+` or `NEW++` and formatted by DSKINI.
+  Its sectors have LSNs too, 18 to a track.
+- **A hard disk**, more than 2,880 sectors, a VHD among them. The WD1793
+  sees its first 1,440 as one side of 80 tracks, held in PSRAM as a
+  floppy is; the rest is read and written on the card at the command. A
+  stream reads the card, so what is held goes back there before it.
+- **A DSK** without a header has the guide's shape for its length: one side
+  up to 720 sectors, two of 40 tracks up to 1,440, two of 80 up to 2,880.
+  The Disk Controller's images keep the rules of M10.
+
+A drive's slot in PSRAM grew from the longest JVC image to the longest SDF,
+1,065,472 bytes; the slots now end at about 6.4 MB of the 8.
+
 **M18, the composite monitor** (2026-12-23; record in
 `docs/milestones.md`). The owner asked for one, from pico-coco's.
 `composite.c` has the GIME's 64 composite colours and pico-coco's two ways
@@ -852,6 +900,16 @@ the host harness) before it becomes a constant:
 | A cartridge's /IRQ on the CART line reaches the GIME's EI0 as a level, latched as it falls and again by an IRQENR or FIRQENR write that enables EI0 while it is low, as well as PIA1 CB1's edge | XRoar 1.13's coco3.c (CART to CB1 and EI0) and the GIME's level-sensitive latch as XRoar has it (§7's interrupts row), followed (M14). NitrOS-9 3.3.0's Level 2 `sc6551` receives at 9600 baud only through EI0 on the host (`test_os9`, the path planted out, 2026-12-06). Not seen on a real CoCo 3 | Medium |
 | The Deluxe RS-232 Program Pak's 6551 at $FF68-$FF6B, the Speech/Sound Cartridge at $FF7D-$FF7E, the Orchestra-90's DACs at $FF7A (left) and $FF7B (right), the same on the CoCo 3 as the CoCo 1/2 | pico-coco's (CoCo §12.9-§12.11), from MAME's `coco_rs232.cpp`, `coco_ssc.cpp` and `coco_orch90.cpp`; the pak's own program and the Orchestra-90's run on Super Extended BASIC on the host (M14). Not tried on a real CoCo 3 | Medium |
 | NitrOS-9 3.3.0 refuses a driver loaded after boot with error 207 when the system map's top free slot is empty: IOMan links the modules' block there, and the driver's storage, taken from the top, lands on it | Read off the system DAT image and block map at each call on the host, 2026-12-06, against 3.3.0's `fsrqmem.asm` (its re-marking `IFEQ 1`) and `fallimg.asm`; attaching the pipe device first, its storage in that slot, avoids it. A property of the guest, not checked on a real CoCo 3 | Medium |
+| The CoCo SDC's registers, command mode, commands and status bits, and SDC-DOS in the first Flash bank | The [CoCo SDC User Guide v4](https://colorcomputerarchive.com/repo/Documents/Manuals/Hardware/CoCo%20SDC%20User%20Guide%20v4%20(Darren%20Atkinson).pdf), chapter 7, followed (M16); SDC-DOS 1.75 boots, lists, mounts, saves, copies and makes a disk through them, and Dead Air streams its data, on the host, 2026-12-23. No oracle: XRoar 1.13 has no command mode. Not compared with a real one | Medium |
+| SDC-DOS 1.75's `DRIVE n,"X",NEW` asks for 40 cylinders and 0 sides, and gets a 40-track, one-sided image here | The parameters are the real ROM's, seen on the host (M16, 2026-12-23). The guide gives 0 cylinders for an unformatted 35-track disk and says nothing of 40 with 0, so the size is inferred | Low |
+| A new CoCo SDC image is filled with $FF | Assumed (M16). Disk BASIC reads it as an empty disk, and saves to it on the host | Low |
+| A CoCo SDC mount that fails leaves the drive's old disk in | Assumed (M16); the guide does not say | Low |
+| SDC-DOS 1.75's command `e`, which the guide does not have, asks which drives hold an SDF: bit 0 of $FF4B drive 0, bit 1 drive 1. It uses the WD1793 for those, and sector commands for the rest | Read in the real ROM ($CB9E, $D145) and followed (M17, 2026-12-23): with it, DSKINI, COPY and RUN work on an SDF on the host; refused, as in M16, DSKINI gives ?IO ERROR. That the bits mean SDF and not something wider is inferred | Medium |
+| The CoCo SDC's parameter registers read back what was written until an answer comes | SDC-DOS 1.75 adds in them ($D27B to $D2A0), a disk's place in a larger image; when they gave the last answer it read the FAT two sectors late (M17, 2026-12-23) | High |
+| An SDF's offsets are of the byte after the mark; in the files here made by the converter a single-density ID's is one byte earlier | The guide has the first; the second is in every single-density track of the owner's FLEX images, one of which boots (M17, 2026-12-23) | High |
+| An SDF's bad CRC flag is to be believed only if the bytes agree | The owner's KIDWRITE.SDF flags every sector of track 0, whose CRCs are all good, and its protection wants sector 19 of it: it calls the disk damaged if the flags are followed, and runs if not (M17, 2026-12-23). What the real cartridge does is not known | Medium |
+| An image of more than 2,880 sectors is a hard disk to the CoCo SDC, its first 1,440 sectors one side of 80 tracks to the WD1793; a shorter one's shape is by its length | The User Guide v4, chapter 6, followed (M17). NitrOS-9's EOU 1.0.1 boots from a 134 MB one on the host, on both CPUs | High |
+| The CoCo SDC's firmware version reads as $0124 | This emulator's choice (M16), for software that wants a late one; no program here was seen to depend on it | Low |
 | A composite monitor shows a palette register's bits 5-4 as an intensity and 3-0 as a hue: 0 a grey, 1-15 a sixteenth of a cycle apart, with a gap of two between 11 and 12, and $3F white | XRoar 1.13's coco3.c, which cites voltages and phases measured at the port; followed (M18), `test_composite_oracle`. The set that decodes them is XRoar's model, a matter of taste. Not compared with a photograph | Medium |
 | The composite signal is made whole inside the GIME, at pin 65; outside it are only two emitter followers (Q3, Q2) to the socket and the modulator. Bits 5-4 are the intensity and 3-0 the phase, and the colour reference is the 28.63636 MHz crystal over 8 | Tandy's Color Computer 3 Service Manual (26-3334), pp. 17, 36, 37, 96 and 103, read 2026-12-24. That a hue is a count of the crystal's half cycles, 16 to a colour cycle, is XRoar's inference from a scope, and fits | High |
 | Its levels: white 0.75 V over blank, sync 0.34 below, the colours of intensities 0-2 centred on 0.11, 0.29 and 0.45 V and swinging 0.50 V, the burst 0.26 V | The manual's waveform 1 (p. 64), measured off the scan by eye, 2026-12-24, to about 0.02 V. XRoar's figures, which the palette uses, agree on white, sync and the centres (0.085, 0.29, 0.46); its swings are larger, 0.58 and 0.38 for the burst, but it then divides by 1.414, which leaves its colours about a fifth paler than the photograph's. The palette has the photograph's swing. Intensity 3's colours are not in the photograph | Medium |
