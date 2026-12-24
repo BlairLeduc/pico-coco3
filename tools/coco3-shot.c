@@ -14,7 +14,8 @@
  * one is averaged), one row a line from the end of the vertical sync, in
  * the RGB monitor's colours, or with -composite as the panel shows a
  * composite one's, its artefacts full unless said (composite.h), in the
- * panel's RGB565. -card draws a test card of the tool's own on
+ * panel's RGB565 and a 640-wide mode blended for the panel's curve, which
+ * a computer's display shows too bright (panel.h). -card draws a test card of the tool's own on
  * a stand-in ROM instead, and needs no image:
  *
  *   1  320x225 graphics, 16 colours: the palette's bars over a ramp

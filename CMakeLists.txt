@@ -65,6 +65,7 @@ endif()
 function(pico_coco3_core_library)
     add_library(pico_coco3_core STATIC ${PICO_COCO3_CORE_SOURCES})
     target_include_directories(pico_coco3_core PUBLIC src/core)
+    target_link_libraries(pico_coco3_core PUBLIC m)
     target_compile_options(pico_coco3_core PRIVATE ${PICO_COCO3_WARNINGS})
     target_compile_definitions(pico_coco3_core PRIVATE
         PICO_COCO3_IDX_OUTLINE=${PICO_COCO3_IDX_OUTLINE_ON})

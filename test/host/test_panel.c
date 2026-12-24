@@ -1,5 +1,5 @@
 /* test_panel.c — a frame as the panel shows it (panel.h, design.md §6
- * M5): each panel pixel two ticks averaged, as coco3-shot writes them;
+ * M5): each panel pixel two ticks averaged in brightness;
  * the active area centred at 60 and 50 Hz; and only the rows that
  * changed planned, beside the controls that must send them all.
  */
@@ -23,6 +23,12 @@ static uint8_t ticks[COCO3_VIDEO_WIDTH];
 
 #define RGB565(r, g, b) \
     ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
+#define R5(v) (((v) >> 11) & 31u)
+#define G6(v) (((v) >> 5) & 63u)
+#define B5(v) ((v) & 31u)
+/* Three brightnesses as a pixel. */
+#define CODE(q, r, g, b) \
+    ((uint16_t)(((q).code[r] & 0xF800u) | ((q).code[g] & 0x07E0u) | ((q).code[b] & 0x001Fu)))
 
 static void boot(void) {
     memset(rom, 0x12, sizeof rom);
@@ -61,23 +67,32 @@ static int first_active(void) {
 int main(void) {
     panel_init(&p);
 
-    /* Two colours averaged per gun, rounded half up. */
-    #define PAIR(a, b) panel_average(p.pack[PANEL_RGB][a], p.pack[PANEL_RGB][b])
-    CHECK(PAIR(0, 0) == 0 && PAIR(0x3F, 0x3F) == 0xFFFFu, "black and white");
-    CHECK(PAIR(0x00, 0x3F) == RGB565(128, 128, 128), "black and white: grey %04X",
-          PAIR(0x00, 0x3F));
-    CHECK(PAIR(0x24, 0x12) == RGB565(255 / 2 + 1, 255 / 2 + 1, 0), "red and green: %04X",
-          PAIR(0x24, 0x12));
-    /* Every pair in every set of colours, against the sum written out. */
-    unsigned off565 = 0;
+    /* Every colour alone is its guns, on each monitor. */
+    static const uint8_t vmode[PANEL_COLOURS] = { 0, 0, COMPOSITE_BPI, COMPOSITE_MOCH };
     for (unsigned k = 0; k < PANEL_COLOURS; k++)
-        for (unsigned i = 0; i < 64u * 64u; i++) {
-            const uint8_t *g = p.gun[k][i >> 6], *h = p.gun[k][i & 63u];
-            off565 += panel_average(p.pack[k][i >> 6], p.pack[k][i & 63u]) !=
-                      RGB565((g[0] + h[0] + 1u) / 2u, (g[1] + h[1] + 1u) / 2u,
-                             (g[2] + h[2] + 1u) / 2u);
+        for (unsigned c = 0; c < 64; c++) {
+            uint8_t g[3];
+            memcpy(g, composite_guns(vmode[k])[c], 3);
+            if (k == PANEL_RGB) video_rgb((uint8_t)c, &g[0], &g[1], &g[2]);
+            CHECK(p.flat[k][c] == RGB565(g[0], g[1], g[2]), "monitor %u colour %02X: %04X", k, c,
+                  p.flat[k][c]);
+            for (unsigned i = 0; i < 3; i++)
+                CHECK(p.bright[k][c][i] == panel_bright(g[i]), "monitor %u colour %02X gun %u", k, c, i);
+            /* The RGB monitor's levels come back through a blend exactly. */
+            if (k == PANEL_RGB)
+                CHECK(CODE(p, p.bright[k][c][0], p.bright[k][c][1], p.bright[k][c][2]) == p.flat[k][c],
+                      "colour %02X does not come back", c);
         }
-    CHECK(off565 == 0, "%u pairs of colours are not their average", off565);
+    /* Brightness: black and full are themselves, neither way falls, and
+     * a gun comes back as itself where the panel is not near black. */
+    CHECK(panel_bright(0) == 0 && panel_bright(255) == 255, "the ends");
+    CHECK(p.code[0] == 0 && p.code[255] == 0xFFFFu, "the ends, back: %04X %04X", p.code[0], p.code[255]);
+    for (unsigned v = 1; v < 256; v++) {
+        CHECK(panel_bright((uint8_t)v) >= panel_bright((uint8_t)(v - 1u)), "gun %u falls", v);
+        CHECK(G6(p.code[v]) >= G6(p.code[v - 1]), "brightness %u falls", v);
+        int back = (int)R5(p.code[panel_bright((uint8_t)v)]) - (int)(v >> 3);
+        CHECK(v < 64 || (back >= -1 && back <= 1), "gun %u comes back %d out", v, back);
+    }
 
     boot();
     mode640(0x00);
@@ -95,7 +110,7 @@ int main(void) {
               (fa - top) + (la - top) == (int)COCO3_PANEL_H,
           "active %d-%d on rows %d-%d", fa, la, fa - top, la - top);
 
-    /* Every row as coco3-shot draws it: two ticks averaged. */
+    /* Every row: two ticks averaged in brightness. */
     unsigned n = panel_plan(&p, &frame, dirty);
     CHECK(n == COCO3_PANEL_H, "the first plan sends %u rows", n);
     unsigned bad = 0, black = 0;
@@ -112,7 +127,9 @@ int main(void) {
             uint8_t r0, g0, b0, r1, g1, b1;
             video_rgb(ticks[2 * x], &r0, &g0, &b0);
             video_rgb(ticks[2 * x + 1], &r1, &g1, &b1);
-            uint16_t want = RGB565((r0 + r1 + 1u) / 2u, (g0 + g1 + 1u) / 2u, (b0 + b1 + 1u) / 2u);
+            uint16_t want = CODE(p, (panel_bright(r0) + panel_bright(r1) + 1u) / 2u,
+                                 (panel_bright(g0) + panel_bright(g1) + 1u) / 2u,
+                                 (panel_bright(b0) + panel_bright(b1) + 1u) / 2u);
             if (row[x] != want && !bad++)
                 fprintf(stderr, "row %u x %u: %04X, want %04X\n", y, x, row[x], want);
         }
@@ -207,9 +224,6 @@ int main(void) {
         CHECK(l->nbytes == 80, "640x2: %u bytes", l->nbytes);
         q.top = 0;
         #define ROW(view, out) do { panel_set_view(&q, (view)); panel_row(&q, &hf, 0, (out)); } while (0)
-        #define R5(v) (((v) >> 11) & 31u)
-        #define G6(v) (((v) >> 5) & 63u)
-        #define B5(v) ((v) & 31u)
 
         /* Pairs all equal: drawn 1:1 whatever the view. */
         memset(l->data, 0xF0, l->nbytes);
@@ -244,6 +258,11 @@ int main(void) {
         for (unsigned x = 1; x + 1 < COCO3_PANEL_W; x++) fringe += b[x] != a[x];
         CHECK(fringe == 0, "alternating ticks: %u pixels fringed (%04X against %04X)", fringe,
               b[100], a[100]);
+        /* That grey is the code for a half to the power PANEL_BLEND_GAMMA,
+         * 18 % of full light: a little under the 23 of 31 measured at 25 %
+         * (hardware-notes.md §4.12), and well over a plain mean's 15. */
+        CHECK(R5(a[100]) == 21 || R5(a[100]) == 22, "black and white: %04X", a[100]);
+        CHECK(R5(a[100]) == B5(a[100]) && G6(a[100]) >> 1 == R5(a[100]), "not grey: %04X", a[100]);
         CHECK(strcmp(panel_view_name(PANEL_SUB_RGB), "sub-pixel, RGB") == 0, "names");
         CHECK(strcmp(panel_view_name(PANEL_AVERAGE), "averaged") == 0, "names");
         panel_set_view(&q, PANEL_VIEWS);
@@ -271,7 +290,8 @@ int main(void) {
             static unsigned in[3][960];
             for (unsigned x = 0; x < 320; x++)
                 for (unsigned c = 0; c < 3; c++) {
-                    unsigned g0 = q.gun[PANEL_RGB][ticks[2 * x] & 63][c], g1 = q.gun[PANEL_RGB][ticks[2 * x + 1] & 63][c];
+                    unsigned g0 = q.bright[PANEL_RGB][ticks[2 * x] & 63][c];
+                    unsigned g1 = q.bright[PANEL_RGB][ticks[2 * x + 1] & 63][c];
                     in[c][3 * x] = 2 * g0;
                     in[c][3 * x + 1] = g0 + g1;
                     in[c][3 * x + 2] = 2 * g1;
@@ -285,7 +305,7 @@ int main(void) {
                     for (int j = -2; j <= 2; j++) acc += w5[j + 2] * in[c][3 * x + m + j];
                     v[c] = (acc + 9) / 18;
                 }
-                uint16_t want = RGB565(v[0], v[1], v[2]);
+                uint16_t want = CODE(q, v[0], v[1], v[2]);
                 if (b[x] != want && !off++)
                     fprintf(stderr, "trial %u x %u: %04X, want %04X\n", trial, x, b[x], want);
             }
