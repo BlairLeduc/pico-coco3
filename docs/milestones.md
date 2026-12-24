@@ -4,6 +4,39 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## 80 columns, white on black
+
+On branch `claude/80-column-contrast`, 2026-12-24. **Checked on the host,
+and by the owner on the PicoCalc, where both views look right in both
+polarities.** That was a build from before M18 was merged under it; as
+committed here it has run on the host only.
+
+The owner found 80 columns by sub-pixel easy to read in black on white
+and not in white on black. The filter averaged codes, and the panel gives
+half a code about 4 % of full light (HW §4.12). Both views now blend
+brightness and go back through the panel's curve (`panel.c`), averaged at
+the owner's asking too. This touches every 512- and 640-wide mode, text
+and graphics, on the RGB and the composite monitor; flat colours,
+artefacts and narrower modes are unchanged. Black on white is lighter
+than it was: the two polarities are now about equal.
+
+- All 44 host tests pass, none skipped. `test_composite_oracle` still finds
+  every pixel equal to XRoar's, two that share a panel pixel now being
+  blended by brightness.
+- Six bugs were planted on top of M18 and five caught. The sixth, a
+  brightness taken back to the gun below and not the nearest, moves a gun
+  by one of 255 at most.
+- M18's packed guns could not be blended by a curve, so each colour is
+  kept as its pixel and its three brightnesses, in about the same SRAM.
+- On the Pimoroni Pico Plus 2, over SWD, before the merge: 80 columns
+  scrolling at 1.79 MHz, 8 s of each, against a build of 635afb8, core 1
+  presenting by sub-pixel 54.0 % of wall against 50.7 %, 5.4 frames
+  dropped a second against 4.0.
+
+Not checked: the speed on the board of the averaged view as it is here,
+whose loop looks up a pair of different colours where M18's added two
+words; and a composite 640-wide mode by eye.
+
 ## M18: the composite monitor
 
 On branch `t3/add-composite-monitor-support`, 2026-12-23. **Done:

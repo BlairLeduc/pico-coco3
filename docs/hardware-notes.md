@@ -1164,6 +1164,15 @@ power segments. RGB565 leaves few codes in the steep top of the curve, so
 fine gradients cannot be recovered this way, but a palette of a few colours
 can.
 
+**Blending codes makes light text on dark vanish.** Averaging or
+sub-pixel filtering a thin stroke gives a middle code, which this panel
+shows nearly black: a white stroke on black fades out, while a black one
+on white stays dark. Blend instead in light raised to 1/2.5, and take the
+result back through the measured curve by a table. By that curve, a
+stroke filtered to 8/18 of full then has a contrast of about 3.7:1 in
+either polarity, where blending codes gives 1.3:1 for white on black and
+10:1 for black on white (calculated, 2026-12-24).
+
 ---
 
 ## 5. Audio

@@ -12,10 +12,18 @@
  * instead be drawn by the panel's sub-pixels, as ClearType draws text:
  * each panel pixel's red, green and blue stripes take the third of its
  * two ticks they sit over, filtered across five neighbouring stripes
- * (1, 2, 3, 2, 1) to tame the colour fringes. Which way round the
- * stripes run on the PicoCalc's glass is not known (design.md §7), so
- * both orders are offered, to be chosen by looking (the owner, M5). A
- * line whose pairs are all equal is drawn 1:1 in every view.
+ * (1, 2, 3, 2, 1) to tame the colour fringes. The stripes run red,
+ * green, blue from the left (design.md §7). A line whose pairs are all
+ * equal is drawn 1:1 in every view.
+ *
+ * Both views blend brightness, not codes. The panel gives half a code
+ * about 4 % of full light (hardware-notes.md §4.12), so a thin white
+ * stroke on black, blended in codes, all but vanished, where a black one
+ * on white stayed dark. Blended by PANEL_BLEND_GAMMA and put back through
+ * the panel's curve, the two are alike to the eye. A flat colour is
+ * unchanged, and so is any line whose pairs are all equal. coco3-shot's
+ * RGB picture averages codes, for a computer's display, which needs none
+ * of this.
  *
  * The colours are the RGB monitor's (video_rgb), or a composite one's
  * with its artefacts (composite.h, panel_set_video).
@@ -23,8 +31,7 @@
  * Core 1 presents a frame by the rows that changed since the last: a
  * row's line is hashed as the frame holds it (video_line_t: everything
  * video_render draws from), so an unchanged row is neither drawn nor
- * sent. Here, not in the port, so the host can hold it to the picture
- * coco3-shot writes.
+ * sent. Here, not in the port, so the host can test it.
  */
 #ifndef PICO_COCO3_PANEL_H
 #define PICO_COCO3_PANEL_H
@@ -42,6 +49,13 @@
                               /* red, green, blue (design.md §7)         */
 #define PANEL_VIEWS      2u
 
+/* Ticks are blended as light to the power 1 / this: brightness. Lower
+ * strengthens white on black and weakens black on white, higher the
+ * reverse. At 2.5 a stroke one tick wide has about the same contrast
+ * either way by the panel's measured curve: 3.7:1 by sub-pixel, 4.6:1
+ * averaged. The owner found both right on the panel, 2026-12-24. */
+#define PANEL_BLEND_GAMMA 2.5
+
 /* The sets of colours: the RGB monitor's (video_rgb), and a composite
  * one's by a line's burst: as it is, inverted, or none (composite.h). */
 #define PANEL_RGB        0u
@@ -57,11 +71,13 @@ typedef struct {
     bool     composite;
     uint8_t  artefacts;
     bool     red;
-    /* Each six-bit colour's guns, 0-255, on each monitor (PANEL_RGB and
-     * on); and packed, so that two colours' sum gives their average
-     * (panel_average). */
-    uint8_t  gun[PANEL_COLOURS][64][3];
-    uint32_t pack[PANEL_COLOURS][64];
+    /* Each six-bit colour on each monitor (PANEL_RGB and on): as RGB565,
+     * and its guns' brightnesses (panel_bright), which the views blend;
+     * and a brightness back to the gun that gives it, as RGB565 with all
+     * three alike. */
+    uint16_t flat[PANEL_COLOURS][64];
+    uint8_t  bright[PANEL_COLOURS][64][3];
+    uint16_t code[256];
     /* The frame line at the panel's top row: negative where the field's
      * first line is lower down. Kept while a frame has no active line. */
     int      top;
@@ -88,14 +104,9 @@ unsigned panel_plan(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H
 void panel_row(panel_t *p, const video_frame_t *f, unsigned y,
                uint16_t out[COCO3_PANEL_W]);
 
-/* Two packed colours averaged gun by gun, rounded half up, as RGB565. A
- * gun g is packed as 2g + 1, so two make twice their rounded sum, ten
- * bits, whose top bits are the pixel's: green from bit 22, red from 11,
- * blue from 0. */
-static inline uint16_t panel_average(uint32_t a, uint32_t b) {
-    uint32_t s = a + b;
-    return (uint16_t)(((s >> 5) & 0xF81Fu) | ((s >> 21) & 0x07E0u));
-}
+/* The brightness, 0-255, that the panel gives a gun: what the views blend.
+ * Not for a hot path: panel_init makes the tables with it. */
+uint8_t panel_bright(uint8_t gun);
 
 /* Choose the view; the next plan sends every row. */
 void panel_set_view(panel_t *p, unsigned view);

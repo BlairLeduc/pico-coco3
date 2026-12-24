@@ -2,25 +2,67 @@
 
 #include "panel.h"
 
-#include <string.h>
-
+#include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "hot.h"
 
 #define RGB565(r, g, b) \
     ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
+/* Three brightnesses as a pixel, through panel_t's code. */
+#define CODE565(code, r, g, b) \
+    ((uint16_t)(((code)[r] & 0xF800u) | ((code)[g] & 0x07E0u) | ((code)[b] & 0x001Fu)))
+
+/* The light, 0 to 1, that the panel gives a gun of f, 0 to 1: the codes
+ * measured to give a quarter, a half and three quarters of full light
+ * (hardware-notes.md §4.12), joined as power segments, the first carried
+ * down to black. One curve for all three guns, which measured alike. */
+static double panel_light(double f) {
+    static const double at[4] = { 0.74, 0.84, 0.90, 1.0 }, light[4] = { 0.25, 0.5, 0.75, 1.0 };
+    if (f <= 0.0) return 0.0;
+    unsigned s = f > at[2] ? 2u : f > at[1] ? 1u : 0u;
+    return light[s] * pow(f / at[s], log(light[s + 1u] / light[s]) / log(at[s + 1u] / at[s]));
+}
+
+static double brightness(unsigned gun) {
+    return 255.0 * pow(panel_light(gun / 255.0), 1.0 / PANEL_BLEND_GAMMA);
+}
+
+uint8_t panel_bright(uint8_t gun) { return (uint8_t)(brightness(gun) + 0.5); }
+
+/* The way back from a brightness: the gun nearest to it. */
+static void code_init(uint16_t code[256]) {
+    unsigned gun = 0;
+    double here = 0.0;               /* the brightness of gun */
+    for (unsigned v = 0; v < 256u; v++) {
+        while (gun < 255u) {
+            double next = brightness(gun + 1u);
+            if (next - v > v - here) break;
+            here = next;
+            gun++;
+        }
+        code[v] = RGB565(gun, gun, gun);
+    }
+}
 
 void panel_init(panel_t *p) {
     memset(p, 0, sizeof *p);
+    code_init(p->code);
     static const uint8_t vmode[PANEL_COLOURS] = { 0, 0, COMPOSITE_BPI, COMPOSITE_MOCH };
     for (unsigned k = 0; k < PANEL_COLOURS; k++) {
         const uint8_t (*from)[3] = composite_guns(vmode[k]);
         for (unsigned c = 0; c < 64u; c++) {
-            uint8_t *g = p->gun[k][c];
+            uint8_t g[3];
             if (k == PANEL_RGB) video_rgb((uint8_t)c, &g[0], &g[1], &g[2]);
             else memcpy(g, from[c], 3);
-            p->pack[k][c] = (2u * g[1] + 1u) << 22 | (2u * g[0] + 1u) << 11 | (2u * g[2] + 1u);
+            p->flat[k][c] = RGB565(g[0], g[1], g[2]);
+            for (unsigned i = 0; i < 3u; i++) {
+                p->bright[k][c][i] = panel_bright(g[i]);
+                /* A level of the RGB monitor's that both colours have
+                 * comes through a blend as itself, rounding or no. */
+                if (k == PANEL_RGB) p->code[p->bright[k][c][i]] = RGB565(g[i], g[i], g[i]);
+            }
         }
     }
     p->top = 0;
@@ -119,7 +161,7 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
 
 /* By sub-pixel (panel.h): stripe s of the line's 960, s = 3x + m, sits
  * over ticks [2s/3, 2s/3 + 2/3): the first of pixel x's two ticks, half
- * of each, or the second. Each stripe takes its own gun's intensity
+ * of each, or the second. Each stripe takes its own gun's brightness
  * there, filtered (1, 2, 3, 2, 1) over the five stripes about it. Worked
  * through, the five stripes reach the ticks t - 2 to t + 3 about pixel
  * x's first tick t, and the left-hand stripe is (1, 5, 8, 4, 0, 0)/18
@@ -127,8 +169,11 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
  * (0, 0, 4, 8, 5, 1)/18; ticks past the line's ends are its end ticks.
  * Where those six ticks are one colour, the pixel is that colour, as
  * the filter would make it. */
-static void COCO3_HOT2(subpixel_row)(const uint8_t (*gun)[3], const uint8_t px[COCO3_VIDEO_WIDTH],
+static void COCO3_HOT2(subpixel_row)(const panel_t *p, unsigned k,
+                                     const uint8_t px[COCO3_VIDEO_WIDTH],
                                      uint16_t out[COCO3_PANEL_W]) {
+    const uint8_t (*bright)[3] = p->bright[k];
+    const uint16_t *flat = p->flat[k], *code = p->code;
     /* The six ticks t - 2 to t + 3 slide on by two a pixel. */
     uint8_t c0 = px[0] & 63u, c1 = c0, c2 = px[0] & 63u, c3 = px[1] & 63u;
     uint8_t c4 = px[2] & 63u, c5 = px[3] & 63u;
@@ -140,11 +185,11 @@ static void COCO3_HOT2(subpixel_row)(const uint8_t (*gun)[3], const uint8_t px[C
             c5 = px[t + 3u < COCO3_VIDEO_WIDTH ? t + 3u : COCO3_VIDEO_WIDTH - 1u] & 63u;
         }
         if (c0 == c1 && c1 == c2 && c2 == c3 && c3 == c4 && c4 == c5) {
-            out[x] = RGB565(gun[c0][0], gun[c0][1], gun[c0][2]);
+            out[x] = flat[c0];
             continue;
         }
-        const uint8_t *g0 = gun[c0], *g1 = gun[c1], *g2 = gun[c2];
-        const uint8_t *g3 = gun[c3], *g4 = gun[c4], *g5 = gun[c5];
+        const uint8_t *g0 = bright[c0], *g1 = bright[c1], *g2 = bright[c2];
+        const uint8_t *g3 = bright[c3], *g4 = bright[c4], *g5 = bright[c5];
         unsigned left = g0[0] + 5u * g1[0] + 8u * g2[0] + 4u * g3[0];
         unsigned mid = 2u * g1[1] + 7u * (g2[1] + g3[1]) + 2u * g4[1];
         unsigned right = 4u * g2[2] + 8u * g3[2] + 5u * g4[2] + g5[2];
@@ -152,7 +197,7 @@ static void COCO3_HOT2(subpixel_row)(const uint8_t (*gun)[3], const uint8_t px[C
         unsigned vl = ((left + 9u) * 3641u) >> 16;
         unsigned vm = ((mid + 9u) * 3641u) >> 16;
         unsigned vr = ((right + 9u) * 3641u) >> 16;
-        out[x] = RGB565(vl, vm, vr);
+        out[x] = CODE565(code, vl, vm, vr);
     }
 }
 
@@ -185,11 +230,20 @@ void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
         }
     }
     if (p->view != PANEL_AVERAGE && active && split_pairs(px)) {
-        subpixel_row((const uint8_t (*)[3])p->gun[k], px, out);
+        subpixel_row(p, k, px, out);
     } else {
-        const uint32_t *pack = p->pack[k];
-        for (unsigned x = 0; x < COCO3_PANEL_W; x++)
-            out[x] = panel_average(pack[px[2u * x] & 63u], pack[px[2u * x + 1u] & 63u]);
+        const uint8_t (*bright)[3] = p->bright[k];
+        const uint16_t *flat = p->flat[k], *code = p->code;
+        for (unsigned x = 0; x < COCO3_PANEL_W; x++) {
+            unsigned a = px[2u * x] & 63u, b = px[2u * x + 1u] & 63u;
+            if (flat[a] == flat[b]) {
+                out[x] = flat[a];
+                continue;
+            }
+            const uint8_t *g = bright[a], *h = bright[b];
+            out[x] = CODE565(code, (g[0] + h[0] + 1u) / 2u, (g[1] + h[1] + 1u) / 2u,
+                             (g[2] + h[2] + 1u) / 2u);
+        }
     }
     if (p->composite) {
         /* A 640-wide active area's neighbours are the border, outside px. */
