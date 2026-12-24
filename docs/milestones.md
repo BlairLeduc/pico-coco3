@@ -6,9 +6,9 @@ file keeps the record (EL §14.3).
 
 ## M17: SDF images, hard disks, and the folder chosen
 
-On branch `claude/coco-sdc`, 2026-12-23. **Checked on the host; on the
-board, the firmware runs and the folder page works. No SDF or hard disk
-has been used on the board yet, so it is built, not done.**
+On branch `claude/coco-sdc`, built 2026-12-23. **Done, 2026-12-24:
+checked on the host, and by the owner on the PicoCalc, where an SDF and
+hard disks work.**
 What it does is in `design.md` §6 M17.
 
 On the host, with the real SDC-DOS 1.75 and the port's own card code:
@@ -39,9 +39,17 @@ its text: a folder that is not there falls back to the nearest that is,
 the whole card can be gone through, a long list scrolls, and the folder
 chosen is staged. Nothing was applied or saved.
 
-Not checked: an SDF or a hard disk on the board, and so the time a far
-sector takes there; a hard disk whose file is in more than 31 pieces,
-which is slower; a real CoCo SDC.
+On the PicoCalc, 2026-12-24, the owner reports that FLEX504.SDF and
+68SDC.VHD both work, and that NitrOS-9 boots from two 31 MB `.dsk`
+images: `nos9l2.dsk`, and `nos9l263.dsk` on the HD6309 once repaired. As
+given out (2014) the second restarts for ever at NITROS9 BOOT, here and
+on the host: its boot track has REL and Krn but no Boot, and the image
+has no Boot for the SDC anywhere. With the one from `nos9l2.dsk` put
+between them, which fills the track exactly, it boots; `nos9l2.dsk`
+with its Boot taken out fails in the same way.
+
+Not checked: the time a far sector takes on the board; a hard disk
+whose file is in more than 31 pieces, which is slower; a real CoCo SDC.
 
 ## M16: the CoCo SDC
 
