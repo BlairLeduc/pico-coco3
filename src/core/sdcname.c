@@ -14,6 +14,33 @@ static bool plain(char c) {
     return (uint8_t)c > 0x20u && (uint8_t)c < 0x7Fu && !strchr("\"*+,/:;<=>?[\\]|", c);
 }
 
+/* A path's component as software sends one from a listing's record, made
+ * the usual one in out: eleven characters, the name and the extension
+ * padded and no dot, or a dot and an extension padded (design.md §7).
+ * Its length, or 0 if it is neither. */
+static size_t unpad(const char *p, size_t len, char out[13]) {
+    size_t end = len, stem;
+    const char *dot = memchr(p, '.', len);
+    while (end && p[end - 1u] == ' ') end--;
+    if (dot) {
+        if (end == len || end > 12u) return 0;
+        /* No extension, so no dot; but `.` and `..` are all dots. */
+        if (dot != p && dot == p + end - 1u) end--;
+        memcpy(out, p, end);
+        return end;
+    }
+    if (len != 11u) return 0;
+    for (stem = end < 8u ? end : 8u; stem && p[stem - 1u] == ' ';) stem--;
+    size_t ext = end > 8u ? end - 8u : 0u;
+    /* A space inside a part is no padding. */
+    if (!stem || memchr(p, ' ', stem) || memchr(p + 8, ' ', ext) || memchr(p, '*', len)) return 0;
+    memcpy(out, p, stem);
+    if (!ext) return stem;
+    out[stem] = '.';
+    memcpy(out + stem + 1u, p + 8, ext);
+    return stem + 1u + ext;
+}
+
 bool sdc_path(const char *cwd, const char *p, char *out, size_t cap) {
     size_t n = 0;
     if (!cap) return false;
@@ -28,6 +55,10 @@ bool sdc_path(const char *cwd, const char *p, char *out, size_t cap) {
         size_t len = 0;
         while (p[len] && p[len] != '/') len++;
         if (len == 0) break;
+        const char *next = p + len;
+        char usual[13];
+        size_t n83 = unpad(p, len, usual);
+        if (n83) p = usual, len = n83;
         if (len == 2 && p[0] == '.' && p[1] == '.') {
             if (n == 0) return false;
             while (n && out[n - 1u] != '/') n--;
@@ -42,7 +73,7 @@ bool sdc_path(const char *cwd, const char *p, char *out, size_t cap) {
             n += len;
             out[n] = 0;
         }
-        p += len;
+        p = next;
     }
     return true;
 }

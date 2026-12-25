@@ -4,6 +4,25 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## The CoCo SDC's padded names
+
+On branch `sdc-padded-names`, 2026-12-24. **Built: checked on the host,
+not yet on the PicoCalc.** The owner found that SDCX 1.35, the CoCo SDC
+Explorer, calls every disk INVALID DISK. It sends a name back as the
+listing's record has it, `M:WITCHSDCDSK` or `M:SDCX    DSK`, and
+`sdcname.c` took only `WITCHSDC.DSK`. Every path now takes both
+(`design.md` §7).
+
+- SDCX itself, on the host, lists the files of the two disks tried,
+  WITCHSDC.DSK and its own; before, it said INVALID DISK for both.
+- `test_sdc` mounts, renames and deletes by padded names. Six bugs were
+  planted in the change one at a time, and it caught each.
+- All 47 host tests pass on the Mac, none skipped, and the release
+  firmware links.
+
+A name of eleven characters without a dot is now always read this way, so
+a long name of that length, which is not 8.3, no longer finds its file.
+
 ## v1.4: the CoCo SDC, composite and 80 columns together
 
 On `main` at 78e8d6f, 2026-12-24. **Done: released as v1.4, and the owner

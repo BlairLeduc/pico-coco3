@@ -105,6 +105,13 @@ static int test_names(void) {
         { "", "/../coco3.ini", NULL },  { "", "A/../../B", NULL },
         { "", "A\\..\\B", NULL },       { "", "0:/A", NULL },
         { "", "A//B", "A/B" },          { "", "A/*.DSK", "A/*.DSK" },
+        /* As a listing's record has them, which SDCX 1.35 sends back. */
+        { "", "WITCHSDCDSK", "WITCHSDC.DSK" }, { "G", "ONE     DSK", "G/ONE.DSK" },
+        { "", "GAMES      /ONE     C  ", "GAMES/ONE.C" }, { "", "GAMES.   ", "GAMES" },
+        { "", "/ONE     DSK", "ONE.DSK" }, { "", "ONE.C  ", "ONE.C" },
+        { "G/H", "..         ", "G" },  { "", "..         ", NULL },
+        { "G", ".          /A", "G/A" }, { "", "ONE  DSK", "ONE  DSK" },
+        { "", "MY GAME DSK", "MY GAME DSK" }, { "", "ELEVEN*****", "ELEVEN*****" },
     };
     char out[32];
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
@@ -407,6 +414,16 @@ static int test_files(void) {
     uint8_t *f = card_sim_read("/coco/sdc/GAMES/TUNE.DAT", &n);
     CHECK(f && n == 5300, "not under its new name");
     free(f);
+
+    /* The same with names as the listing gives them. */
+    CHECK(sdc_say(0xE0, 0, 0, "D:GAMES      ") == 0 && sdc_say(0xE0, 0, 0, "M:TWO     JVC") == 0 &&
+          sdc_do(0x80, 0, 5, NULL, b) == 0 && b[1] == 5, "a padded name mounted");
+    CHECK(sdc_say(0xE0, 0, 0, "M:") == 0 && sdc_say(0xE0, 0, 0, "D:/") == 0, "back");
+    uint8_t rp[256] = "R:GAMES/TUNE    DAT\0GAMES/AIR.DAT", rf[256] = "R:OLDDIR     \0NEWNAME.   ";
+    CHECK(sdc_do(0xE0, 0, 0, rp, NULL) == 0 && sdc_say(0xE0, 0, 0, "X:GAMES/AIR     DAT") == 0 &&
+          sdc_say(0xE0, 0, 0, "X:GAMES/AIR.DAT") == (SDC_FAILED | SDC_NOT_FOUND), "renamed and deleted");
+    CHECK(sdc_say(0xE0, 0, 0, "K:OLDDIR") == 0 && sdc_do(0xE0, 0, 0, rf, NULL) == 0 &&
+          sdc_say(0xE0, 0, 0, "X:NEWNAME") == 0, "a folder renamed");
 
     /* New disks: a DSK of 630 sectors, one that is there left alone. */
     CHECK(sdc_say(0xE1, 0, 0, "N:FRESH.DSK") == 0 && sdc_do(0x81, 0, 629, NULL, b) == 0 && b[0] == 0xFF &&
