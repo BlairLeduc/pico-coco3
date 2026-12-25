@@ -6,8 +6,9 @@ file keeps the record (EL §14.3).
 
 ## M19: the CoCo SDC's mounts, sooner
 
-On branch `sdc-lazy-mount`, 2026-12-24, over `sdc-padded-names`. **Built:
-checked on the host, not yet on the PicoCalc, and not timed there.** The
+On branch `sdc-lazy-mount`, 2026-12-24, over `sdc-padded-names`. **Done:
+checked on the host, and by the owner on the PicoCalc, but not timed
+there.** The
 owner found going between images in SDCX slow on the PicoCalc, by their
 length, and OS-9's disks slow too. A mount read the whole image before it
 answered; now it reads 4 KB, and the rest follows (`design.md` §6).
@@ -27,7 +28,15 @@ answered; now it reads 4 KB, and the rest follows (`design.md` §6).
 - All 47 host tests pass on the Mac, none skipped, and the three firmware
   builds link.
 
-Not checked: the two cores at once, which the host cannot show.
+On the PicoCalc, with the release build of 43267e3, the owner reports that
+all four things asked for work: scrolling through images of different
+sizes, quickly too; booting an OS-9 disk as soon as it is selected; saving
+to a disk just mounted, and finding it there once mounted again; and a
+demo that streams from the card. Which programs were used was not
+recorded. The host cannot show the two cores at once, so this is the only
+check of that.
+
+Not measured: a mount's time on the board, before or after.
 
 ## The CoCo SDC's padded names, and `..`
 
