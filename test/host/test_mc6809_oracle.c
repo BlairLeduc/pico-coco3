@@ -214,9 +214,15 @@ static bool regs_equal(const xr_regs_t *a, const xr_regs_t *b) {
 
 /* XRoar 1.13's MULD sets N where it means Z when D is zero (hd6309.c,
  * "REG_CC |= CC_N"): N comes from D, so the flag that is meant is Z, as
- * hoglet67 measured. The core sets Z; XRoar's answer is corrected here. */
+ * hoglet67 measured. The core sets Z; XRoar's answer is corrected here.
+ * And its MC6809's $xB, DEC, sets C where a real CoCo 3's clears it, and
+ * the other way about (GIMESCOR, design.md §7). */
 static void xroar_fixup(uint16_t op, xr_regs_t *t) {
-    if (!ORACLE_HD6309) return;
+    if (!ORACLE_HD6309) {
+        uint8_t hi = (uint8_t)op >> 4;
+        if ((op & 0x0Fu) == 0x0Bu && (hi == 0u || (hi >= 4u && hi <= 7u))) t->cc ^= MC6809_CC_C;
+        return;
+    }
     if ((op == 0x118F || op == 0x119F || op == 0x11AF || op == 0x11BF) && t->a == 0 && t->b == 0)
         t->cc = (uint8_t)((t->cc & ~MC6809_CC_N) | MC6809_CC_Z);
 }
@@ -682,6 +688,9 @@ static void ours_step_recording(unsigned long *cyc) {
     }
     if (c->wait == HD6309_TFM) return;
 #endif
+    /* The MC6809E's SYNC ends a cycle sooner than XRoar's (GIMESCOR,
+     * design.md §7): the cycle is put back, and everything after compared. */
+    if (!ORACLE_HD6309 && wait == MC6809_SYNC && c->wait == MC6809_RUNNING) (*cyc)++;
     if (wait == MC6809_SYNC && c->wait == MC6809_RUNNING) our_event(*cyc);
     else if (wait == MC6809_RUNNING && !entry && c->wait != MC6809_SYNC) our_event(*cyc);
 }

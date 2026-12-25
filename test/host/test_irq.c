@@ -121,17 +121,78 @@ static int test_timer(void) {
     CHECK(p >= 786u * 4u - 64u && p <= 786u * 4u + 64u,
           "the reload after the LSB alone: %llu ticks, not 3,144", (unsigned long long)p);
 
-    /* A zero count stops it: nothing more is requested. */
+    /* A zero count stops it: one request as HS takes it (test_timer_zero),
+     * and nothing more. */
     timer(0, false);
-    (void)bus_read(&m, 0xFF92);
+    coco3_run(&m, 2u * LINE);
+    CHECK(bus_read(&m, 0xFF92) & GIME_INT_TMR, "no request as the count was made zero");
     CHECK(until(GIME_INT_TMR, 30u * LINE) == 0, "a zero count still requested");
+    return 0;
+}
+
+static void run_to(unsigned n, unsigned off);
+
+/* A zero written to a running timer interrupts, as GIMESCOR has it on a
+ * real CoCo 3 (design.md §7): at line rate as HS next falls, or on the
+ * 1987 part at once where HS is low already. */
+static int test_timer_zero(void) {
+    for (unsigned k = 0; k < 2u; k++) {
+        part = k ? COCO3_GIME_1987 : COCO3_GIME_1986;
+        static const unsigned at[] = { 8u, 40u, 100u, 500u, 880u };
+        for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) {
+            boot(false);
+            bus_write(&m, 0xFF92, GIME_INT_TMR);
+            timer(200, false);
+            run_to(100, at[i]);
+            (void)bus_read(&m, 0xFF92);
+            timer(0, false);
+            unsigned in = (unsigned)((coco3_ticks(&m) - m.line0) % LINE);
+            bool now = k && in < 72u + 8u;   /* the write is 16 ticks back, and the GIME 8 early */
+            coco3_run(&m, 32u);
+            CHECK(!!(m.gime.irq & GIME_INT_TMR) == (now || in > 880u), "%s, zero at %u: $%02X soon after",
+                  k ? "1987" : "1986", in, m.gime.irq);
+            coco3_run(&m, LINE);
+            CHECK(bus_read(&m, 0xFF92) & GIME_INT_TMR, "%s, zero at %u: no request in a line",
+                  k ? "1987" : "1986", in);
+            CHECK(until(GIME_INT_TMR, 10u * LINE) == 0, "zero at %u: requested again", in);
+        }
+        /* With TINS, the 3.58 MHz clock takes it. */
+        boot(false);
+        bus_write(&m, 0xFF92, GIME_INT_TMR);
+        timer(4000, true);
+        run_to(100, 400);
+        (void)bus_read(&m, 0xFF92);
+        timer(0, true);
+        coco3_run(&m, 32u);
+        CHECK(m.gime.irq & GIME_INT_TMR, "TINS: a zero written requested nothing");
+        /* The flip that blinks is left alone; control: a count's is not. */
+        bool blink = m.blink;
+        timer(3, false);
+        (void)bus_read(&m, 0xFF92);
+        (void)until(GIME_INT_TMR, 10u * LINE);
+        CHECK(m.blink != blink, "a count did not flip");
+        blink = m.blink;
+        timer(0, false);
+        coco3_run(&m, 2u * LINE);
+        CHECK(m.blink == blink && m.gime.tmr_zero, "a zero written flipped the blink");
+    }
+    part = COCO3_GIME_1986;
+    /* Control: XRoar's requests nothing. */
+    boot(false);
+    m.xroar_clock = true;
+    bus_write(&m, 0xFF92, GIME_INT_TMR);
+    timer(200, false);
+    (void)bus_read(&m, 0xFF92);
+    timer(0, false);
+    CHECK(until(GIME_INT_TMR, 10u * LINE) == 0, "xroar_clock: a zero written requested");
     return 0;
 }
 
 /* ---- HBORD and VBORD -------------------------------------------------- */
 
-/* Where in its line HBORD was seen: its point, plus up to an
- * instruction, plus the cycle before the CPU sees it. */
+/* Where in its line HBORD was seen: 8 ticks before its point
+ * (COCO3_GIME_EARLY_TICKS, design.md §7), plus up to an instruction,
+ * plus the cycle before the CPU sees it. */
 static unsigned hbord_at(void) {
     (void)bus_read(&m, 0xFF92);
     (void)until(GIME_INT_HBORD, 2u * LINE);
@@ -144,17 +205,17 @@ static int test_borders(void) {
     boot(false);
     bus_write(&m, 0xFF92, GIME_INT_HBORD);
     unsigned at = hbord_at();
-    CHECK(at >= 759u + 16u && at <= 759u + 16u + 48u,
+    CHECK(at >= 759u - 8u + 16u && at <= 759u - 8u + 16u + 48u,
           "HBORD %u ticks into the line, not after 759", at);
     /* Control: a 640-wide mode moves it to 825. */
     bus_write(&m, 0xFF99, 0x04);
     at = hbord_at();
-    CHECK(at >= 825u + 16u && at <= 825u + 16u + 48u,
+    CHECK(at >= 825u - 8u + 16u && at <= 825u - 8u + 16u + 48u,
           "640 wide: HBORD %u ticks into the line, not after 825", at);
     /* The CoCo 1/2's modes take no width from VRES. */
     bus_write(&m, 0xFF90, GIME_INIT0_COCO);
     at = hbord_at();
-    CHECK(at >= 759u + 16u && at <= 759u + 16u + 48u,
+    CHECK(at >= 759u - 8u + 16u && at <= 759u - 8u + 16u + 48u,
           "the CoCo modes: HBORD %u ticks into the line, not after 759", at);
 
     /* VBORD ends the picture: seven lines of sync, the top border's and the
@@ -207,25 +268,25 @@ static int test_mid_line(void) {
     bus_write(&m, 0xFF99, 0x04);                  /* 640 wide */
     uint64_t t = until(GIME_INT_HBORD, LINE);
     unsigned at = (unsigned)((t - m.line0) % LINE);
-    CHECK(t && at >= 759u + 16u && at <= 759u + 16u + 48u,
+    CHECK(t && at >= 759u - 8u + 16u && at <= 759u - 8u + 16u + 48u,
           "the line written in: HBORD %u ticks in, not after 759", at);
     /* Control: the next line takes the new width. */
     (void)bus_read(&m, 0xFF92);
     t = until(GIME_INT_HBORD, 2u * LINE);
     at = (unsigned)((t - m.line0) % LINE);
-    CHECK(t && at >= 825u + 16u && at <= 825u + 16u + 48u,
+    CHECK(t && at >= 825u - 8u + 16u && at <= 825u - 8u + 16u + 48u,
           "the next line: HBORD %u ticks in, not after 825", at);
 
-    /* VBORD on line 235 keeps that line's point, 225, though a write
-     * before it would make it 161. */
+    /* VBORD on line 235 keeps that line's point, 225 less the 1986
+     * part's 4 (design.md §7), though a write before it would make it 157. */
     boot(false);
     bus_write(&m, 0xFF92, GIME_INT_VBORD);
     run_to(235, 100);
     bus_write(&m, 0xFF99, 0x04);
     t = until(GIME_INT_VBORD, 2u * LINE);
     at = (unsigned)((t - m.line0) % LINE);
-    CHECK(t && at >= 225u + 16u && at <= 225u + 16u + 48u,
-          "VBORD %u ticks into its line, not after 225", at);
+    CHECK(t && at >= 221u + 16u && at <= 221u + 16u + 48u,
+          "VBORD %u ticks into its line, not after 221", at);
 
     /* A shorter top border written after the line it would have ended on
      * takes effect from the next line: the picture begins on line 31, and
@@ -248,14 +309,15 @@ static int test_mid_line(void) {
     return 0;
 }
 
-/* VBORD is asserted from its point until FS falls: enabled late, as
- * GIMETST1 does, it is latched at once (design.md §7). */
+/* VBORD is asserted from its point to the next picture: enabled late, as
+ * GIMETST1 and GIMESCOR do, it is latched at once (design.md §7). */
 static int test_vbord_late(void) {
     static const struct { unsigned line; bool latched; } v[] = {
         { 100u, false },                          /* in the picture */
         { 234u, false },
         { 240u, true }, { 262u, true },           /* below it */
-        { 263u + 2u, false }, { 263u + 20u, false },   /* FS, and the top border */
+        { 263u + 2u, true }, { 263u + 42u, true },     /* FS, and the top border */
+        { 263u + 44u, false },                    /* the picture again */
     };
     for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
         for (unsigned side = 0; side < 2; side++) {
@@ -291,6 +353,94 @@ static int test_vbord_late(void) {
     return 0;
 }
 
+/* HBORD is asserted outside the active area: enabled there it is latched
+ * at once, and in it not until the area ends (GIMESCOR, design.md §7). */
+static int test_hbord_late(void) {
+    static const struct { unsigned off; bool latched; } v[] = {
+        { 100u, true }, { 200u, true }, { 300u, false }, { 600u, false }, { 800u, true },
+    };
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        for (unsigned side = 0; side < 4; side++) {
+            boot(false);
+            m.xroar_clock = side >= 2u;   /* the control: an edge alone */
+            run_to(100, v[i].off);
+            bus_write(&m, (uint16_t)(0xFF92u + (side & 1u)), GIME_INT_HBORD);
+            unsigned got = side & 1u ? m.gime.firq : m.gime.irq;
+            CHECK(got == (v[i].latched && side < 2u ? GIME_INT_HBORD : 0u),
+                  "HBORD enabled at %u: $%02X (%u)", v[i].off, got, side);
+            CHECK(!(m.gime.il & GIME_INT_HBORD), "HBORD's level kept");
+        }
+    }
+    /* Where it begins, to a fast cycle: 8 ticks before the point. */
+    unsigned held = 0, clear = 0;
+    for (unsigned off = 700; off < 790u; off += 4u) {
+        boot(false);
+        bus_write(&m, 0xFFD9, 0);                     /* 1.79 MHz */
+        run_to(100, off);
+        unsigned w = (unsigned)((coco3_ticks(&m) - m.line0) % LINE) - 8u;   /* the write's cycle */
+        bus_write(&m, 0xFF92, GIME_INT_HBORD);
+        bool want = w + 8u >= 759u;
+        CHECK(!!m.gime.irq == want, "HBORD enabled at %u: $%02X", w, m.gime.irq);
+        if (want) held++; else clear++;
+    }
+    CHECK(held > 0 && clear > 0, "HBORD's edge not crossed: %u, %u", held, clear);
+    return 0;
+}
+
+/* A PIA's interrupt reaches the CPU with its flag, not XRoar's 1 us later,
+ * and a read of its data as the flag sets does not lose it (GIMESCOR,
+ * design.md §7). FS's fall is tried against every phase of a loop of
+ * reads, 5 cycles each. */
+static int test_pia(void) {
+    for (unsigned k = 0; k < 2u; k++) {
+        unsigned lost = 0, seen = 0;
+        for (unsigned d = 0; d < 10u; d++) {
+            boot(false);
+            m.xroar_clock = k != 0;
+            bus_write(&m, 0xFFD9, 0);                 /* 1.79 MHz */
+            bus_write(&m, 0xFF03, 0x05);              /* CB1 on its fall, IRQ on */
+            (void)bus_read(&m, 0xFF02);
+            uint64_t fs = m.line0 + 263u * LINE + 221u, now = coco3_ticks(&m);
+            coco3_run(&m, (uint32_t)(fs - now - 160u));
+            /* NOPs, 2 cycles, for the phase, then LDA $FF02 across the fall. */
+            static const uint8_t prog[] = { 0xB6, 0xFF, 0x02 };
+            for (unsigned i = 0; i < 48u; i++)
+                bus_write(&m, (uint16_t)(0x0200u + i), i < d % 5u ? 0x12u : prog[(i - d % 5u) % 3u]);
+            m.cpu.pc = 0x0200u;
+            m.cpu.cc &= (uint8_t)~0x10u;
+            bus_write(&m, 0x0100, 0);
+            for (unsigned i = 0; i < 16u && m.cpu.pc < 0x022Cu; i++) coco3_run(&m, 1u);
+            if (m.cpu.pc >= 0x8000u) seen++; else lost++;
+        }
+        CHECK(k ? lost > 0u : lost == 0u, "%s: %u of 10 of FS's interrupts lost to a read, %u taken",
+              k ? "xroar_clock" : "ours", lost, seen);
+    }
+    /* The flag outlives a read in the cycle it sets, and no later one. */
+    unsigned kept = 0, cleared = 0;
+    for (unsigned back = 0; back < 160u; back += 8u) {
+        boot(false);
+        bus_write(&m, 0xFFD9, 0);
+        bus_write(&m, 0xFF03, 0x05);
+        (void)bus_read(&m, 0xFF02);
+        uint64_t fs = m.line0 + 263u * LINE + 221u;
+        /* A run of NOPs, 2 cycles, and before it for every other one the
+         * BRA, 3, so that every cycle is tried. */
+        coco3_run(&m, (uint32_t)(fs - 1000u - coco3_ticks(&m)));
+        if (back & 8u) { m.cpu.pc = 0x8003; coco3_run(&m, 1u); }
+        m.cpu.pc = 0x9000;
+        coco3_run(&m, (uint32_t)(fs + 80u - back - coco3_ticks(&m)));
+        uint64_t w = coco3_ticks(&m);
+        if (w < fs) continue;
+        (void)bus_read(&m, 0xFF02);
+        bool flag = (m.pia0.b.cr & MC6821_CR_IRQ1) != 0;
+        CHECK(flag == (w - fs < 8u), "FS's flag %s by a read %u ticks after it",
+              flag ? "kept" : "cleared", (unsigned)(w - fs));
+        if (flag) kept++; else cleared++;
+    }
+    CHECK(kept > 0 && cleared > 0, "no read as the flag sets: %u kept, %u cleared", kept, cleared);
+    return 0;
+}
+
 /* The 1987 part: the timer's offset is one count, HBORD is at 751 ticks
  * in the CoCo 1/2's modes and low resolution, 753 in high, and 817 in
  * the 640-wide; VBORD at 137. Then the 1986 again, by a power-on. */
@@ -318,7 +468,7 @@ static int test_1987(void) {
               gime_hb_ticks(&m.gime), v[i].hb);
         bus_write(&m, 0xFF92, GIME_INT_HBORD);
         unsigned at = hbord_at();
-        CHECK(at >= v[i].hb + 16u && at <= v[i].hb + 16u + 48u, "1987, mode %u: HBORD seen at %u", i, at);
+        CHECK(at >= v[i].hb - 8u + 16u && at <= v[i].hb - 8u + 16u + 48u, "1987, mode %u: HBORD seen at %u", i, at);
     }
     boot(false);
     bus_write(&m, 0xFF92, GIME_INT_VBORD);
@@ -357,6 +507,7 @@ static int test_registers(void) {
 
     /* Enabling TMR on a zero count latches it at once (XRoar's IRQENR). */
     timer(0, false);
+    coco3_run(&m, 2u * LINE);                     /* HS takes the zero */
     bus_write(&m, 0xFF92, GIME_INT_TMR);
     CHECK(m.gime.irq & GIME_INT_TMR, "TMR not latched on a zero count");
     /* Control: on a running count it waits. */
@@ -592,9 +743,12 @@ static int test_polling(void) {
 
 int main(void) {
     if (test_timer()) return 1;
+    if (test_timer_zero()) return 1;
     if (test_borders()) return 1;
     if (test_mid_line()) return 1;
     if (test_vbord_late()) return 1;
+    if (test_hbord_late()) return 1;
+    if (test_pia()) return 1;
     if (test_1987()) return 1;
     if (test_registers()) return 1;
     if (test_keyboard()) return 1;

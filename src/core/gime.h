@@ -76,8 +76,9 @@ typedef struct {
     uint8_t  irq, firq;
     /* What IRQENR and FIRQENR take as asserted when a write enables a
      * source: the EI lines' levels as the GIME last sampled them, VBORD
-     * from the end of the picture to FS's fall (design.md §7), and
-     * whether the timer's count is zero. */
+     * from the end of the picture to the next one's first line, HBORD,
+     * outside a line's active area, only while such a write is made
+     * (design.md §7), and whether the timer's count is zero. */
     uint8_t  il;
     bool     tmr_zero;
 

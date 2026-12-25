@@ -279,6 +279,18 @@ target_compile_definitions(test_os9 PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOU
 add_test(NAME test_os9 COMMAND test_os9)
 set_tests_properties(test_os9 PROPERTIES SKIP_RETURN_CODE 77)
 
+# GIMESCOR against its results from real CoCo 3s (design.md §7), where the
+# ROMs and its disk are in roms/: each GIME, and the control.
+add_executable(test_gimescor test_gimescor.c guest3.c)
+target_link_libraries(test_gimescor PRIVATE pico_coco3_core)
+target_include_directories(test_gimescor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_gimescor PRIVATE ${PICO_COCO3_WARNINGS})
+target_compile_definitions(test_gimescor PRIVATE PICO_COCO3_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+foreach(g 1987 1986 xroar)
+    add_test(NAME test_gimescor_${g} COMMAND test_gimescor ${g})
+    set_tests_properties(test_gimescor_${g} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+
 # The Speech/Sound Cartridge's chips (design.md §6 M14), pico-coco's
 # tests: the TMS7040 and the SP0256, their oracles where the ROMs are in
 # roms/ and MAME's trace and files are fetched (tools/mame/).

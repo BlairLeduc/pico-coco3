@@ -328,13 +328,13 @@ static int test_round_trips(void) {
 }
 
 /* The control: a state one cycle out, its clock a cycle on with nothing
- * run, does not meet the original 150 fields on, on the ROM the round
- * trips run: so a restore that was a cycle wrong would fail them. (A
+ * run, does not meet the original 11 fields on, the longest the round
+ * trips run, on their ROM: so a restore that was a cycle wrong would fail them. (A
  * state an instruction ahead is no control: the original runs that
- * instruction at the same tick when it next runs. Nor does this ROM pull
- * a machine a cycle out back into step, as pico-coco's did with its
- * CWAI: the loop's count of passes keeps the difference, and the speed
- * changes follow it.) */
+ * instruction at the same tick when it next runs. This
+ * ROM does pull a machine a cycle out back into step, as pico-coco's did,
+ * but only some 40 fields on: HBORD's FIRQ, every line, is taken where
+ * the line has it.) */
 static int test_control(void) {
     const config_t *c = &configs[0];
     build_rom(false);
@@ -346,11 +346,10 @@ static int test_control(void) {
     CHECK(mem_load(&snap, &h) == SNAP_OK, "-");
     CHECK(snap_same(&h, &g, "control, straight after"), "-");
     h.cpu.cycles++;
-    fields_sound(&g, 150, NULL, NULL);
-    fields_sound(&h, 150, NULL, NULL);
+    fields_sound(&g, 11, NULL, NULL);
+    fields_sound(&h, 11, NULL, NULL);
     fprintf(stderr, "    (the control's difference, as it should be:)\n");
-    CHECK(!snap_same(&g, &h, "control, a cycle out, 150 fields on"), "-");
-    CHECK(word(&g, PASS) != word(&h, PASS), "-");
+    CHECK(!snap_same(&g, &h, "control, a cycle out, 11 fields on"), "-");
     return 0;
 }
 

@@ -6,12 +6,14 @@
  * latch on output bits; C1 an edge input with its polarity and enable; C2
  * an edge input, or an output set by hand; the flags cleared by a read of
  * the data register; IRQA and IRQB out. An enabled edge sets its flag at
- * once and raises the IRQ output tRS3 later (the datasheet's figure 13,
- * 1 us), which the machine times (coco3.c): the output is a state, cleared
- * by a read of the data register, and raised by mc6821_raise_c1 even if
- * that read came first, as XRoar models it (CoCo §18). What the pins are wired to is the
- * machine's (coco3.c), which sets each port's inputs before a read and
- * reads its outputs after a write.
+ * once and raises the IRQ output when the machine says (coco3.c): at most
+ * tRS3 later by the datasheet's figure 13, 1 us, which XRoar takes whole,
+ * and at once on a real CoCo 3 as far as can be told (design.md §7). The
+ * output is a state, cleared by a read of the data register, and raised by
+ * mc6821_raise_c1 even if that read came first, as XRoar models it
+ * (CoCo §18). What the pins are wired to is the machine's (coco3.c), which
+ * sets each port's inputs before a read and reads its outputs after a
+ * write.
  *
  * Register select, RS1 RS0: 0 port A data or DDR (by CRA bit 2), 1 CRA,
  * 2 port B data or DDR, 3 CRB.

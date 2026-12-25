@@ -47,6 +47,12 @@ Pak's is MAME's `coco_rs232` set. Without its ROM the RS-232 pak is its
 6551 alone. The owner's copies match each row (checked by the host tests
 on 2026-12-06).
 
+### GIMESCOR
+
+`GIMESCOR.DSK`, V0.5, Luc Dion's test of a machine against real CoCo 3s,
+is found here (or in `PICO_COCO3_DISKS`) by its SHA-1,
+`2d53dfac8226675d48af43dc6d9f0f1628e941dd`, for `test_gimescor`.
+
 ### SDC-DOS
 
 The CoCo SDC's ROM (M16) is taken bare, 16,384 bytes, or as the LOADM
