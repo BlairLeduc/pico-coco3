@@ -120,6 +120,8 @@ static inline bool snap_same_port(const mc6821_port_t *p, const mc6821_port_t *q
 static inline long long snap_place(const coco3_t *m, const uint8_t *p) {
     if (!p) return -1;
     if (p >= m->ram && p <= m->ram + m->ram_mask) return (1ll << 30) + (p - m->ram);
+    if (m->cfg.banks && p >= m->cfg.banks && p < m->cfg.banks + COCO3_BANKED_MAX)
+        return (1ll << 31) + (p - m->cfg.banks);
     return (const uint8_t *)p - (const uint8_t *)m;
 }
 
@@ -226,7 +228,7 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
         SNAP_DIFF(p->kind != q->kind || p->rom != q->rom || p->autostart != q->autostart ||
                   p->rom_at != q->rom_at || p->rom_room != q->rom_room || p->nmi != q->nmi ||
                   p->halt != q->halt, "slot %u: kind %d/%d", s, (int)p->kind, (int)q->kind);
-        SNAP_DIFF(p->rom && memcmp(a->cart + p->rom_at, b->cart + q->rom_at, p->rom_room) != 0,
+        SNAP_DIFF(p->rom && memcmp(cart_rom_bytes(a, p), cart_rom_bytes(b, q), p->rom_room) != 0,
                   "slot %u's ROM", s);
         if (p->kind == CART_SMARTWATCH) {
             const smartwatch_t *x = &p->u.clock, *y = &q->u.clock;
@@ -307,6 +309,16 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
                       x->stepped != y->stepped || x->averaged != y->averaged || x->level != y->level,
                       "its PSG %u", i);
         }
+    }
+    SNAP_DIFF(pa->gmc_slot != pb->gmc_slot || pa->bank != pb->bank,
+              "the Games Master Cartridge: slot %d/%d, bank %u/%u", pa->gmc_slot, pb->gmc_slot,
+              pa->bank, pb->bank);
+    if (pa->gmc_slot >= 0) {
+        const sn76489_t *p = &pa->psg, *q = &pb->psg;
+        SNAP_DIFF(memcmp(p->reg, q->reg, sizeof p->reg) != 0 || p->sel != q->sel || p->out != q->out ||
+                  p->pre != q->pre || p->lfsr != q->lfsr || memcmp(p->left, q->left, sizeof p->left) != 0 ||
+                  p->at != q->at || p->frac != q->frac || p->ready != q->ready || p->level != q->level,
+                  "the SN76489: level %u/%u", (unsigned)p->level, (unsigned)q->level);
     }
     SNAP_DIFF(pa->rs232_slot != pb->rs232_slot || pa->cart_low != pb->cart_low,
               "the RS-232 pak: slot %d/%d, CART %d/%d", pa->rs232_slot, pb->rs232_slot,

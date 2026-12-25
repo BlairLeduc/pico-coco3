@@ -23,7 +23,7 @@
  *   boot_disk   = <file>           a disk in /coco/disks/ put in drive 0;
  *   boot_disk1 .. boot_disk3       and in drives 1 to 3
  *   cart        = <file> | rsdos | smartwatch | ssc | orch90 | rs232 |
- *                 sdc | sym12 | mpi
+ *                 sdc | sym12 | gmc:<file> | mpi
  *                                  a ROM cartridge in /coco/carts/, the
  *                                  RS-DOS controller with Disk BASIC
  *                                  (rsdos.h), the SmartWatch alone, the
@@ -31,12 +31,15 @@
  *                                  Orchestra-90, the Deluxe RS-232
  *                                  Program Pak (design.md §6 M14), the
  *                                  CoCo SDC (sdc.h), the Symphony 12
- *                                  (sym12.h), a Multi-Pak, or
+ *                                  (sym12.h), a ROM in the Games Master
+ *                                  Cartridge (cart.h), which one over 32
+ *                                  KB is in without the word,
+ *                                  a Multi-Pak, or
  *                                  none (left empty);
  *                                  rsdos by default, taken out when
  *                                  the card has no Disk BASIC
  *   slot1 .. slot4 = <file> | rsdos | smartwatch | ssc | orch90 | rs232 |
- *                 sdc | sym12
+ *                 sdc | sym12 | gmc:<file>
  *                                  the Multi-Pak's slots (cart.h): any
  *                                  of the above but a Multi-Pak, or empty
  *   mpi_switch  = 1-4              its front switch: the slot it starts

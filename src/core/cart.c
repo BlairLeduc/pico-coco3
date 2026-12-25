@@ -81,6 +81,17 @@ cart_img_t cart_image_of(const uint8_t h[20], size_t len) {
 
 /* ---- set-up ------------------------------------------------------------ */
 
+/* The Games Master Cartridge into slot s, its chip as at power-on. */
+static void gmc_fit(coco3_t *m, unsigned s) {
+    cart_port_t *p = &m->port;
+    p->gmc_slot = (int8_t)s;
+    p->bank = 0;
+    memset(&p->psg, 0, sizeof p->psg);
+    sn76489_init(&p->psg, coco3_ticks(m));
+    sn76489_set_average(&p->psg, m->pcm.num, m->pcm.den);
+    p->psg.attached = true;
+}
+
 void cart_init(coco3_t *m) {
     cart_port_t *p = &m->port;
     const coco3_config_t *cfg = &m->cfg;
@@ -91,6 +102,7 @@ void cart_init(coco3_t *m) {
     p->ssc_slot = -1;
     p->rs232_slot = -1;
     p->sym12_slot = -1;
+    p->gmc_slot = -1;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         cart_kind_t k = CART_NONE;
         if (p->mpi) k = cfg->slot[s];
@@ -112,6 +124,10 @@ void cart_init(coco3_t *m) {
         if (k == CART_SYM12) {
             if (p->sym12_slot >= 0) k = CART_NONE;   /* one set of chips (cart.h) */
             else p->sym12_slot = (int8_t)s;
+        }
+        if (k == CART_GMC) {
+            if (p->gmc_slot >= 0) k = CART_NONE;     /* one chip (cart.h) */
+            else gmc_fit(m, s);
         }
         p->slot[s].kind = k;
         if (k == CART_SMARTWATCH) smartwatch_init(&p->slot[s].u.clock);
@@ -181,12 +197,65 @@ static void take(coco3_t *m, cart_t *c, uint32_t at, uint32_t room, size_t len) 
 bool cart_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len) {
     uint32_t room = cart_room(len);
     if (s >= COCO3_MPI_SLOTS || !room || at > COCO3_CART_POOL - room) return false;
+    if (m->port.gmc_slot == (int)s) return false;   /* its ROM is not the pool's */
     take(m, &m->port.slot[s], at, room, len);
     return true;
 }
 
+/* ---- the Games Master Cartridge's ROM (cart.h) ---- */
+
+uint32_t cart_banked_room(size_t len) {
+    if (len == 0 || len > COCO3_BANKED_MAX) return 0;
+    uint32_t r = COCO3_BANK_ROM;
+    while (r < len) r *= 2u;
+    return r;
+}
+
+void cart_banked_finish(uint8_t *room, size_t len) {
+    uint32_t r = cart_banked_room(len);
+    if (!r) return;
+    if (pow2(len)) {
+        for (uint32_t k = (uint32_t)len; k < r; k += (uint32_t)len) memcpy(room + k, room, len);
+    } else {
+        memset(room + len, 0xFF, r - len);
+    }
+}
+
+/* Whether slot s may take one: it has the port's, or could. */
+static bool gmc_may(const coco3_t *m, unsigned s, size_t len) {
+    const cart_port_t *p = &m->port;
+    if (s >= COCO3_MPI_SLOTS || !m->cfg.banks || !cart_banked_room(len)) return false;
+    if (p->gmc_slot == (int)s) return true;
+    return p->gmc_slot < 0 && (p->slot[s].kind == CART_NONE || p->slot[s].kind == CART_ROM);
+}
+
+bool cart_banked_placed(coco3_t *m, unsigned s, size_t len) {
+    if (!gmc_may(m, s, len)) return false;
+    if (m->port.gmc_slot < 0) {
+        cart_remove_rom(m, s);   /* a ROM pak's room given back */
+        gmc_fit(m, s);
+    }
+    cart_t *c = &m->port.slot[s];
+    c->kind = CART_GMC;
+    c->rom = c->autostart = true;
+    c->rom_at = 0;
+    c->rom_room = cart_banked_room(len);
+    m->port.bank = 0;
+    return true;
+}
+
+const uint8_t *cart_rom_bytes(const coco3_t *m, const cart_t *c) {
+    return c->kind == CART_GMC ? m->cfg.banks : &m->cart[c->rom_at];
+}
+
 bool cart_load_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t len) {
     cart_port_t *p = &m->port;
+    if (cart_banked_len(len) || (p->gmc_slot >= 0 && p->gmc_slot == (int)s)) {
+        if (!gmc_may(m, s, len)) return false;
+        memcpy(m->cfg.banks, data, len);
+        cart_banked_finish(m->cfg.banks, len);
+        return cart_banked_placed(m, s, len);
+    }
     uint32_t room = cart_room(len);
     if (s >= COCO3_MPI_SLOTS || !room) return false;
     cart_t *c = &p->slot[s];
@@ -223,9 +292,12 @@ void cart_remove_rom(coco3_t *m, unsigned s) {
     cart_port_t *p = &m->port;
     if (s >= COCO3_MPI_SLOTS) return;
     cart_t *c = &p->slot[s];
-    if (c->rom && c->rom_at + c->rom_room == p->pool_used) p->pool_used = c->rom_at;
+    if (c->rom && c->kind != CART_GMC && c->rom_at + c->rom_room == p->pool_used)
+        p->pool_used = c->rom_at;
     if (c->kind == CART_RS232) p->rs232_slot = -1;
-    if (c->kind == CART_ROM || c->kind == CART_ORCH90 || c->kind == CART_RS232) {
+    if (c->kind == CART_GMC) p->gmc_slot = -1;
+    if (c->kind == CART_ROM || c->kind == CART_ORCH90 || c->kind == CART_RS232 ||
+        c->kind == CART_GMC) {
         c->kind = CART_NONE;
         memset(&c->u, 0, sizeof c->u);
     }
@@ -248,6 +320,7 @@ const uint8_t *cart_page(const coco3_t *m, uint16_t a) {
         return &m->cart[s->bank1_at + off];
     }
     if (!c->rom) return NULL;
+    if (c->kind == CART_GMC) return m->cfg.banks + m->port.bank * COCO3_BANK_ROM + (a & 0x3F00u);
     /* A14 inverted, then the image repeating through the window
      * (cart.h): only a 32 KB room can tell. */
     uint32_t off = ((uint32_t)a ^ 0x4000u) & ~(COCO3_PAGE_SIZE - 1u) & (c->rom_room - 1u);
@@ -295,12 +368,44 @@ uint8_t COCO3_HOT1(cart_io_read)(coco3_t *m, uint16_t a, bool scs, uint8_t bus, 
     return bus;
 }
 
+/* The Games Master Cartridge's two registers (cart.h). The chip's sound
+ * reaches the bus by itself. Out of line, so that the hot code round it
+ * keeps out of the SRAM what few writes reach. */
+static void __attribute__((noinline)) gmc_write(coco3_t *m, const cart_t *c, uint16_t a, uint8_t v, uint64_t now) {
+    cart_port_t *p = &m->port;
+    if (a & 1u) {
+        (void)sn76489_write(&p->psg, v, now);
+        return;
+    }
+    if (!c->rom) return;
+    uint8_t bank = (uint8_t)(v & (c->rom_room / COCO3_BANK_ROM - 1u));
+    if (bank == p->bank) return;
+    p->bank = bank;
+    if (p->gmc_slot == p->cts) coco3_cart_banked(m);
+}
+
+/* $FF7F, seldom written, and out of line for the same reason. True where
+ * the sound may have moved. */
+static bool __attribute__((noinline)) mpi_write(coco3_t *m, uint8_t v, uint64_t now) {
+    cart_port_t *p = &m->port;
+    uint8_t cts = (uint8_t)((v >> 4) & 3u);
+    p->scs = v & 3u;
+    if (cts == p->cts) return false;
+    /* With two voices, CTS says which is heard (cart_voice). */
+    bool two = p->gmc_slot >= 0 && cart_ssc_live(p);
+    if (two) cart_voices_run(m, now);
+    p->cts = cts;
+    coco3_cart_selected(m);
+    return two;
+}
+
 bool COCO3_HOT1(cart_io_write)(coco3_t *m, uint16_t a, bool scs, uint8_t v, uint64_t now) {
     cart_port_t *p = &m->port;
     if (scs) {
         cart_t *c = &p->slot[p->scs];
         if (c->kind == CART_RSDOS) rsdos_write(m, c, a, v, now);
         else if (c->kind == CART_SDC) sdc_write(m, c, a, v, now);
+        else if (c->kind == CART_GMC) gmc_write(m, c, a, v, now);
         return false;
     }
     if ((a == SSC_RESET || a == SSC_DATA) && cart_ssc_live(p)) {
@@ -328,14 +433,7 @@ bool COCO3_HOT1(cart_io_write)(coco3_t *m, uint16_t a, bool scs, uint8_t v, uint
         }
         return moved;
     }
-    if (p->mpi && a == MPI_REG) {
-        uint8_t cts = (uint8_t)((v >> 4) & 3u);
-        p->scs = v & 3u;
-        if (cts != p->cts) {
-            p->cts = cts;
-            coco3_cart_selected(m);
-        }
-    }
+    if (p->mpi && a == MPI_REG) return mpi_write(m, v, now);
     return false;
 }
 
@@ -394,14 +492,27 @@ void cart_reset_select(coco3_t *m) {
     cart_port_t *p = &m->port;
     p->cts = p->scs = p->switch_slot;
     p->sdc.bank = 0;   /* the CoCo SDC's switches, all off */
+    p->bank = 0;
 }
 
-void cart_ssc_run(coco3_t *m, uint64_t now) {
+void cart_power_on(coco3_t *m) {
+    if (m->port.gmc_slot >= 0) sn76489_init(&m->port.psg, coco3_ticks(m));
+}
+
+void cart_voices_run(coco3_t *m, uint64_t now) {
+    if (m->port.gmc_slot >= 0) sn76489_run(&m->port.psg, now);
     if (cart_ssc_live(&m->port)) ssc_run(&m->port.ssc, ssc_rom(m), ssc_al2(m), now);
 }
 
-void cart_ssc_before(coco3_t *m, uint64_t now) {
+void cart_voices_before(coco3_t *m, uint64_t now) {
+    if (m->port.gmc_slot >= 0) sn76489_run(&m->port.psg, now);
     if (cart_ssc_live(&m->port)) ssc_run_unless_quiet(&m->port.ssc, ssc_rom(m), ssc_al2(m), now);
+}
+
+void cart_voices_rate(coco3_t *m) {
+    if (m->port.gmc_slot >= 0) sn76489_set_average(&m->port.psg, m->pcm.num, m->pcm.den);
+    if (cart_ssc_live(&m->port))
+        ay8912_set_average(&m->port.ssc.ay, m->pcm.num, m->pcm.den * SSC_TICKS_PER_AY);
 }
 
 static bool ssc_take(coco3_t *m, uint32_t rom_at, uint32_t al2_at) {
@@ -497,6 +608,7 @@ void cart_restored(coco3_t *m) {
     else cart_lines(m);
     if (p->sym12_slot >= 0) sym12_restored(&p->sym12, m->pcm.num, m->pcm.den);
     p->cart_low = cart_line_low(p);   /* PIA1's CB1 is in the state */
+    if (p->gmc_slot >= 0) sn76489_restored(&p->psg);
 }
 
 cart_t *cart_rsdos(coco3_t *m) {

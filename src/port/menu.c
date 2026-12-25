@@ -196,7 +196,9 @@ _Static_assert(MACHINE_SUB_ROW_MPI + 1 < ROW_BUTTONS, "the Machine page's rows f
 
 /* A cartridge as the Machine page steps through them; the SmartWatch in
  * a Multi-Pak's slots only, as pico-coco (the owner, 2026-12-07). */
-enum { MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_SYM12, MK_RS232, MK_SDC, MK_CLOCK, MK_ROM, MK_COUNT };
+enum {
+    MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_SYM12, MK_RS232, MK_SDC, MK_GMC, MK_CLOCK, MK_ROM, MK_COUNT
+};
 
 /* The staged positions: the four slots, then the single cartridge. */
 #define POS_SINGLE COCO3_MPI_SLOTS
@@ -669,6 +671,7 @@ static void draw_snaps(void) {
                 [CART_ROM] = " +CART", [CART_RSDOS] = " +DISK", [CART_SMARTWATCH] = " +CLOCK",
                 [CART_ORCH90] = " +ORCH90", [CART_SSC] = " +SSC", [CART_RS232] = " +RS232",
                 [CART_SYM12] = " +SYM12",
+                [CART_GMC] = " +GMC",
             };
             char mc[24];
             machine_name(mc, sizeof mc, in->ram_k, in->cpu);
@@ -906,6 +909,7 @@ static void key_setup(uint8_t c) {
 
 static const char *const k_kind_label[MK_COUNT] = {
     "None", "Disk Controller", "Speech/Sound", "Orchestra-90", "Symphony 12", "RS-232 Pak", "CoCo SDC",
+    "Games Master",
     "SmartWatch", "ROM Cartridge",
 };
 
@@ -919,27 +923,36 @@ static void stage_name(machine_t *mc, unsigned pos, const char *name) {
     case CART_RS232:      mc->kind[pos] = MK_RS232; break;
     case CART_SDC:        mc->kind[pos] = MK_SDC; break;
     case CART_SMARTWATCH: mc->kind[pos] = MK_CLOCK; break;
+    case CART_GMC:
     case CART_ROM:
-        mc->kind[pos] = MK_ROM;
-        snprintf(mc->rom[pos], sizeof mc->rom[pos], "%s", name);
+        mc->kind[pos] = carts_kind(name) == CART_GMC ? MK_GMC : MK_ROM;
+        snprintf(mc->rom[pos], sizeof mc->rom[pos], "%s", carts_image(name));
         break;
     default:              mc->kind[pos] = MK_NONE; break;
     }
 }
 
-/* The name a position's choice is, as the settings write it. */
-static const char *staged_name(const machine_t *mc, unsigned pos) {
+/* The kinds whose image is a file in /coco/carts/. */
+static bool has_image(int kind) {
+    return kind == MK_ROM || kind == MK_GMC;
+}
+
+/* The name a position's choice is, as the settings write it, into the n
+ * bytes at out. */
+static void staged_name(const machine_t *mc, unsigned pos, char *out, size_t n) {
+    const char *pre = "", *name = "";
     switch (mc->kind[pos]) {
-    case MK_RSDOS:  return CARTS_RSDOS;
-    case MK_SSC:    return CARTS_SSC;
-    case MK_ORCH90: return CARTS_ORCH90;
-    case MK_SYM12:  return CARTS_SYM12;
-    case MK_RS232:  return CARTS_RS232;
-    case MK_SDC:    return CARTS_SDC;
-    case MK_CLOCK:  return CARTS_SMARTWATCH;
-    case MK_ROM:    return mc->rom[pos];
+    case MK_RSDOS:  name = CARTS_RSDOS; break;
+    case MK_SSC:    name = CARTS_SSC; break;
+    case MK_ORCH90: name = CARTS_ORCH90; break;
+    case MK_SYM12:  name = CARTS_SYM12; break;
+    case MK_RS232:  name = CARTS_RS232; break;
+    case MK_SDC:    name = CARTS_SDC; break;
+    case MK_CLOCK:  name = CARTS_SMARTWATCH; break;
+    case MK_GMC:    pre = CARTS_GMC; name = mc->rom[pos]; break;
+    case MK_ROM:    name = mc->rom[pos]; break;
     }
-    return "";
+    snprintf(out, n, "%s%.*s", pre, (int)(n - 1u - strlen(pre)), name);
 }
 
 /* The machine as it runs: the RAM, the CPU and the port in the pool. */
@@ -966,7 +979,7 @@ static unsigned machine_pos(void) {
 static bool pos_differs(unsigned pos) {
     if (s_st.kind[pos] != s_run.kind[pos]) return true;
     if (s_st.kind[pos] == MK_SDC) return strcasecmp(s_st.sdc_dir, s_run.sdc_dir) != 0;
-    return s_st.kind[pos] == MK_ROM && strcasecmp(base(s_st.rom[pos]), base(s_run.rom[pos]));
+    return has_image(s_st.kind[pos]) && strcasecmp(base(s_st.rom[pos]), base(s_run.rom[pos]));
 }
 
 static bool port_staged(void) {
@@ -999,7 +1012,7 @@ static bool row_changed(int id) {
 
 /* The settings rows a kind has, into out; how many. */
 static int machine_subs(int kind, int out[2]) {
-    if (kind == MK_ROM) { out[0] = S_ROM; return 1; }
+    if (has_image(kind)) { out[0] = S_ROM; return 1; }
     if (kind == MK_RSDOS) { out[0] = S_RSDOS_ROM; out[1] = S_SNDS; return 2; }
     if (kind == MK_SDC) { out[0] = S_SDC_ROM; out[1] = S_SDC_DIR; return 2; }
     if (kind == MK_ORCH90) { out[0] = S_STEREO; out[1] = S_FILTER; return 2; }
@@ -1152,9 +1165,9 @@ static void open_machine(void) {
 
 /* The next kind at a position: none, the disk controller, the
  * Speech/Sound Cartridge, the Orchestra-90, the Symphony 12, the RS-232
- * pak, the CoCo SDC, in a slot
- * the SmartWatch, then a ROM cartridge, with the image it last had here,
- * or the card's first. */
+ * pak, the CoCo SDC, the Games Master Cartridge, in a slot the SmartWatch,
+ * then a ROM cartridge, those two with ROMs with the image last here, or
+ * the card's first. */
 static void next_kind(unsigned pos, int dir) {
     int kinds[MK_COUNT], n = 0, at = 0;
     for (int k = 0; k < MK_COUNT; k++)
@@ -1162,7 +1175,7 @@ static void next_kind(unsigned pos, int dir) {
     for (int i = 0; i < n; i++)
         if (kinds[i] == s_st.kind[pos]) at = i;
     s_st.kind[pos] = kinds[(at + n + (dir < 0 ? -1 : 1)) % n];
-    if (s_st.kind[pos] == MK_ROM && !s_st.rom[pos][0] && s_list.n)
+    if (has_image(s_st.kind[pos]) && !s_st.rom[pos][0] && s_list.n)
         snprintf(s_st.rom[pos], sizeof s_st.rom[pos], "%s", s_list.e[0].name);
 }
 
@@ -1314,20 +1327,20 @@ static void machine_apply(void) {
     if (s_st.mpi) {
         snprintf(want_set.cart, sizeof want_set.cart, "%s", CARTS_MPI);
         for (unsigned k = 0; k < COCO3_MPI_SLOTS; k++) {
-            if (s_st.kind[k] == MK_ROM && !s_st.rom[k][0]) {
+            if (has_image(s_st.kind[k]) && !s_st.rom[k][0]) {
                 char t[COLS + 1];
                 snprintf(t, sizeof t, " Slot %u: no ROM chosen", k + 1u);
                 say("%s", t);
                 return;
             }
-            snprintf(want_set.slot[k], sizeof want_set.slot[k], "%s", staged_name(&s_st, k));
+            staged_name(&s_st, k, want_set.slot[k], sizeof want_set.slot[k]);
         }
     } else {
-        if (s_st.kind[POS_SINGLE] == MK_ROM && !s_st.rom[POS_SINGLE][0]) {
+        if (has_image(s_st.kind[POS_SINGLE]) && !s_st.rom[POS_SINGLE][0]) {
             say(" No ROM chosen.", "");
             return;
         }
-        snprintf(want_set.cart, sizeof want_set.cart, "%s", staged_name(&s_st, POS_SINGLE));
+        staged_name(&s_st, POS_SINGLE, want_set.cart, sizeof want_set.cart);
     }
     if (port_staged()) {
         static port_media_t want;

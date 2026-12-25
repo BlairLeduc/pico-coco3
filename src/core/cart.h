@@ -1,4 +1,4 @@
-/* cart.h — what plugs into the cartridge port (design.md §6 M7, M13, M14),
+/* cart.h — what plugs into the cartridge port (design.md §6 M7, M13, M14, M22),
  * pico-coco's cart.h (CoCo §12.8) with the CoCo 3's lines.
  *
  * The machine sees the port only through this: coco3.c calls the
@@ -73,6 +73,17 @@
  *                    SCS, no ROM and no interrupt, whose sound is beside
  *                    the multiplexer as the Orchestra-90's is. One in the
  *                    port at most: its chips are the port's, `sym12`
+ *   CART_GMC         John Linville's Games Master Cartridge (design.md §6
+ *                    M22): a ROM of 16 KB banks on CTS, which autostarts,
+ *                    and on SCS, decoded by A0 alone as XRoar's gmc.c
+ *                    has it, two registers written only: even, $FF40, the
+ *                    bank, 0 after RESET; odd, $FF41, an SN76489AN
+ *                    (sn76489.h), whose sound is the multiplexer's
+ *                    cartridge input. The banks are Tandy's of RoboCop
+ *                    and Predator, which run in it. Any image over 32 KB
+ *                    is one, and a smaller where its slot says so. One in
+ *                    the port at most: its chip is the port's, `psg`, and
+ *                    its ROM has the one room there is, cfg.banks
  * CART_MPI is a Multi-Pak, and only ever the port's. The kinds after it
  * were added after pico-coco's save states had numbered the first five.
  *
@@ -94,6 +105,7 @@
 #include "rsdos.h"
 #include "sdc.h"
 #include "smartwatch.h"
+#include "sn76489.h"
 #include "ssc.h"
 #include "sym12.h"
 
@@ -110,12 +122,14 @@ typedef enum {
     CART_RS232,
     CART_SDC,
     CART_SYM12,
+    CART_GMC,
     CART_KINDS
 } cart_kind_t;
 
 typedef struct cart_s {
     cart_kind_t kind;        /* never CART_MPI                            */
-    bool        rom;         /* an image on CTS, at rom_at in the pool    */
+    bool        rom;         /* an image on CTS, at rom_at in the pool, or
+                              * in cfg.banks for CART_GMC                 */
     bool        autostart;   /* its CART line on the Q clock (CoCo §12.2) */
     bool        nmi, halt;   /* the lines it drives, as it last set them  */
     uint32_t    rom_at;      /* its room in the pool: where, and how much */
@@ -148,6 +162,9 @@ typedef struct {
     acia_t   acia;
     int8_t   sym12_slot;     /* the Symphony 12's, or -1                  */
     sym12_t  sym12;
+    int8_t   gmc_slot;       /* the Games Master Cartridge's, or -1       */
+    uint8_t  bank;           /* the bank it shows, within its ROM         */
+    sn76489_t psg;
 } cart_port_t;
 
 /* The cartridges' ROMs the port knows by SHA-1, as the board looks for
@@ -216,6 +233,25 @@ bool cart_sdc_bank1(struct coco3_s *m, uint32_t at);
 /* Slot s's ROM taken out; a CART_ROM leaves it empty. */
 void cart_remove_rom(struct coco3_s *m, unsigned s);
 
+/* The room an image of len bytes takes in cfg.banks: a power of two of
+ * whole banks; 0 if it is empty or too big. And one at its start made
+ * whole there, as cart_pool_finish does. */
+uint32_t cart_banked_room(size_t len);
+void     cart_banked_finish(uint8_t *room, size_t len);
+
+/* Whether an image of len bytes can only be a banked one: more than the
+ * window shows. */
+static inline bool cart_banked_len(size_t len) { return len > COCO3_CART_SIZE; }
+
+/* Slot s's ROM taken as the len bytes already whole in cfg.banks: an
+ * empty slot becomes a CART_GMC. False without cfg.banks, or if the port
+ * has one in another slot, or this slot has another kind. cart_load_rom
+ * does as much for an image from elsewhere. */
+bool cart_banked_placed(struct coco3_s *m, unsigned s, size_t len);
+
+/* The bytes of slot c's image: in the pool, or cfg.banks. */
+const uint8_t *cart_rom_bytes(const struct coco3_s *m, const cart_t *c);
+
 /* The pool's page for CPU address a in the cartridge's window, from the
  * CTS slot's ROM, or NULL with none, for the page table (coco3.c). */
 const uint8_t *cart_page(const struct coco3_s *m, uint16_t a);
@@ -268,8 +304,12 @@ static inline int32_t cart_sym12_stereo(const cart_port_t *p) {
  * virtual ground, the jack beyond it. Given to the pcm (pcm_set_net). */
 void cart_net(struct coco3_s *m);
 
+/* The machine powered on: the Games Master Cartridge's chip, which RESET
+ * does not reach. Before RESET, with the ticks at 0. */
+void cart_power_on(struct coco3_s *m);
+
 /* RESET's first part, before the page table is built again: the
- * Multi-Pak's slots back to its switch. */
+ * Multi-Pak's slots back to its switch, and the banks to their first. */
 void cart_reset_select(struct coco3_s *m);
 
 /* RESET's second part: each cartridge's own. */
@@ -298,10 +338,27 @@ bool cart_ssc_placed(struct coco3_s *m, uint32_t rom_at, uint32_t al2_at);
 static inline bool cart_ssc_live(const cart_port_t *p) {
     return p->ssc_slot >= 0 && p->ssc_roms;
 }
-void cart_ssc_run(struct coco3_s *m, uint64_t now);
-/* The same before something else moves or reads the sound bus: left
- * behind while it is quiet (ssc_run_unless_quiet). */
-void cart_ssc_before(struct coco3_s *m, uint64_t now);
+
+/* The multiplexer's cartridge input: the Speech/Sound Cartridge, or the
+ * Games Master Cartridge's chip. In a port with both the one heard is the
+ * Games Master Cartridge while it has CTS, and the other otherwise, a
+ * simplification: a Multi-Pak has one sound line for its slots, and no
+ * program is known to use both. */
+static inline bool cart_voiced(const cart_port_t *p) {
+    return p->gmc_slot >= 0 || cart_ssc_live(p);
+}
+static inline uint32_t cart_voice(const cart_port_t *p) {
+    if (p->gmc_slot >= 0 && (p->gmc_slot == p->cts || !cart_ssc_live(p))) return p->psg.level;
+    return p->ssc.level;
+}
+_Static_assert(PSG_LEVEL_MAX == SSC_LEVEL_MAX, "one scale for both");
+/* Both brought up to tick `now`; and before something else moves or reads
+ * the sound bus, the Speech/Sound Cartridge left behind while it is quiet
+ * (ssc_run_unless_quiet). */
+void cart_voices_run(struct coco3_s *m, uint64_t now);
+void cart_voices_before(struct coco3_s *m, uint64_t now);
+/* Tones and samples matched to the pcm's rate, once it is known. */
+void cart_voices_rate(struct coco3_s *m);
 
 /* The Symphony 12, if one is fitted, brought up to tick `now`, before
  * anything else moves the sound (sym12_run). */
@@ -359,6 +416,10 @@ void cart_clock_host(struct coco3_s *m, uint32_t seconds_since_2000);
 /* Called by the port when the CTS slot changes: the page table and the
  * CART line again (coco3.c). */
 void coco3_cart_selected(struct coco3_s *m);
+
+/* Called by the port when the CTS slot shows another bank: the pages of
+ * the cartridge's window again, and nothing else (coco3.c). */
+void coco3_cart_banked(struct coco3_s *m);
 
 /* Called by the port when a cartridge's CART line may have moved: PIA1
  * CB1 and the GIME's EI0 to cart_line_low's level, at tick now

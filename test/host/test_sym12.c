@@ -15,9 +15,9 @@
  *   - all twelve voices full and in step, over a bus at rest away from 0,
  *     not cut short; the Orchestra-90's network beside it does not touch it;
  *   - one in the port at most, in any slot of a Multi-Pak;
- *   - a save state (snapshot.h, version 4) taken in mid-note at either
+ *   - a save state (snapshot.h) taken in mid-note at either
  *     speed: the two run on alike; its fields no running machine keeps are
- *     refused; a version 3 file loads, and one that names a Symphony 12 is
+ *     refused; version 4 and 3 files load, and a version 3 one that names a Symphony 12 is
  *     refused.
  */
 
@@ -516,6 +516,11 @@ static int test_snapshot(void) {
     REFUSED(s->ay[0].t += 100, *s = keep, "a PSG ahead of the machine");
     CHECK(mem_save(&snap, &g, NULL) == SNAP_OK && mem_check(&snap, &h, NULL, NULL) == SNAP_OK,
           "the control is refused");
+    /* The same as version 4 had it, which lacks only the Games Master
+     * Cartridge's bytes, zero here. */
+    snap.buf[8] = 4;
+    mem_recrc(&snap);
+    CHECK(mem_load(&snap, &h) == SNAP_OK && snap_same(&g, &h, "version 4"), "a version 4 file");
     to_version3(&snap);
     CHECK(mem_check(&snap, &h, NULL, NULL) == SNAP_NOT_SNAPSHOT, "a Symphony 12 in version 3");
 

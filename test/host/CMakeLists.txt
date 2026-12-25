@@ -99,6 +99,22 @@ add_executable(test_sdc test_sdc.c)
 target_link_libraries(test_sdc PRIVATE card_sim)
 target_compile_options(test_sdc PRIVATE ${PICO_COCO3_WARNINGS})
 add_test(NAME test_sdc COMMAND test_sdc)
+# The Games Master Cartridge (design.md §6 M22), its ROMs off the same card.
+add_executable(test_gmc test_gmc.c)
+target_link_libraries(test_gmc PRIVATE card_sim)
+target_include_directories(test_gmc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_gmc PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_gmc COMMAND test_gmc)
+# And the test pak of our own, by ear.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(PICO_COCO3_TEST_PAK ${CMAKE_CURRENT_BINARY_DIR}/M22TEST.ROM)
+add_custom_command(OUTPUT ${PICO_COCO3_TEST_PAK}
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/make-test-gmc.py ${PICO_COCO3_TEST_PAK}
+    DEPENDS ${PROJECT_SOURCE_DIR}/tools/make-test-gmc.py)
+add_executable(test_gmc_pak test_gmc_pak.c ${PICO_COCO3_TEST_PAK})
+target_link_libraries(test_gmc_pak PRIVATE pico_coco3_core)
+target_compile_options(test_gmc_pak PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_gmc_pak COMMAND test_gmc_pak ${PICO_COCO3_TEST_PAK})
 add_executable(test_sdc_rom test_sdc_rom.c guest3.c)
 target_link_libraries(test_sdc_rom PRIVATE card_sim)
 target_include_directories(test_sdc_rom PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -178,6 +194,27 @@ if (EXISTS ${PICO_COCO3_XROAR_DIR}/src/mc6809/mc6809.c)
     target_include_directories(test_hd6309_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(test_hd6309_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
 
+    # The Games Master Cartridge's SN76489 (design.md §6 M22). XRoar's
+    # filter.c is only what its chip needs to run.
+    add_executable(test_sn76489_oracle test_sn76489_oracle.c ${PROJECT_SOURCE_DIR}/src/core/sn76489.c)
+    add_library(xroar_psg STATIC
+        ${PICO_COCO3_XROAR_DIR}/src/sn76489.c
+        ${PICO_COCO3_XROAR_DIR}/src/filter.c
+        xroar_psg.c
+    )
+    target_include_directories(xroar_psg PRIVATE
+        ${PICO_COCO3_XROAR_DIR}
+        ${PICO_COCO3_XROAR_DIR}/src
+        ${PICO_COCO3_XROAR_DIR}/portalib
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(xroar_psg PROPERTIES C_EXTENSIONS ON)
+    # Both chips have an sn76489_write.
+    target_compile_definitions(xroar_psg PRIVATE sn76489_write=xr_sn76489_write)
+    target_link_libraries(test_sn76489_oracle PRIVATE xroar_psg m)
+    target_include_directories(test_sn76489_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PROJECT_SOURCE_DIR}/src/core)
+    target_compile_options(test_sn76489_oracle PRIVATE ${PICO_COCO3_WARNINGS} -O2)
+
     # The picture oracle (design.md §6 M4): XRoar's GIME, run alone.
     add_library(xroar_gime STATIC
         ${PICO_COCO3_XROAR_DIR}/src/tcc1014/tcc1014.c
@@ -228,14 +265,16 @@ if (EXISTS ${PICO_COCO3_XROAR_DIR}/src/mc6809/mc6809.c)
 else()
     message(STATUS "pico-coco3: no XRoar at ${PICO_COCO3_XROAR_DIR}; the oracles will skip "
                    "(tools/trace/build-xroar.sh --checkout-only)")
-    foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle test_composite_oracle)
+    foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle test_composite_oracle
+              test_sn76489_oracle)
         add_executable(${t} test_skip.c)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${t} PRIVATE
             SKIP_REASON="no XRoar checkout at ${PICO_COCO3_XROAR_DIR}: run tools/trace/build-xroar.sh --checkout-only")
     endforeach()
 endif()
-foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle test_composite_oracle)
+foreach(t test_mc6809_oracle test_hd6309_oracle test_video_oracle test_composite_oracle
+          test_sn76489_oracle)
     add_test(NAME ${t} COMMAND ${t})
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
 endforeach()

@@ -2,7 +2,7 @@
 """trace-diff.py — hold this core's trace to XRoar's (CoCo §15.2, design.md §6 M2,
 EL §11.4).
 
-    tools/trace/trace-diff.py xroar.trace ours.trace
+    tools/trace/trace-diff.py xroar.trace ours.trace [PC]
 
 Each side is a line per instruction: its address, then every register
 after it. XRoar's -trace lines carry the bytes and the mnemonic between,
@@ -12,7 +12,8 @@ of ours is compared: the first instruction that differs, in address or
 in any register, is reported with what led to it. XRoar is run for longer
 than this core, so a XRoar trace shorter than ours, or either side
 empty, means a run that stopped early and checked less than it should,
-and fails. Exit 0 if they agree, 1 if not.
+and fails. With PC, four hex digits, each side is taken from its first
+instruction there. Exit 0 if they agree, 1 if not.
 """
 import re
 import sys
@@ -35,10 +36,13 @@ def load(path):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 2
     xr, ours = load(sys.argv[1]), load(sys.argv[2])
+    if len(sys.argv) == 4:
+        at = sys.argv[3].lower()
+        xr, ours = (t[next((i for i, r in enumerate(t) if r[0] == at), len(t)):] for t in (xr, ours))
     if not xr or not ours:
         print(f"no trace: XRoar {len(xr)} lines, ours {len(ours)}")
         return 1

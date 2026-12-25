@@ -31,6 +31,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/smartwatch.c
     src/core/acia6551.c
     src/core/ay8912.c
+    src/core/sn76489.c
     src/core/sp0256.c
     src/core/tms7000.c
     src/core/ssc.c

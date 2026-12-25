@@ -75,6 +75,17 @@ play a song, choose **2**, press **M**, give the drive and the file's name
 and press Enter twice. Then choose **1**, press **W** and **M**. Shift+O
 stops it.
 
+### Use a Games Master Cartridge
+
+John Linville's Games Master Cartridge holds a ROM larger than an
+ordinary cartridge's and has a sound chip of its own. Put the image in
+`/coco/carts/`, up to 256 KB, and in **Machine** set the cartridge, or a
+Multi-Pak slot, to **Games Master** and choose the file as its **ROM**.
+
+An image over 32 KB chosen as a **ROM Cartridge** is taken for one of
+these by itself. One of 32 KB or less is not, and plays without its
+sound until you choose **Games Master** for it.
+
 ### Use a composite monitor
 
 Some games were drawn for a composite monitor or a TV, where fine

@@ -182,13 +182,18 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         /* Chosen by name, or an image in /coco/carts/ the media name. */
         case CART_ORCH90:     name = s_media.cart[i][0] ? s_media.cart[i] : CARTS_ORCH90; break;
         case CART_RS232:      name = s_media.cart[i][0] ? s_media.cart[i] : CARTS_RS232; break;
-        case CART_ROM:        name = s_media.cart[i]; break;
+        case CART_ROM:
+        case CART_GMC:        name = s_media.cart[i]; break;
         default:              break;
         }
         if ((info->slot[i] == CART_ORCH90 || info->slot[i] == CART_RS232) &&
             carts_kind(name) == CART_ROM && !cart_allowed(name))
             return "ITS CARTRIDGE IS UNNAMED";
         if (info->slot[i] == CART_ROM && (carts_kind(name) != CART_ROM || !cart_allowed(name)))
+            return "ITS CARTRIDGE IS UNNAMED";
+        /* A Games Master Cartridge's, by its word or an image over 32 KB. */
+        if (info->slot[i] == CART_GMC && ((carts_kind(name) != CART_GMC && carts_kind(name) != CART_ROM) ||
+                                          !carts_image(name)[0] || !cart_allowed(carts_image(name))))
             return "ITS CARTRIDGE IS UNNAMED";
         snprintf(want.slot[i].name, sizeof want.slot[i].name, "%s", name);
     }
@@ -203,7 +208,7 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         /* The RS-232 pak's ROM, if its state had one: the 6551 alone
          * would not hash the same, and snapshot_check would refuse it. */
         bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90 ||
-                     (k == CART_RS232 && info->slot_rom[i]);
+                     k == CART_GMC || (k == CART_RS232 && info->slot_rom[i]);
         if (!needs || want.slot[i].len) continue;
         if (carts_load(&g_boot.port, &g_boot.report)) {
             log_core1("  snapshot     : the running port's ROMs not read again; powered on\n");
@@ -213,7 +218,7 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
         else if (k == CART_SSC) snprintf(why, sizeof why, "NO SPEECH/SOUND ROMS");
         else if (k == CART_ORCH90 && carts_kind(s_media.cart[i]) != CART_ROM) snprintf(why, sizeof why, "NO ORCHESTRA-90 ROM");
         else if (k == CART_RS232 && carts_kind(s_media.cart[i]) != CART_ROM) snprintf(why, sizeof why, "NO RS-232 PAK ROM");
-        else snprintf(why, sizeof why, "NO %.24s", base(s_media.cart[i]));
+        else snprintf(why, sizeof why, "NO %.24s", base(carts_image(s_media.cart[i])));
         log_core1("  snapshot     : its slot %u, %s: %s\n", i + 1u, s_media.cart[i][0] ?
                   s_media.cart[i] : want.slot[i].name, err ? err : "?");
         return why;

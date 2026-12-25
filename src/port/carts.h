@@ -9,12 +9,15 @@
  * SmartWatch (smartwatch.h), "ssc" the Speech/Sound Cartridge, its two
  * ROMs from /coco/roms/, "orch90" the Orchestra-90, its ROM likewise,
  * "rs232" the Deluxe RS-232 Program Pak, its ROM likewise if the card has
- * it and its 6551 alone if not (design.md §6 M14), "sdc" the CoCo SDC,
+ * it and its 6551 alone if not (design.md §6 M14), "gmc:" and an image in
+ * /coco/carts/ the Games Master Cartridge with that ROM (design.md §6
+ * M22; FAT has no colon in a name), "sdc" the CoCo SDC,
  * SDC-DOS likewise, with Disk BASIC in its Flash's bank 1 where the card
  * has it and the pool has room (design.md §6 M16), "sym12" the Symphony
  * 12, which has no ROM (design.md §6 M21), else a ROM image in
  * /coco/carts/, an Orchestra-90 or the RS-232 pak too if its SHA-1 is
- * that ROM's (cart.h). Core 1
+ * that ROM's (cart.h), and a Games Master Cartridge if it is over 32 KB,
+ * whose ROM is read into the PSRAM instead (g_cart_banks). Core 1
  * reads the ROMs off the card straight into the machine's pool,
  * coco3_t.cart, before the guest starts or with it parked, and records
  * where each went; core 0's power-on, after coco3_set_port, which leaves
@@ -41,6 +44,11 @@
 #define CARTS_RS232      "rs232"
 #define CARTS_SDC        "sdc"
 #define CARTS_SYM12      "sym12"
+#define CARTS_GMC        "gmc:"   /* and the image's name                 */
+/* The Games Master Cartridge's ROM's place in the PSRAM: the last of the
+ * 8 MB, after the disks' images (dskio.c), through the cache as the
+ * guest's RAM is. */
+#define CARTS_BANKS_AT   (0x800000u - COCO3_BANKED_MAX)
 /* The Speech/Sound Cartridge's two ROMs in the pool, its TMS7040's then
  * its SP0256-AL2's: their bytes, not a window on CTS. */
 #define CARTS_SSC_BYTES  (TMS7000_ROM_SIZE + SP0256_ROM_SIZE)
@@ -64,8 +72,15 @@ typedef struct {
  * starts or while it is parked (main.c). */
 extern uint8_t *const g_cart_pool;
 
-/* What a name is. */
+/* COCO3_BANKED_MAX bytes for a Games Master Cartridge's ROM, likewise, or
+ * NULL where the PSRAM has no room (main.c). */
+extern uint8_t *g_cart_banks;
+
+/* What a name is; an image over 32 KB, a CART_ROM by its name, is a Games
+ * Master Cartridge once it is read. */
 cart_kind_t carts_kind(const char *name);
+/* The image a ROM's or a Games Master Cartridge's name names. */
+const char *carts_image(const char *name);
 
 /* The port as the settings name it: cart, and with "mpi" its slots and
  * switch. Nothing is read. */
@@ -85,7 +100,7 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r);
  * BASIC (r): the boot's, the hard reset's and Alt+O's. */
 const char *carts_from_card(port_media_t *pm, const settings_t *st, const roms_report_t *r);
 
-/* The images in /coco/carts/ that fit the window, for the menu's Setup:
+/* The images in /coco/carts/ that fit a cartridge, for the menu's Setup:
  * false, and l empty, if the folder cannot be read. */
 bool carts_list(dirlist_t *l);
 
@@ -104,7 +119,8 @@ bool carts_place(const port_media_t *pm, coco3_t *m);
 
 /* A slot's name as the menu and the log show it: "None", "Disk
  * controller", "XT-RTC clock", "Speech/Sound", "Orchestra-90", "RS-232
- * pak", "CoCo SDC", "Symphony 12", "Multi-Pak", or the image's file name. */
+ * pak", "CoCo SDC", "Symphony 12", "Multi-Pak", or the image's file name,
+ * a Games Master Cartridge's too. */
 const char *carts_label(const char *name);
 
 /* The port in a line for the log, into out. */

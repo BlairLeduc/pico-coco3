@@ -17,6 +17,7 @@
 
 #include "board.h"
 #include "dskimg.h"
+#include "carts.h"
 #include "log.h"
 #include "settingsio.h"
 #include "mfmdisk.h"
@@ -32,6 +33,7 @@
 #define DSKIO_SLOTS_END (DSKIO_PSRAM_AT + COCO3_DISK_DRIVES * DSKIO_SLOT)
 /* Then the CoCo SDC's answers (sdc.h). */
 #define DSKIO_END       (DSKIO_SLOTS_END + COCO3_SDC_FIFO)
+_Static_assert(DSKIO_END <= CARTS_BANKS_AT, "the Games Master Cartridge's ROM is after them");
 
 static FIL s_file;
 

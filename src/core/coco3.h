@@ -59,6 +59,11 @@ typedef struct {
      * 0 to 3 (cart.h). */
     cart_kind_t slot[COCO3_MPI_SLOTS];
     uint8_t     mpi_switch;
+    /* COCO3_BANKED_MAX bytes of the caller's, as the RAM is, for a Games
+     * Master Cartridge's ROM (cart.h), or NULL for a machine that can have
+     * none. A copy of the machine shares it: nothing in a machine writes
+     * it but a load. */
+    uint8_t    *banks;
 } coco3_config_t;
 
 /* The CPU's interrupt sources (mc6809.h). */
@@ -260,8 +265,9 @@ bool     coco3_load_rom(coco3_t *m, const uint8_t *data, size_t len);
 /* A cartridge's ROM onto CTS (cart.h): into slot 0, the port's without
  * a Multi-Pak, or slot s. An empty slot becomes a ROM pak, which
  * autostarts; the RS-DOS controller's, Disk BASIC's 8 KB, does not.
- * False if it is empty, larger than the 32 KB window or past what the
- * pool has left. */
+ * One larger than the 32 KB window goes to cfg.banks, and the slot is a
+ * Games Master Cartridge. False if it is empty, too large, or past what
+ * the pool has left. */
 bool     coco3_load_cart(coco3_t *m, const uint8_t *data, size_t len);
 bool     coco3_load_slot_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t len);
 
@@ -269,6 +275,10 @@ bool     coco3_load_slot_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t
  * the pool at `at` and made whole there (cart_pool_finish): coco3_init
  * leaves the pool, so there is no second copy (CoCo §12.8). */
 bool     coco3_slot_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len);
+
+/* The same for a Games Master Cartridge's, already whole in cfg.banks
+ * (cart_banked_finish). */
+bool     coco3_banked_placed(coco3_t *m, unsigned s, size_t len);
 
 /* The Speech/Sound Cartridge's ROMs, the TMS7040's 4 KB and the
  * SP0256-AL2's 2 KB (cart_load_ssc), for a port that has one; before
@@ -297,10 +307,10 @@ void     coco3_cart_remove(coco3_t *m, unsigned s);
  * loaded. For a test's control. */
 void     coco3_cart_autostart(coco3_t *m, unsigned s, bool on);
 
-/* Another cartridge port for the next power-on: cfg's cart, slots and
- * switch, every slot emptied and the pool left, for the port to place
- * the ROMs it has read there next (coco3_slot_rom_placed), then power
- * on. */
+/* Another cartridge port for the next power-on: cfg's cart, slots,
+ * switch and banks, every slot emptied and the pool left, for the port to
+ * place the ROMs it has read there next (coco3_slot_rom_placed), then
+ * power on. */
 void     coco3_set_port(coco3_t *m, const coco3_config_t *cfg);
 
 /* The RAM's size in KB that `k` names: 128, 512, 1024 or 2048, the
