@@ -195,9 +195,12 @@ const keymap_t keymap_picocalc[] = {
     /* F1 and F2 are the CoCo 3's (design.md §6 M5). The others open the
      * menu at a page, the owner's keys (docs/menus.md, design.md §6 M15):
      * F3 Disks, F4 Setup, F5 Machine; Shift makes F8 Snapshots, F9 a
-     * screenshot, F10 About. F6 and F7 are nothing. */
+     * screenshot, F10 About. F6 and F7 are Shift+F1 and Shift+F2
+     * (hardware-notes.md §6.2), and the guest's too. */
     { PICOCALC_KEY_F1 + 0, CK_F1, 0 },
     { PICOCALC_KEY_F1 + 1, CK_F2, 0 },
+    { PICOCALC_KEY_F6 + 0, CK_F1, KM_SHIFT },
+    { PICOCALC_KEY_F6 + 1, CK_F2, KM_SHIFT },
     { PICOCALC_KEY_F1 + 2, KM_PAGE_DISC,     0, KM_MENU },
     { PICOCALC_KEY_F1 + 3, KM_PAGE_SETUP,    0, KM_MENU },
     { PICOCALC_KEY_F1 + 4, KM_PAGE_MACHINE,  0, KM_MENU },
@@ -364,6 +367,10 @@ uint8_t keymap_picocalc_canonical(uint8_t code) {
             return (uint8_t)(code - 5u);
         return code;
     }
+}
+
+bool keymap_picocalc_dead(uint8_t code, bool alt) {
+    return alt && code >= PICOCALC_KEY_F1 + 2u && code <= PICOCALC_KEY_F1 + 4u;
 }
 
 unsigned keymap_picocalc_text(uint8_t ch, picocalc_event_t out[COCO3_KEY_TEXT_EVENTS]) {

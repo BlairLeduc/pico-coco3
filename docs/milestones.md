@@ -4,6 +4,29 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## Menu keys: Tab on the main page, and F1, F2 and Esc with modifiers
+
+On branch `t3/fix-menu-function-keys`, 2026-12-25. **Done: checked on the
+host, and the owner reports that it works on the PicoCalc with PKB2.**
+Not checked on the device: stock keyboard firmware, whose Shift+F1,
+Shift+F2, Alt+F1, Alt+F2 and Alt+Esc are held by `test_keymap` alone. Not
+recorded: which chords were tried.
+
+- Tab and Shift+Tab step between the main page's groups, as on Setup. The
+  menu's keys have no host test.
+- Alt with F3, F4 or F5 does nothing, where it opened the page. From
+  pause it resumes, as any other key does.
+- Shift+F1 and Shift+F2, which stock keyboard firmware sends as F6 and F7,
+  are the guest's SHIFT+F1 and SHIFT+F2; they were dropped. Under stock
+  firmware Alt+F1 and Alt+F2 now hold the guest's ALT, a field ahead of
+  the key; the guest saw the key alone. Alt+Esc, which was dropped, is
+  ALT+BREAK in the same way. Ctrl, and all three with PKB2,
+  already worked. `test_keymap` holds each.
+- The README says what PKB2 is and where to get it.
+- 45 of the 50 host tests pass on the Mac; the two synthetic traces and the
+  three GIMESCOR tests skipped, without a headless XRoar or the disk. The
+  firmware links with the UART and without.
+
 ## GIMESCOR: the real CoCo 3's interrupts, where XRoar's differ
 
 On branch `t3/gimescor-perfect-score`, 2026-12-25. **Done: checked on

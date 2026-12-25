@@ -15,6 +15,10 @@ F4 - SETUP             F9 - Screenshot
 F5 - MACHINE           F10 - ABOUT
 ```
 
+F1, F2 and Esc (BREAK) go to the guest, with
+Shift, Ctrl and Alt too, on either keyboard firmware. Alt
+with F3, F4 or F5 does nothing.
+
 Other emulator control keys on stock keyboard firmware:
 
 ```
