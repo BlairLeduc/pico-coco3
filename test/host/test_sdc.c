@@ -398,9 +398,19 @@ static int test_files(void) {
     }
     CHECK(names == 21 && lng, "%u names", names);
     CHECK(sdc_say(0xE0, 0, 0, "L:GAMES/") == 0 && sdc_do(0xC0, '>', 0, NULL, b) == 0, "a folder's all");
-    CHECK((!memcmp(b, "SET        \x10", 12) && !memcmp(b + 16, "TWO     JVC\0", 12)) ||
-          (!memcmp(b + 16, "SET        \x10", 12) && !memcmp(b, "TWO     JVC\0", 12)), "not its two");
-    CHECK(!b[32], "more than two");
+    static const uint8_t dots[32] = ".          \x10\0\0\0\0..         \x10";
+    CHECK(!memcmp(b, dots, 32), "`.` and `..` first");
+    CHECK((!memcmp(b + 32, "SET        \x10", 12) && !memcmp(b + 48, "TWO     JVC\0", 12)) ||
+          (!memcmp(b + 48, "SET        \x10", 12) && !memcmp(b + 32, "TWO     JVC\0", 12)), "not its two");
+    CHECK(!b[64], "more than two");
+    /* Its place found again counts them, and the root has neither. */
+    CHECK(sdc_say(0xE0, 0, 0, "L:EMPTY/*.*") == 0 && sdc_do(0xC0, '>', 0, NULL, b) == 0 && !memcmp(b, dots, 32),
+          "a longer one's");
+    names = 16;
+    CHECK(sdc_say(0xE0, 0, 0, "M:ON*") == 0 && sdc_do(0xC0, '>', 0, NULL, b) == 0 && b[0] != '.', "its second page");
+    for (unsigned i = 0; i < 16u && b[i * 16u]; i++) names++;
+    CHECK(names == 23, "%u names with the two", names);
+    CHECK(sdc_say(0xE0, 0, 0, "L:*.*") == 0 && sdc_do(0xC0, '>', 0, NULL, b) == 0 && b[0] && b[0] != '.', "the root's");
 
     /* Made, renamed, deleted. */
     CHECK(sdc_say(0xE0, 0, 0, "K:NEWDIR") == 0 && sdc_say(0xE0, 0, 0, "K:NEWDIR") == (SDC_FAILED | SDC_IN_USE),

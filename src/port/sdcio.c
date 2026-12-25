@@ -72,12 +72,14 @@ static DWORD    s_map[64];
 static int      s_open = -1;
 static unsigned s_gen;
 
-/* A listing: the folder, the pattern, the folder open for reading, and
- * how many of its names have been given, to find the place again. */
+/* A listing: the folder, the pattern, the folder open for reading, how
+ * many of `.` and `..` have been passed since it was opened, and how many
+ * of its names have been given, to find the place again. */
 static struct {
     bool     on, open;
     char     rel[COCO3_PATH_MAX];
     uint8_t  pat[11];
+    uint8_t  dots;
     uint32_t given;
     DIR      dir;
 } s_list;
@@ -475,12 +477,24 @@ static uint8_t list_start(const char *path) {
     FRESULT r = card(f_opendir(&s_list.dir, s_full));
     if (r != FR_OK) return failure(r);
     s_list.on = s_list.open = true;
+    s_list.dots = 0;
     s_list.given = 0;
     return 0;
 }
 
-/* The next name the listing gives, into rec, or false at its end. */
+/* The next name the listing gives, into rec, or false at its end. A
+ * folder but the root has `.` and `..` first, as FAT keeps them; FatFs
+ * passes them over (design.md §7). */
 static bool list_next(uint8_t rec[16], FRESULT *r) {
+    while (s_list.rel[0] && s_list.dots < 2u) {
+        memset(rec, ' ', 11);
+        memset(rec, '.', ++s_list.dots);
+        if (!sdc_match(s_list.pat, rec)) continue;
+        memset(rec + 11, 0, 5);
+        rec[11] = 0x10u;
+        *r = FR_OK;
+        return true;
+    }
     while ((*r = card(f_readdir(&s_list.dir, &s_fi))) == FR_OK && s_fi.fname[0]) {
         if (!shown(rec) || !sdc_match(s_list.pat, rec)) continue;
         uint8_t a = 0;
@@ -505,6 +519,7 @@ static uint8_t list_page(uint8_t *buf) {
         if (!full(s_list.rel)) return SDC_FAILED | SDC_INVALID;
         if ((r = card(f_opendir(&s_list.dir, s_full))) != FR_OK) return failure(r);
         s_list.open = true;
+        s_list.dots = 0;
         uint8_t skip[16];
         for (uint32_t i = 0; i < s_list.given && list_next(skip, &r); i++) { }
         if (r != FR_OK) return failure(r);
