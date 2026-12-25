@@ -913,6 +913,41 @@ The owner's PicoCalc reads its flash on one wire at 25 MHz (HW §3), so that a
 miss costs 3.8 us. A build whose boot chose a faster read did not start on it,
 and the flash is left as it is found (`docs/milestones.md`).
 
+**M20, the SDC-2** (planned 2026-12-25; **waiting for its ROM**). Darren
+Atkinson's successor to the CoCo SDC. What is known is from the
+[SDC-2 User Guide](https://atkware.short.gy/sdc2-user-guide), first version,
+November 2026, linked from <http://cocosdc.blogspot.com/>, which on 2026-12-25
+had neither its firmware nor SDC-DOS 2. It does not start until SDC-DOS 2
+can be had: the ROM executed is what settles the guide (§7), and nothing here
+is known to need an SDC-2. What it adds to the CoCo SDC of M16 to M19:
+
+- **Four drives**, with the drive in bits 1-0 of new command codes: $1x reads a
+  sector, $3x writes one, $6x is the commands that send a block. Bit 3 is
+  the one-sided LSN and bit 2 the 8-bit transfer.
+- **Long names**, to 39 characters. A page of a listing is four records of 64
+  bytes, with dates, for sixteen of 16.
+- **ROMs from the card, and no Flash**: SDC-DOS 2 and Disk BASIC 1.1 are
+  built in ($C0 with `0` or `1`), and any image to 32 KB is named by `C:` and
+  applied at an address from $8000 by $C0 with `@`, or `A` to start it.
+  `STARTUP.CFG` gains `2`, `3`, `EB`, `PK` and `DD`, and is looked for in a
+  folder for the SDC-2 before the root.
+- **A clock**: $40-$42 read the time and date, $44-$46 set them, $49 and $4D are
+  its drift. The SmartWatch's (M13) may serve: the host's time and an offset.
+- **Firmware 2.15**, the first for the SDC-2.
+
+To settle by the ROM, as the guide contradicts itself or is silent:
+
+- Whether the old codes, $8x, $Ax and $Ex, still work. The guide's summary
+  and its listings use them, its command tables the new ones.
+- Whether a listing begun by $E0 still has records of 16 bytes, which SDCX 1.35
+  would need.
+- What $FF42 and $FF43 do. The guide still calls them the Flash's.
+- Which commands SDC-DOS 2 uses that the guide leaves out, as 1.75 did
+  with `e`.
+
+To decide with the owner: a cartridge kind of its own beside `sdc`, so that
+software for either has the one it knows, or one in place of the other.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -980,7 +1015,7 @@ the host harness) before it becomes a constant:
 | An image of more than 2,880 sectors is a hard disk to the CoCo SDC, its first 1,440 sectors one side of 80 tracks to the WD1793; a shorter one's shape is by its length | The User Guide v4, chapter 6, followed (M17). NitrOS-9's EOU 1.0.1 boots from a 134 MB one on the host, on both CPUs | High |
 | The CoCo SDC takes a name in a path as a directory record has it: eleven characters, the name and extension padded with spaces, and no dot; or a dot and a padded extension | SDCX 1.35 mounts, renames and deletes by such names (read in its code at $37A3, $392A and $3A39, 2026-12-24), and its mounts were refused here until they were taken. The User Guide says only that names are 8.3. That the real cartridge takes them is inferred from a released program that depends on it | Medium |
 | A CoCo SDC listing of a folder has `.` and `..` first, as folders, and the root's has neither | The User Guide v4's screens of `DIR` (its p. 11), a folder's and the root's, looked at 2026-12-24; SDC-DOS 1.75 shows the same here, and SDCX 1.35 goes up a folder by `..`. That a pattern leaves them out when it does not match them (`*.DSK`) is assumed | High |
-| The CoCo SDC's firmware version reads as $0124 | This emulator's choice (M16), for software that wants a late one; no program here was seen to depend on it | Low |
+| The CoCo SDC's firmware version reads as $0129 | This emulator's choice, $0124 until 2026-12-25 (M16). The SDC-2 User Guide's history (November 2026) goes on past the v4 guide's: 1.27's raw files, 8-bit writes and mounting by number are here, 1.28 mended a boot of the cartridge's own, and 1.29 passes over a hidden attribute on `.` and `..`, which are never given one here. SDC-DOS 1.75 was released with 1.27 and 1.29. VDK images, 1.15's, are still not here. No program here was seen to depend on it | Medium |
 | A composite monitor shows a palette register's bits 5-4 as an intensity and 3-0 as a hue: 0 a grey, 1-15 a sixteenth of a cycle apart, with a gap of two between 11 and 12, and $3F white | XRoar 1.13's coco3.c, which cites voltages and phases measured at the port; followed (M18), `test_composite_oracle`. The set that decodes them is XRoar's model, a matter of taste. Not compared with a photograph | Medium |
 | The composite signal is made whole inside the GIME, at pin 65; outside it are only two emitter followers (Q3, Q2) to the socket and the modulator. Bits 5-4 are the intensity and 3-0 the phase, and the colour reference is the 28.63636 MHz crystal over 8 | Tandy's Color Computer 3 Service Manual (26-3334), pp. 17, 36, 37, 96 and 103, read 2026-12-24. That a hue is a count of the crystal's half cycles, 16 to a colour cycle, is XRoar's inference from a scope, and fits | High |
 | Its levels: white 0.75 V over blank, sync 0.34 below, the colours of intensities 0-2 centred on 0.11, 0.29 and 0.45 V and swinging 0.50 V, the burst 0.26 V | The manual's waveform 1 (p. 64), measured off the scan by eye, 2026-12-24, to about 0.02 V. XRoar's figures, which the palette uses, agree on white, sync and the centres (0.085, 0.29, 0.46); its swings are larger, 0.58 and 0.38 for the burst, but it then divides by 1.414, which leaves its colours about a fifth paler than the photograph's. The palette has the photograph's swing. Intensity 3's colours are not in the photograph | Medium |
