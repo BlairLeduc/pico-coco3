@@ -177,8 +177,8 @@ static int test_registers(void) {
     bus_write(&s_m, 0xFF49, 0x5A);
     CHECK(bus_read(&s_m, 0xFF49) == 0x5A, "the track register: %02X", bus_read(&s_m, 0xFF49));
     CHECK(sdc_do(0xC0, 'V', 0, NULL, NULL) == 0, "the version");
-    CHECK(s_resp[1] == 0x01 && s_resp[2] == 0x24, "version %02X%02X", s_resp[1], s_resp[2]);
-    CHECK(bus_read(&s_m, 0xFF4B) == 0x24, "the responses gone with command mode");
+    CHECK(s_resp[1] == 0x01 && s_resp[2] == 0x29, "version %02X%02X", s_resp[1], s_resp[2]);
+    CHECK(bus_read(&s_m, 0xFF4B) == 0x29, "the responses gone with command mode");
     bus_write(&s_m, 0xFF4A, 7);
     CHECK(bus_read(&s_m, 0xFF49) == 0x5A && bus_read(&s_m, 0xFF4A) == 7, "the WD1793 not back: %02X %02X",
           bus_read(&s_m, 0xFF49), bus_read(&s_m, 0xFF4A));
@@ -212,7 +212,7 @@ static int test_busy(void) {
     bus_write(&s_m, 0xFF49, 'z');
     bus_write(&s_m, 0xFF48, 0xC0);
     core1_turn();
-    CHECK(bus_read(&s_m, 0xFF48) == 0 && bus_read(&s_m, 0xFF4B) == 0x24, "the first is not the one answered");
+    CHECK(bus_read(&s_m, 0xFF48) == 0 && bus_read(&s_m, 0xFF4B) == 0x29, "the first is not the one answered");
     /* RESET with a sector on its way to the card: it gets there. */
     uint8_t b[256];
     memset(b, 0xA5, sizeof b);
@@ -809,7 +809,7 @@ static int test_stream(void) {
         for (int i = 0; i < 20; i++) core1_turn(), (void)bus_read(&s_m, 0xFF48);
         CHECK(sdcio_blocks() - was <= 60u + COCO3_SDC_SLOTS, "it went on: %u blocks", (unsigned)(sdcio_blocks() - was));
     }
-    CHECK(sdc_do(0xC0, 'V', 0, NULL, NULL) == 0 && s_resp[2] == 0x24, "a command after it");
+    CHECK(sdc_do(0xC0, 'V', 0, NULL, NULL) == 0 && s_resp[2] == 0x29, "a command after it");
     /* A disk image streams too, from what is held of it. */
     CHECK(sdc_say(0xE0, 0, 0, "M:ONE.DSK") == 0, "ONE");
     stream_from(0x90, 5);

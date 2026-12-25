@@ -13,14 +13,17 @@
  *     the WD1793's disk too, as the cartridge emulates one. What is
  *     written goes back to the card once the drives are quiet, as M10's
  *     disks do;
- *   - anything larger, a hard disk's image, or mounted raw (m:), is read
- *     and written on the card, by logical sector and by the stream, and
- *     the WD1793 has no disk, as the guide has it.
+ *   - a hard disk's image, anything larger, has its first 1,440 sectors
+ *     there as the WD1793's disk, and the rest read and written on the
+ *     card, by logical sector; the stream reads the card (M17);
+ *   - a file mounted raw (m:) is on the card alone, and the WD1793 has no
+ *     disk, as the guide has it.
  *
- * SDF and VDK images are refused. The volume stays mounted between two
- * commands, as mounting it takes the card through its reset each time;
- * whenever something else has mounted it, the menu or a disk put back, it
- * is mounted again and the file opened again.
+ * SDF images are among the first (sdf.h). VDK images are not supported.
+ * The volume stays mounted between two commands, as mounting it takes the
+ * card through its reset each time; whenever something else has mounted
+ * it, the menu or a disk put back, it is mounted again and the file opened
+ * again.
  */
 #ifndef PICO_COCO3_SDCIO_H
 #define PICO_COCO3_SDCIO_H

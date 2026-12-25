@@ -25,9 +25,10 @@
 #include "sdf.h"
 #include "storage.h"
 
-/* The firmware's version, in BCD: the last the User Guide's history has,
- * so all it documents may be looked for. */
-#define SDCIO_VERSION  0x0124u
+/* The firmware's version, in BCD: the one SDC-DOS 1.75 was last released
+ * with, and the CoCo SDC's last in the SDC-2 User Guide's history, whose
+ * commands to 1.29 are all here (design.md §7). From 2.00 it is an SDC-2. */
+#define SDCIO_VERSION  0x0129u
 /* A stream's blocks a turn of core 1's loop: 4 KB, a few milliseconds of
  * the card, so a present waits no longer. */
 #define SDCIO_TURN     (DSKIO_PIECE / COCO3_SDC_BLOCK)
