@@ -207,11 +207,77 @@ static int test_reconfigure(void) {
     return 0;
 }
 
+/* ---- the page table ---------------------------------------------------- */
+
+/* Every page where the decode puts it now: a bank register's write remaps
+ * its own 8 KB only, so whatever it leaves behind shows here. */
+static int map_agrees(const char *when, int step) {
+    for (unsigned p = 0; p < 256u; p++) {
+        uint16_t a = (uint16_t)(p << 8);
+        unsigned bank;
+        const uint8_t *r = NULL, *w = NULL;
+        if (p != COCO3_IO_PAGE) {
+            int32_t i = coco3_ram_index(&m, a);
+            unsigned sel = gime_select(&m.gime, a, &bank);
+            if (i >= 0) r = w = &m.ram[i];
+            else r = sel == GIME_SEL_ROM ? &m.rom[a & 0x7FFFu] : cart_page(&m, a);
+        }
+        CHECK(m.page[p].read == r && m.page[p].write == w,
+              "%s, step %d: page $%02X is not where the GIME decodes it", when, step, p);
+    }
+    return 0;
+}
+
+static uint32_t rnd_s = 1u;
+static unsigned rnd(void) {
+    rnd_s = rnd_s * 1664525u + 1013904223u;
+    return rnd_s >> 16;
+}
+
+static int test_map(void) {
+    static uint8_t pak[0x4000];
+    base_rom();
+    for (unsigned i = 0; i < 3u; i++) {
+        coco3_config_t cfg;
+        coco3_config_default(&cfg);
+        cfg.ram_k = i == 0u ? 128u : i == 1u ? 512u : 2048u;
+        coco3_init(&m, &cfg, ram);
+        coco3_load_rom(&m, rom, sizeof rom);
+        coco3_load_cart(&m, pak, sizeof pak);
+        coco3_power_on(&m);
+        if (map_agrees("power-on", 0)) return 1;
+        unsigned moved = 0, others = 0;
+        for (int s = 1; s <= 20000; s++) {
+            unsigned k = rnd() % 32u;
+            uint8_t v = (uint8_t)rnd();
+            page_t was[256];
+            memcpy(was, m.page, sizeof was);
+            if (k < 24u) {
+                /* Half of them in the ROMs' and the constant page's banks. */
+                if (k & 1u) v |= 0x3Cu;
+                bus_write(&m, (uint16_t)(0xFFA0u + rnd() % 16u), v);
+                if (memcmp(was, m.page, sizeof was)) moved++;
+            } else {
+                static const uint16_t at[8] = { 0xFF90, 0xFF90, 0xFF91, 0xFF9B,
+                                                0xFFDE, 0xFFDF, 0xFFDE, 0xFF90 };
+                bus_write(&m, at[k - 24u], (uint8_t)(k == 24u ? v | 0x48u : v));
+                if (memcmp(was, m.page, sizeof was)) others++;
+            }
+            if (s % 997 == 0) coco3_reset(&m);   /* the extension keeps its own latches */
+            if (map_agrees(i == 0u ? "128 KB" : i == 1u ? "512 KB" : "2 MB", s)) return 1;
+        }
+        CHECK(moved > 1000u && others > 500u, "only %u bank writes and %u others moved the map",
+              moved, others);
+    }
+    return 0;
+}
+
 int main(void) {
     if (test_field()) return 1;
     if (test_lines()) return 1;
     if (test_hs_level()) return 1;
     if (test_reset()) return 1;
     if (test_reconfigure()) return 1;
+    if (test_map()) return 1;
     TEST_DONE();
 }

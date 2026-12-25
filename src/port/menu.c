@@ -1450,11 +1450,18 @@ static void key_machine(uint8_t c) {
 
 /* ---- About, and the keys -------------------------------------------------------- */
 
+#if PICO_COCO3_LOAD
+static const char *s_report = "";
+#endif
+
 static void open_about(void) {
     uint8_t r[2];
     s.page = P_ABOUT;
     s.sb_ver = sb_read(SB_REG_VER, r) == SB_OK ? r[1] : (int)g_c1.sb_version;
     s.temp_c = board_temp_c();
+#if PICO_COCO3_LOAD
+    s_report = s.card ? settingsio_load_report(s.m) : "no card";
+#endif
 }
 
 static void draw_about(void) {
@@ -1498,6 +1505,23 @@ static void draw_about(void) {
     }
     snprintf(l, sizeof l, "   %.37s", settingsio_error()[0] ? settingsio_error() : st);
     line(ROW_TOP + 16, l, false);
+#if PICO_COCO3_LOAD
+    const load_t *d = &g_load;
+    char w[128];   /* longer than any of these; the row clips it */
+    snprintf(w, sizeof w, " %lus speed %lu.%lu%% c0 %lu.%lu%% c1 %lu.%lu%%", (unsigned long)d->secs,
+             (unsigned long)(d->speed / 10u), (unsigned long)(d->speed % 10u),
+             (unsigned long)(d->busy / 10u), (unsigned long)(d->busy % 10u),
+             (unsigned long)(d->core1 / 10u), (unsigned long)(d->core1 % 10u));
+    line(ROW_TOP + 17, w, false);
+    snprintf(w, sizeof w, " field %lu us, worst %lu, over %lu", (unsigned long)d->mean_us,
+             (unsigned long)d->worst_us, (unsigned long)d->over);
+    line(ROW_TOP + 18, w, false);
+    snprintf(w, sizeof w, " gaps %lu, late %lu, frames lost %lu", (unsigned long)d->underruns,
+             (unsigned long)d->late, (unsigned long)d->dropped);
+    line(ROW_TOP + 19, w, false);
+    snprintf(w, sizeof w, " " SETTINGSIO_LOAD " %s", s_report);
+    line(ROW_TOP + 20, w, false);
+#endif
 }
 
 static void draw_help(void) {

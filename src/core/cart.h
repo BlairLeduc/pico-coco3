@@ -274,6 +274,9 @@ static inline bool cart_ssc_live(const cart_port_t *p) {
     return p->ssc_slot >= 0 && p->ssc_roms;
 }
 void cart_ssc_run(struct coco3_s *m, uint64_t now);
+/* The same before something else moves or reads the sound bus: left
+ * behind while it is quiet (ssc_run_unless_quiet). */
+void cart_ssc_before(struct coco3_s *m, uint64_t now);
 
 /* The CART line a 6551 drives, low while its IRQ is: the CTS slot's
  * alone reaches PIA1 CB1 and the GIME's EI0 (above). */

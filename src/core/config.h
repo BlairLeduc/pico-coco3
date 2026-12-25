@@ -39,6 +39,7 @@
 #define COCO3_RAM_GIME    0x80000u      /* 512 KB, the GIME's own reach     */
 #define COCO3_RAM_SMALL   0x20000u      /* 128 KB                           */
 #define COCO3_BANK_SIZE   0x2000u       /* the MMU's 8 KB                   */
+#define COCO3_SLOT_PAGES  (COCO3_BANK_SIZE / COCO3_PAGE_SIZE)
 #define COCO3_BLOCKS      (COCO3_RAM_MAX / COCO3_BANK_SIZE)
 #define COCO3_ROM_SIZE    0x8000u
 

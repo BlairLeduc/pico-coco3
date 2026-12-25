@@ -128,4 +128,31 @@ typedef struct {
 
 extern park_job_t g_park;
 
+#if PICO_COCO3_LOAD
+#define LOAD_EVENTS 12u
+#define LOAD_SRAM   600u
+#define LOAD_FLASH  96u
+/* The run since the menu or pause was last left: core 0 fills it as it
+ * parks, and the menu's About shows it. */
+typedef struct {
+    uint32_t secs, speed, busy, core1;   /* the last three in thousandths */
+    uint32_t mean_us, worst_us, over;    /* a field's work; those over 16.7 ms */
+    uint32_t underruns, late, dropped;
+    /* For the report (settingsio_load_report): the run's fields, where
+     * their time went, and what the guest and the XIP cache did in them. */
+    uint32_t fields;
+    uint64_t busy_us, run_us, acc, miss, insns;
+    uint32_t edges, slow_n, gap_n;
+    struct { uint32_t ms, miss; uint16_t us, run_us; } slow[LOAD_EVENTS];
+    struct { uint32_t ms, push_us; uint16_t samples, at; } gap[LOAD_EVENTS];
+    /* Core 0 sampled by the audio's refill, 286 times a second: which
+     * step of its loop it was in (AUDIO_AT_), and but for the wait in the
+     * push, its code by 256 bytes of SRAM or 4 KB of flash. */
+    volatile bool sampling;
+    uint32_t samples, at[10], other;
+    uint16_t sram[LOAD_SRAM], flash[LOAD_FLASH];
+} load_t;
+extern load_t g_load;
+#endif
+
 #endif /* PICO_COCO3_HANDOFF_H */

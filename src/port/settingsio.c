@@ -3,12 +3,15 @@
 
 #include "settingsio.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "ff.h"
 
+#include "handoff.h"
 #include "log.h"
+#include "pico_coco3_version.h"
 
 static settingsio_state_t s_state = SETTINGSIO_NO_CARD;
 static uint32_t s_bytes;
@@ -157,3 +160,60 @@ const char *settingsio_save(const settings_t *s) {
     diagnose(text, len, &back);
     return NULL;
 }
+
+#if PICO_COCO3_LOAD
+/* The last run's load as text, for a board with no probe on it
+ * (handoff.h); core 0 parked. */
+static FRESULT put_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static FRESULT put_line(const char *fmt, ...) {
+    char l[160];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(l, sizeof l, fmt, ap);
+    va_end(ap);
+    return write_all(l, n < 0 ? 0u : (size_t)n < sizeof l ? (size_t)n : sizeof l - 1u);
+}
+#define UL(x) ((unsigned long)(x))
+
+const char *settingsio_load_report(const coco3_t *m) {
+    const load_t *d = &g_load;
+    uint32_t n = d->fields ? d->fields : 1u;
+    (void)f_mkdir(SETTINGSIO_DIR);
+    if (f_open(&s_file, SETTINGSIO_LOAD, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return "not written";
+    FRESULT fr = put_line("%s\nsecs %lu speed %lu c0 %lu c1 %lu fields %lu\n", PICO_COCO3_VERSION, UL(d->secs),
+                          UL(d->speed), UL(d->busy), UL(d->core1), UL(d->fields));
+    fr |= put_line("field %lu run %lu worst %lu over %lu gaps %lu late %lu lost %lu\n", UL(d->mean_us),
+                   UL(d->run_us / n), UL(d->worst_us), UL(d->over), UL(d->underruns), UL(d->late), UL(d->dropped));
+    fr |= put_line("a field: insns %lu edges %lu xip %lu miss %lu\n", UL(d->insns / n), UL(d->edges / n),
+                   UL(d->acc / n), UL(d->miss / n));
+    fr |= put_line("cpu %u ram %u md %02x tpc %u sdc %d ssc %d sound %d%d%d net %d beside %d side %d drive %d comp %d\n",
+                   (unsigned)m->cfg.cpu, (unsigned)m->cfg.ram_k, m->cpu.md, (unsigned)m->tpc,
+                   m->port.sdc_slot, m->port.ssc_slot, (m->pia0.a.cr >> 3) & 1, (m->pia0.b.cr >> 3) & 1,
+                   (m->pia1.b.cr >> 3) & 1, m->pcm.net_on, m->pcm.beside_on, m->pcm.side_on,
+                   (int)drivesnd_sounding(&m->pcm.drive), m->composite);
+    const board_info_t *b = &g_boot.board;
+    fr |= put_line("flash rfmt %08lx rcmd %04lx timing %08lx\n", UL(b->flash_rfmt), UL(b->flash_rcmd),
+                   UL(b->qmi_timing));
+    fr |= put_line("ssc steps %lu passes skipped %lu\n", UL(m->port.ssc.cpu.instructions), UL(m->port.ssc.skipped));
+    for (unsigned i = 0; i < 16u; i += 8u)
+        fr |= put_line("gime %02x %02x %02x %02x %02x %02x %02x %02x\n", m->gime.reg[i], m->gime.reg[i + 1u],
+                       m->gime.reg[i + 2u], m->gime.reg[i + 3u], m->gime.reg[i + 4u], m->gime.reg[i + 5u],
+                       m->gime.reg[i + 6u], m->gime.reg[i + 7u]);
+    for (unsigned i = 0; i < d->slow_n && i < LOAD_EVENTS; i++)
+        fr |= put_line("slow %lu ms: %u us, run %u, miss %lu\n", UL(d->slow[i].ms), d->slow[i].us,
+                       d->slow[i].run_us, UL(d->slow[i].miss));
+    fr |= put_line("slow in all %lu\n", UL(d->slow_n));
+    for (unsigned i = 0; i < d->gap_n && i < LOAD_EVENTS; i++)
+        fr |= put_line("gap %lu ms: %u samples, at %u, push %lu us\n", UL(d->gap[i].ms), d->gap[i].samples,
+                       d->gap[i].at, UL(d->gap[i].push_us));
+    fr |= put_line("gaps in all %lu\nsamples %lu other %lu at", UL(d->gap_n), UL(d->samples), UL(d->other));
+    for (unsigned i = 0; i < 10u; i++) fr |= put_line(" %lu", UL(d->at[i]));
+    fr |= put_line("\n");
+    for (unsigned i = 0; i < LOAD_SRAM; i++)
+        if (d->sram[i]) fr |= put_line("%08lx %u\n", 0x20000000ul + (i << 8), d->sram[i]);
+    for (unsigned i = 0; i < LOAD_FLASH; i++)
+        if (d->flash[i]) fr |= put_line("%08lx %u\n", 0x10000000ul + (i << 12), d->flash[i]);
+    FRESULT fc = f_close(&s_file);
+    return fr == FR_OK && fc == FR_OK ? "written" : "not written";
+}
+#endif

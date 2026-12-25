@@ -208,6 +208,9 @@ static void COCO3_HOT1(run_quiet)(ssc_t *s, const uint8_t *rom, uint64_t until) 
                 memcmp(r, s->idle_regs, sizeof r) == 0 &&
                 memcmp(c->rf, s->idle_rf, sizeof c->rf) == 0) {
                 uint64_t room = until - c->cycles, horizon = tms7000_timer_horizon(c);
+                /* Nothing outside moves before the timer interrupts,
+                 * whatever this run's limit. */
+                s->quiet_until = horizon != UINT64_MAX ? c->cycles + horizon : UINT64_MAX;
                 if (horizon != UINT64_MAX) room = room < horizon ? room : horizon;
                 /* Short of the limit by a margin, so what ends the cycle
                  * happens by stepping. */
@@ -318,6 +321,18 @@ void COCO3_HOT1(ssc_run)(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint6
     s->al2_now = NULL;
 }
 
+/* As far as it is left behind with its timer stopped: some 17 fields. */
+#define SSC_BEHIND_MAX 262144u
+
+void ssc_run_unless_quiet(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint64_t now) {
+    if (s->exact || now < s->cycle0) return ssc_run(s, rom, al2, now);
+    uint64_t c = (now - s->cycle0) / SSC_TICKS_PER_CYCLE;
+    if (c < s->quiet_until && c < s->cpu.cycles + SSC_BEHIND_MAX &&
+        !(s->ay.stepped | s->ay.averaged) && sp0256_settled(&s->sp))
+        return;
+    ssc_run(s, rom, al2, now);
+}
+
 void ssc_init(ssc_t *s, const uint8_t rom[TMS7000_ROM_SIZE], uint64_t now) {
     memset(s, 0, sizeof *s);
     s->cycle0 = now;
@@ -347,6 +362,7 @@ uint8_t ssc_read(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint16_t a, u
 void ssc_write(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint16_t a, uint8_t v,
                uint64_t now) {
     ssc_run(s, rom, al2, now);
+    s->quiet_until = 0;   /* what is written ends the repeat */
     if (a == SSC_RESET) {
         /* Bit 0 high holds the SP0256 in reset; its fall resets the 7040
          * and the AY (MAME's coco_ssc.cpp). */

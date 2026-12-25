@@ -4,6 +4,212 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## Pac-Man's speed: the map a slot at a time, less counting, and fewer rows sent
+
+On branch `mmu-slot-remap`, 2026-12-24. **Done on the branch: checked on
+the host, and by the owner on the PicoCalc, 2026-12-25 (below).**
+The owner found that Pac-Man (Nickolas Marentes, 1997) plays slow on the
+PicoCalc at 300 MHz, with stuttering sound. With the first step it plays
+much better and still stutters. `design.md` §6 has the steps.
+
+Core 0's work for a field, in millions of instructions, over 20 fields of
+each. The core was built for the M33 with the release's options and run in
+an emulator (Unicorn), from states saved on the host; a field is 5 million
+cycles at 300 MHz.
+
+| Workload, 1.79 MHz | v1.5 | The map | And the counting |
+|---|---:|---:|---:|
+| Pac-Man, the tune before a game | 4.82 | 2.53 | 1.78 |
+| Pac-Man, in play | 3.89-3.92 | 1.80-1.83 | 1.42-1.43 |
+| Pac-Man, a page of text, no sound | 2.64 | 2.64 | 1.95 |
+| GOTO loop | 1.68 | 1.68 | 1.32 |
+| Idle at the prompt | 1.28 | 1.28 | 1.11 |
+
+Instructions are not cycles, and the first estimate from them, that the
+first step would be enough, was wrong. M6 measured the last two at 42.5 %
+and 31.7 % of core 0, 1.24 times the first column's share, but those two
+hardly miss the XIP cache. Pac-Man, with the cache modelled at 16 KB in
+two ways, misses 4,500 to 5,500 times a field in PSRAM, some 4,500 of them
+the picture's 36,000 bytes; what a miss costs while core 1 runs from flash
+is not known here.
+
+- The picture, the sound and the RAM after those 20 fields are the same
+  in all three, by a hash, in all eight states run.
+- Pac-Man's own sound is even: over 2,400 fields of play on the host its
+  FIRQs come 60, 86 or 102 a field, as its timer has them, with none lost.
+- `test_machine` has 60,000 random writes to the bank registers, INIT0,
+  INIT1, $FF9B and TY, in 128 KB, 512 KB and 2 MB with a cartridge and
+  RESETs among them, and holds every page to the decode after each. Seven
+  bugs were planted in the first step one at a time and all were caught.
+- `test_raster` runs two machines side by side through 60,000 random steps
+  of mode writes, RESETs, frames and restored states, one keeping `fs_due`
+  and the other working it out each time, and holds a line's bytes to RAM
+  at every HOFF. Ten bugs were planted in the second step: eight were
+  caught by the host tests, and two, not dropping `fs_due` at RESET or with
+  a new frame, change nothing, as the tick kept is then never late.
+- The real ROM's trace agrees with XRoar's for 600 fields in 512 KB,
+  2,189,155 instructions, after each step; the stand-in's, for 300 in
+  2 MB, after the first and the third.
+- All 47 host tests pass on the Mac, none skipped, and the firmware
+  builds link.
+
+**The picture, the third step.** The owner's PicoCalc, with the second
+step, over 50 seconds: speed 99.9 %, core 0 at 79.3 %, core 1 at 71.8 %, a
+field 13.3 ms and at worst 23.5, 6 over a field's 16.7, 938 samples of the
+sound missing, no refill late, and **933 frames lost** of some 3,000: near a
+third of the pictures were never shown.
+
+On the host, over 2,400 fields of play, 17.6 lines a field had other bytes
+than the field before, and 75.4 rows were sent. The rest were the sound's
+FIRQ, which flips the text's blink state on every line though a graphics
+line shows none of it, and the flashing dots' palette register, which sent
+all 225 rows. The plan now hashes only what a line shows, and sends 18.3
+rows a field, with one field of the 2,400 over 100 rows where there were
+868. With it the owner's PicoCalc, over 48 seconds: speed 99.9 %, core 0 at
+80.0 %, core 1 at 18.2 % (71.8 %), a field 13.4 ms and at worst 22.9, 8
+over 16.7, and **23 frames lost** (933). **1,378 samples of the sound were
+missing** (938), so the sound still breaks up, about 38 ms in all.
+
+**What core 0's 13.4 ms are.** The owner's machine is the HD6309, 512 KB,
+the 1987 GIME and a Multi-Pak on slot 4 with the Orchestra-90, a SmartWatch,
+the Speech/Sound Cartridge and the CoCo SDC. `-DPICO_COCO3_LOAD=ON` now also
+writes `/coco/load.txt` as About opens, with core 0 sampled 286 times a
+second, the cache's misses, and each slow field and gap. The owner's two
+runs of the third step, both in play:
+
+| | MC6809, no cartridges | All of the above |
+|---|---:|---:|
+| Length, s | 81 | 93 |
+| Core 0, % | 61.9 | 80.7 |
+| A field, ms | 10.4 | 13.5 |
+| The worst, ms | 12.7 | 15.5 |
+| Samples of the sound missing | 0 | 0 |
+| XIP cache misses a field | 5,753 | 6,641 |
+
+So neither breaks the sound up in play. The gaps above were probably in
+loading or the tune, which these runs leave out; that is not shown yet. Of
+the 3.1 ms between the two, about 2.4 are the interpreter of the
+Speech/Sound Cartridge's TMS7040, by the samples. An earlier count on the
+host put the whole setup at 1.53 million instructions a field against 1.42,
+and so missed it.
+
+**The fourth step, the cartridge.** The game writes the PIA the cartridge's
+sound switch is on, and each write in the field ran the 7040 up to that
+moment. The 7040 is now left behind while it is proven to be repeating
+itself with nothing sounding, until its timer's next interrupt or a byte
+written to it (`ssc_run_unless_quiet`); the end of the field still runs it
+up. On the owner's PicoCalc, all of the above fitted, 79 s of play: core 0
+at 79.0 %, a field 13.3 ms, the 7040's interpreter some 1.5 ms of it (2.4).
+**921 samples of the sound were missing, in one burst** of five fields at 22
+to 23 ms, 12.4 s in.
+
+- `test_ssc` holds a machine left behind to one that is not, by its samples,
+  sound edges and level under 64 writes a field, and holds the time it is
+  left to the timer and to a byte written. Four bugs were planted and all
+  were caught, two only once the last of those checks was added.
+
+**The burst** is the fire button. On the host, held, it doubles a field's
+work: the game waits for its release in a loop on $FF02 and $FF00, 1,600
+times a field. That the burst was a press is inferred from its length and
+its cost.
+
+**The flash.** The same run found the flash read on one wire at 25 MHz
+(`hardware-notes.md` §3), which had been suspected. A first remedy, four
+wires if the part's QE bit was set, found it clear and did nothing.
+
+**The fifth step, the loop.**
+
+- *The loop.* Three tests that end early where nothing can change
+  (`design.md` §6). In the emulated M33 a field with the button held is 3.04
+  million instructions, from 3.56; play 1.46, from 1.50; the GOTO loop 1.32,
+  from 1.39; the picture, the sound and the RAM the same, by a hash.
+- `test_irq` runs 300 programs of random instructions on the PIAs' and the
+  GIME's registers on two machines, one of which cannot take the short way.
+  Eleven bugs were planted in it and ten were caught; the other, not noting
+  how far the GIME has been seen to, changes nothing, as a run stops at the
+  point it would matter. None had been caught before that test was written.
+  Four were planted in the CPU's check and all were caught, one only by a
+  test added for it, HALT with a masked IRQ waiting.
+- All 47 host tests pass, none skipped; the real ROM's trace agrees with
+  XRoar's for 600 fields on each CPU, and the stand-in's for 300 in 2 MB;
+  the four firmware builds link.
+
+On the owner's PicoCalc, all fitted, 140 s: core 0 at 69.2 %, a field 11.6 ms
+(another length and stretch of play than before, so not a like comparison),
+and **1,049 samples missing in two bursts**, of about seven fields and six at
+20 to 21 ms. Both have the button's cost and length. The samples showed 5 %
+of core 0's running time in `bring_up`, which the fifth step had made a
+function of its own, outside SRAM, with the GIME's catch-up in it.
+
+**The sixth step, less from flash.**
+
+- `bring_up`, `gime_catch_up` and the picture's three small functions asked
+  at every line are in SRAM. The HD6309's illegal-opcode trap, 728 bytes,
+  went to flash to make room.
+- The Speech/Sound Cartridge is left behind at a field's end too while it is
+  quiet, for some four fields at a time, its timer's period; at most 17. A
+  snapshot brings it up first, and one read in takes no promise of quiet.
+- In the emulated M33 a field with the button held misses the cache 179 times
+  in flash, from 468, and one of play 260; the instructions are much as they
+  were, and the picture, the sound and the RAM the same, by a hash.
+- `test_ssc` holds the cartridge left behind to stepping, by its state, its
+  speech and a tone the AY goes on with, and saves and loads it left behind.
+  Eight bugs were planted and all were caught, two only once the tests for
+  them were added.
+- All 47 host tests pass, none skipped, the three traces above agree again,
+  and the four firmware builds link.
+
+On the owner's PicoCalc, all fitted, 200 s: core 0 at 61.6 %, a field 10.3 ms.
+The first press lost nothing and the second 69 samples; the button held for
+some seconds, on purpose, ran at 17.0 to 17.7 ms a field and lost 14,798. The
+owner heard no stutter in play.
+
+**The seventh step, the button held.** The
+CPU no longer leaves its instructions for a line that is masked (`attn` holds
+each line at its mask's bit), and a write to PIA0's data that moves no pin
+does not work out the keyboard's interrupt, nor the sound. The field with the
+button held is 2.60 million instructions in the emulated M33, from 3.03, the
+picture, sound and RAM the same, by a hash. Over 1,500 random programs, 600,000
+steps, the core before and after gave the same samples and registers. Seven
+bugs were planted: four were caught by the tests as they were, two by tests
+added for them, and the other only wastes time. All 47 host tests pass, none
+skipped, the three traces agree, and the four firmware builds link.
+
+On the owner's PicoCalc, all fitted, 150 s: speed 100.0 %, core 0 at 56.0 %,
+core 1 at 13.0 %, a field 9.4 ms and at worst 19.1, 7 over 16.7, 62 frames
+lost, and **no sample of the sound missing**. The owner: the best version, and
+it "feels like it is running and sounds at full speed". The owner held
+the button down in this run, so the held button no longer loses sound; how
+long a field of it takes on the board was not picked out.
+
+**The opening tune** sounds scratchy to the owner. The game has it so: 6,056
+samples a second of 32 levels, set on the DAC without a filter. On the host
+the emulator's samples follow the values written to 33 dB, and the bands of
+the spectrum agree to 0.1 dB, so nothing measurable is added there.
+
+**The flash's change, tried and taken out.** The boot tried `EBh`, `BBh` and
+`0Bh` at 75 MHz and kept the first that read 2,048 words of the program right
+at three RX delays. On the owner's PicoCalc, 2026-12-25, that build started to
+a black screen with no menu. The cause is not known. The check read the flash
+alone, before the PSRAM on the same wires was used, and with QE clear the
+flash's fourth wire is its HOLD, which nothing drives in a read on one or two
+wires; that is a guess. The flash is left as it is found, slow, until a board
+with a probe can show what happens.
+
+The third step's own checks:
+
+- `test_panel` changes 60,000 random lines one way each, on both monitors,
+  and any row that then draws otherwise must be sent. It also holds the
+  plan to sending nothing for the blink state on a graphics line. Seven
+  bugs were planted in the hash and all were caught. One of two in the new
+  drawing of 16-colour lines was caught, by the picture oracle; the other
+  took out a check of the line's length that no mode of the GIME fails.
+- All 47 host tests pass, none skipped, both traces above agree again, and the four firmware builds link.
+
+`-DPICO_COCO3_LOAD=ON`, off in the build that ships, puts on About the
+speed, both cores' load, the longest field and the sound's gaps since the
+menu was last left, for a board with no probe on it.
+
 ## v1.5: SDCX, and the CoCo SDC's mounts sooner
 
 On `main` at 0727e6f, 2026-12-24. **Done: released as v1.5, and the owner

@@ -122,6 +122,9 @@ typedef struct coco3_s {
     uint32_t field_lines;
     uint64_t field_start;      /* the tick FS last fell                  */
     uint32_t fields;
+    uint64_t fs_due;           /* with a frame, the first tick the field or
+                                * the picture steps at, or 0 to work it
+                                * out; not state                         */
 
     /* A write that moves the line's timing points keeps them, for the line
      * it falls in, as that line began (the vertical-border point) and as

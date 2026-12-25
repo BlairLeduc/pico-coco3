@@ -20,6 +20,8 @@ typedef struct {
     uint32_t    clk_sys_hz;
     uint32_t    clk_peri_hz;
     uint32_t    qmi_timing;     /* flash XIP's, as the clock left it     */
+    uint32_t    flash_rfmt, flash_rcmd; /* its read format and command, as found:
+                                 * 03h on one wire is slow (hardware-notes.md §3) */
     unsigned    vreg_mv;        /* the core rail, as set                 */
 } board_info_t;
 

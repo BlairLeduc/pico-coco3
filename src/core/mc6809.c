@@ -312,8 +312,8 @@ void COCO3_HOT1(mc6809_lines_late)(mc6809_t *c) {
 }
 
 void COCO3_HOT1(mc6809_attn)(mc6809_t *c) {
-    c->attn = (uint8_t)((c->irq | c->firq) != 0 || c->nmi_pending ||
-                        c->halt || c->wait != MC6809_RUNNING || c->stale);
+    c->attn = (uint8_t)((c->irq ? CC_I : 0u) | (c->firq ? CC_F : 0u) |
+                        ((c->nmi_pending || c->halt || c->wait != MC6809_RUNNING || c->stale) ? 1u : 0u));
 }
 
 void COCO3_HOT1(mc6809_set_irq)(mc6809_t *c, uint8_t source, bool asserted) {
@@ -1126,7 +1126,8 @@ INLINE void trap(coco3_t *m, mc6809_t *c) {
     c->pc = rd16(m, HD6309_VEC_TRAP);
 }
 
-static void COCO3_HOT2(illegal)(coco3_t *m, mc6809_t *c, uint16_t pc0, uint16_t op) {
+/* In flash: a program that runs is not expected to come here often. */
+static void __attribute__((noinline)) illegal(coco3_t *m, mc6809_t *c, uint16_t pc0, uint16_t op) {
     undocumented(c, pc0, op);
     c->md |= HD6309_MD_IL;
     trap(m, c);
@@ -1888,7 +1889,9 @@ static uint32_t COCO3_HOT2(page3)(coco3_t *m, mc6809_t *c, uint16_t pc0, uint8_t
 INLINE uint32_t step(coco3_t *m, uint32_t remaining) {
     mc6809_t *c = &m->cpu;
 
-    if (__builtin_expect(c->attn, 0)) {
+    /* A masked line held, as by a loop polling with interrupts off, is
+     * nothing to attend to (mc6809_attn). */
+    if (__builtin_expect(c->attn & ~(c->cc & (CC_I | CC_F)), 0)) {
         uint32_t n = attention(m, remaining);
         if (n) return n;
     }

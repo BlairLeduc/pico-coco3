@@ -123,6 +123,8 @@ typedef struct {
     uint64_t  idle_cycles, idle_insns, idle_period;
     uint8_t   idle_rf[256];
     uint8_t   idle_regs[12];
+    uint64_t  quiet_until;    /* until this cycle the repeat holds and the
+                               * outside sees nothing (ssc_run_unless_quiet) */
     uint32_t  skipped;        /* passes skipped, since power-on            */
     bool      exact;          /* tests: step every pass and every sample   */
     bool      attached;       /* in a machine's port, which hears it: set
@@ -141,6 +143,13 @@ void    ssc_write(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint16_t a, 
 
 /* Run the cartridge to tick `now`. */
 void ssc_run(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint64_t now);
+
+/* The same before the machine moves the sound bus by itself, unless the
+ * cartridge is standing by and nothing it does until `now` can be seen:
+ * then it stays behind, for the next ssc_run to skip through at once. A
+ * run at every such write is too short to skip in (ssc.c), and one at
+ * every field's end proves the repeat again each time. */
+void ssc_run_unless_quiet(ssc_t *s, const uint8_t *rom, const uint8_t *al2, uint64_t now);
 
 /* The mix: the AY's level (to AY_LEVEL_MAX) and an SP0256 sample
  * (-8192 to 8191) as the cartridge's level, 1 to SSC_LEVEL_MAX. */

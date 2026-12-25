@@ -91,37 +91,55 @@ int32_t COCO3_HOT1(coco3_ram_index)(const coco3_t *m, uint16_t a) {
     return (int32_t)(p - m->ram);
 }
 
-/* Every page below $FF00 from the GIME's decode: RAM reads and writes
- * fast, the internal ROM reads fast at A & $7FFF (XRoar's rombank_d8 on
- * the CPU's address, whatever the bank), the cartridge's ROM reads fast
- * from the pool (cart_page), and an empty port and a write to ROM take
- * the slow path. $FFxx is always slow. */
-static void map(coco3_t *m) {
-    for (unsigned p = 0; p < COCO3_IO_PAGE; p++) {
-        page_t *pg = &m->page[p];
-        uint16_t a = (uint16_t)(p << 8);
-        unsigned bank;
-        switch (gime_select(&m->gime, a, &bank)) {
-        case GIME_SEL_RAM: {
-            uint8_t *r = m->block[bank | ext_bits(m, a)] + (a & (COCO3_BANK_SIZE - 1u));
-            pg->read = r;
-            pg->write = r;
-            break;
-        }
-        case GIME_SEL_ROM:
-            pg->read = m->rom_present ? &m->rom[a & (COCO3_ROM_SIZE - 1u)] : NULL;
-            pg->write = NULL;
-            break;
-        case GIME_SEL_CART:
-            pg->read = cart_page(m, a);
-            pg->write = NULL;
-            break;
-        default:
-            pg->read = NULL;
-            pg->write = NULL;
-            break;
-        }
+/* A page below $FF00 from the GIME's decode: RAM reads and writes fast,
+ * the internal ROM reads fast at A & $7FFF (XRoar's rombank_d8 on the
+ * CPU's address, whatever the bank), the cartridge's ROM reads fast from
+ * the pool (cart_page), and an empty port and a write to ROM take the
+ * slow path. */
+static inline void map_page(coco3_t *m, unsigned p) {
+    page_t *pg = &m->page[p];
+    uint16_t a = (uint16_t)(p << 8);
+    unsigned bank;
+    pg->read = NULL;
+    pg->write = NULL;
+    switch (gime_select(&m->gime, a, &bank)) {
+    case GIME_SEL_RAM:
+        pg->read = pg->write = m->block[bank | ext_bits(m, a)] + (a & (COCO3_BANK_SIZE - 1u));
+        break;
+    case GIME_SEL_ROM:
+        if (m->rom_present) pg->read = &m->rom[a & (COCO3_ROM_SIZE - 1u)];
+        break;
+    case GIME_SEL_CART:
+        pg->read = cart_page(m, a);
+        break;
+    default:
+        break;
     }
+}
+
+/* The 8 KB of the CPU's map a bank register moves, in either task: slot
+ * 0-7. All of it is one bank, decoded once, but for $FE00, which MC3 may
+ * hold apart, and $FF00, which stays slow. A game whose sound pages its
+ * samples in and out by a FIRQ writes a bank register some 200 times a
+ * field, so this is SRAM's, and only the slot's (design.md §6). */
+static void COCO3_HOT1(map_slot)(coco3_t *m, unsigned slot) {
+    unsigned p = slot * COCO3_SLOT_PAGES, end = p + COCO3_SLOT_PAGES, bank;
+    uint16_t a = (uint16_t)(p << 8);
+    if (slot == 7u) {
+        end = 0xFEu;
+        map_page(m, 0xFEu);
+    }
+    if (gime_select(&m->gime, a, &bank) == GIME_SEL_RAM) {
+        uint8_t *r = m->block[bank | ext_bits(m, a)];
+        for (; p < end; p++, r += COCO3_PAGE_SIZE) m->page[p].read = m->page[p].write = r;
+    } else {
+        for (; p < end; p++) map_page(m, p);
+    }
+}
+
+/* The whole map; $FFxx is always slow. */
+static void map(coco3_t *m) {
+    for (unsigned s = 0; s < 8u; s++) map_slot(m, s);
     m->page[COCO3_IO_PAGE].read = NULL;
     m->page[COCO3_IO_PAGE].write = NULL;
 }
@@ -160,11 +178,19 @@ static void retime(coco3_t *m) {
 
 /* PIA0's two outputs and the GIME's IRQ on IRQ, PIA1's and the GIME's
  * FIRQ on FIRQ (XRoar's cpu_cycle). */
-static void update_irq(coco3_t *m) {
-    mc6809_set_irq(&m->cpu, COCO3_IRQ_PIA0, mc6821_irq(&m->pia0.a) || mc6821_irq(&m->pia0.b));
-    mc6809_set_irq(&m->cpu, COCO3_IRQ_GIME, gime_irq_out(&m->gime));
-    mc6809_set_firq(&m->cpu, COCO3_FIRQ_PIA1, mc6821_irq(&m->pia1.a) || mc6821_irq(&m->pia1.b));
-    mc6809_set_firq(&m->cpu, COCO3_FIRQ_GIME, gime_firq_out(&m->gime));
+static void COCO3_HOT1(update_irq)(coco3_t *m) {
+    bool pia0 = mc6821_irq(&m->pia0.a) || mc6821_irq(&m->pia0.b);
+    bool pia1 = mc6821_irq(&m->pia1.a) || mc6821_irq(&m->pia1.b);
+    bool girq = gime_irq_out(&m->gime), gfirq = gime_firq_out(&m->gime);
+    /* Most calls move nothing: a program polling a PIA makes thousands a
+     * field, and the CPU's attention stands while its lines do. */
+    unsigned irq = (pia0 ? COCO3_IRQ_PIA0 : 0u) | (girq ? COCO3_IRQ_GIME : 0u);
+    unsigned firq = (pia1 ? COCO3_FIRQ_PIA1 : 0u) | (gfirq ? COCO3_FIRQ_GIME : 0u);
+    if (irq == m->cpu.irq && firq == m->cpu.firq) return;
+    mc6809_set_irq(&m->cpu, COCO3_IRQ_PIA0, pia0);
+    mc6809_set_irq(&m->cpu, COCO3_IRQ_GIME, girq);
+    mc6809_set_firq(&m->cpu, COCO3_FIRQ_PIA1, pia1);
+    mc6809_set_firq(&m->cpu, COCO3_FIRQ_GIME, gfirq);
 }
 
 /* The PIAs' outputs rise tRS3 after an enabled edge: 1 us, 14 ticks as
@@ -200,7 +226,7 @@ static void c1_edge(coco3_t *m, unsigned i, bool level, uint64_t t) {
  * so EI0 is asserted where the enables have it, and latched again as
  * soon as a read of $FF92 or $FF93 clears it (design.md §7). The GIME's
  * `il` keeps the line's level for a write that enables EI0. */
-static void cart_q(coco3_t *m, uint64_t t) {
+static void COCO3_HOT1(cart_q)(coco3_t *m, uint64_t t) {
     bool q = cart_on_q(&m->port);
     bool line = q || m->port.cart_low;   /* or a 6551's (coco3_cart_line) */
     m->gime.il = (uint8_t)((m->gime.il & ~GIME_INT_EI0) | (line ? GIME_INT_EI0 : 0u));
@@ -219,7 +245,7 @@ static uint64_t next_due(coco3_t *m) {
     return d;
 }
 
-static void raise_due(coco3_t *m, uint64_t t) {
+static void COCO3_HOT1(raise_due)(coco3_t *m, uint64_t t) {
     if (t < next_due(m)) return;
     for (unsigned i = 0; i < COCO3_PIA_PORTS; i++)
         if (m->irq_due[i] && m->irq_due[i] <= t) {
@@ -490,7 +516,7 @@ static bool field_tall(const coco3_t *m) { return m->field_lines > COCO3_FIELD_L
  * line caught last, what it now is. `flash` is a palette register to keep
  * though it did not move, since the 1986 part shows the write itself
  * (design.md §7), or VIDEO_REGS for none. */
-static void vid_log(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS], unsigned flash) {
+static void COCO3_HOT1(vid_log)(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS], unsigned flash) {
     video_frame_t *f = m->frame;
     if (w < m->lines_start) return;
     uint8_t now[VIDEO_REGS];
@@ -614,8 +640,17 @@ static void vid_hb(coco3_t *m) {
             uint32_t b = m->vid_b, i = (m->ext.vbase | (b & (COCO3_RAM_GIME - 1u))) & m->ram_mask;
             if (!(b & 1u) && (i & (COCO3_BANK_SIZE - 1u)) + 0x100u <= COCO3_BANK_SIZE) {
                 const uint8_t *p = m->block[i >> 13] + (i & (COCO3_BANK_SIZE - 1u));
-                for (unsigned k = 0; k < n; k += 2u) {
-                    unsigned o = (m->vid_xoff + k) & 0xFEu;
+                unsigned x = m->vid_xoff & 0xFEu;
+                /* A word at a time where the line does not wrap: the
+                 * picture is the most of what core 0 reads from PSRAM. */
+                if (x + n <= 0x100u && !(n & 3u)) {
+                    for (unsigned k = 0; k < n; k += 4u) {
+                        uint32_t w;
+                        memcpy(&w, p + x + k, 4);
+                        memcpy(l->data + k, &w, 4);
+                    }
+                } else for (unsigned k = 0; k < n; k += 2u) {
+                    unsigned o = (x + k) & 0xFEu;
                     l->data[k] = p[o];
                     l->data[k + 1u] = p[o + 1u];
                 }
@@ -686,7 +721,10 @@ static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
     return n;
 }
 
+/* With a frame, every line steps, so nothing here moves before the next
+ * line's points: fs_due is the first of them, until a write moves them. */
 static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
+    if (t < m->fs_due) return;
     for (;;) {
         uint32_t n = v_line(m);
         uint64_t l = line_at(m, n);
@@ -695,7 +733,10 @@ static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
             vid_hb(m);
             continue;
         }
-        if (e > t) break;
+        if (e > t) {
+            m->fs_due = !m->frame ? 0u : m->vid_hb_due && m->vid_hb_due < e ? m->vid_hb_due : e;
+            break;
+        }
         uint32_t i = v_step(m, n, e);
         if (m->frame) {
             m->vid_hb_due = l + hb_of(m, l);
@@ -774,7 +815,7 @@ static void il1_update(coco3_t *m, uint64_t t) {
 }
 
 /* Every GIME interrupt up to `t`. */
-static void COCO3_HOT1(gime_catch_up)(coco3_t *m, uint64_t t) {
+static void __attribute__((noinline)) COCO3_HOT1(gime_catch_up)(coco3_t *m, uint64_t t) {
     if (t <= m->gime_seen) return;
     gime_t *g = &m->gime;
     unsigned v = 0;
@@ -815,7 +856,21 @@ static uint64_t gime_next(const coco3_t *m) {
     return d;
 }
 
-static void bring_up(coco3_t *m, uint64_t t) {
+/* Whether nothing falls by `t`, by the first test each of bring_up's four
+ * makes: they would only note that they had been asked. A program polling
+ * a PIA asks thousands of times a field, and nearly always it is so. */
+static inline bool nothing_due(const coco3_t *m, uint64_t t) {
+    return t < m->hs_change && t < m->fs_due && t < m->due_first && t < m->tmr_due &&
+           (!m->vbord_due || t < m->vbord_due) && (!m->il1_due || t < m->il1_due) &&
+           !((m->gime.reg[2] | m->gime.reg[3]) & GIME_INT_HBORD);
+}
+
+static inline void seen_to(coco3_t *m, uint64_t t) {
+    if (t > m->hs_seen) m->hs_seen = t;
+    if (t > m->gime_seen) m->gime_seen = t;
+}
+
+static void __attribute__((noinline)) COCO3_HOT1(bring_up)(coco3_t *m, uint64_t t) {
     hs_catch_up(m, t);
     fs_catch_up(m, t);
     raise_due(m, t);
@@ -834,6 +889,14 @@ static uint64_t access_tick(const coco3_t *m) {
  * as they stood at that cycle's start (mc6809.h). */
 static void COCO3_HOT1(before_io)(coco3_t *m) {
     uint64_t t = access_tick(m);
+    if (nothing_due(m, t)) {   /* nor a cycle sooner */
+        if (m->cpu.io_at & MC6809_IO_LAST) {
+            update_irq(m);
+            mc6809_lines_late(&m->cpu);
+        }
+        seen_to(m, t);
+        return;
+    }
     if (m->cpu.io_at & MC6809_IO_LAST) {
         bring_up(m, t - m->tpc);
         update_irq(m);
@@ -874,11 +937,15 @@ static bool cb2_level(const mc6821_port_t *b) {
     return (b->cr & MC6821_CR_C2_OUT) ? mc6821_c2_out(b) : false;
 }
 
-static uint8_t pia0a_pins(coco3_t *m) {
+static uint8_t COCO3_HOT1(pia0a_pins)(coco3_t *m) {
     uint8_t cols_low = (uint8_t)~mc6821_out(&m->pia0.b);
     uint8_t rows = 0x7Fu;
-    for (unsigned c = 0; c < COCO3_KEY_COLS; c++)
-        if (cols_low & (1u << c)) rows &= (uint8_t)~m->keys[c];
+    uint32_t down[2];   /* mostly no key is, and a game asks thousands of times */
+    _Static_assert(sizeof down == sizeof m->keys, "a byte a column");
+    memcpy(down, m->keys, sizeof down);
+    if (down[0] | down[1])
+        for (unsigned c = 0; c < COCO3_KEY_COLS; c++)
+            if (cols_low & (1u << c)) rows &= (uint8_t)~m->keys[c];
     rows &= (uint8_t)~(m->joy_buttons & 3u);
     unsigned stick = cb2_level(&m->pia0.b), axis = ca2_level(&m->pia0.a);
     unsigned dac = (((unsigned)mc6821_out(&m->pia1.a) & 0xFCu) | 2u) << 8;
@@ -914,7 +981,7 @@ static const uint16_t sbs_offset[2] = { 0u, 390u };
  * with nothing driving it, it holds what it had. Each source's input in
  * 126ths: the DAC's six bits doubled, the idle tape at its middle, the
  * Speech/Sound Cartridge's level where one is fitted, else nothing. */
-static uint32_t sound_level_now(const coco3_t *m) {
+static uint32_t COCO3_HOT1(sound_level_now)(const coco3_t *m) {
     const mc6821_port_t *pb = &m->pia1.b;
     bool sbs = (pb->ddr & 0x02u) != 0;
     bool sbs_high = (pb->out & 0x02u) != 0;
@@ -993,6 +1060,7 @@ void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
     /* What is waiting and the DC blocker stay as they are, so the change
      * makes no step. */
     pcm_set_rate(&m->pcm, now, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, rate_num, rate_den);
+    cart_ssc_run(m, coco3_ticks(m));
     if (cart_ssc_live(&m->port))
         ay8912_set_average(&m->port.ssc.ay, m->pcm.num, m->pcm.den * SSC_TICKS_PER_AY);
 }
@@ -1041,7 +1109,7 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
             if (reg == 2u) m->pia0.b.in = pia0b_pins(m);
             v = mc6821_read(&m->pia0, reg);
         } else {
-            if (reg == 2u && cart_heard(m)) cart_ssc_run(m, access_tick(m));   /* PB1 */
+            if (reg == 2u && cart_heard(m)) cart_ssc_before(m, access_tick(m));   /* PB1 */
             if (reg == 2u) m->pia1.b.in = pia1b_pins(m);
             m->pia1.a.in = 0xFEu;   /* PA0, the cassette's comparator: no tape */
             v = mc6821_read(&m->pia1, reg);
@@ -1080,7 +1148,10 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
          * Orchestra-90's menu, which leaves the multiplexer on the
          * cartridge, strobes on every pass (CoCo §12.9). */
         if (cart_ssc_live(&m->port) && ((reg & 1u) || ((off & 0x20u) && cart_heard(m))))
-            cart_ssc_run(m, access_tick(m));
+            cart_ssc_before(m, access_tick(m));
+        unsigned pins0 = 0;
+        bool data0 = !(off & 0x21u);
+        if (data0) pins0 = (unsigned)mc6821_out(&m->pia0.a) << 8 | mc6821_out(&m->pia0.b);
         mc6821_write((off & 0x20u) ? &m->pia1 : &m->pia0, reg, v);
         if (off & 0x20u) {
             uint8_t was[VIDEO_REGS];
@@ -1090,10 +1161,11 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
                 if (m->frame) vid_log(m, access_tick(m) - m->tpc, was, VIDEO_REGS);
             }
             if (reg == 3u) cart_q(m, access_tick(m) + m->tpc);
-        } else {
-            il1_update(m, access_tick(m));
+        } else if (!data0 ||
+                   pins0 != ((unsigned)mc6821_out(&m->pia0.a) << 8 | mc6821_out(&m->pia0.b))) {
+            il1_update(m, access_tick(m));   /* the keys and buttons call it themselves */
         }
-        update_sound(m);
+        if (!data0) update_sound(m);   /* PIA0's data is not on the sound bus */
         update_irq(m);
         if (reg & 1u) mc6809_stop(&m->cpu);   /* C1's enable moves the slice's end */
         return;
@@ -1102,6 +1174,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         uint64_t w = before_gime(m);
         bool fast = gime_fast(&m->gime);
         if (off == 0x90u || off == 0x98u || off == 0x99u) keep_points(m, w);
+        if (off < 0xA0u) m->fs_due = 0;   /* the mode moves the points */
         bool ext = ext_write(m, off, v);
         /* The registers that draw the picture, which a write can move
          * within a line (video.h). */
@@ -1122,7 +1195,10 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
             if (w - l0 < hb - (hb >= 800u ? 640u : 512u))
                 m->vid_xoff = (uint16_t)((v & 0x7Fu) << 1);
         }
-        if ((r & GIME_W_MAP) || ext) map(m);
+        if ((r & GIME_W_MAP) || ext) {
+            if (off >= 0xA0u && off < 0xB0u) map_slot(m, off & 7u);
+            else map(m);
+        }
         if (r & GIME_W_TIMER) timer_start(m, w, gime_timer_reload(&m->gime));
         if (r & GIME_W_BORDER) m->v_no_border = false;
         if (r & GIME_W_IRQ) update_irq(m);
@@ -1306,6 +1382,7 @@ static void reset_lines(coco3_t *m) {
     uint64_t t = coco3_ticks(m);
     m->line0 = t + COCO3_RESET_PHASE;
     m->lines_start = m->line0 + COCO3_LINE_TICKS;
+    m->fs_due = 0;
     m->v_next = 1;
     m->v_base = 0;
     m->v_sync = true;
@@ -1400,9 +1477,13 @@ uint32_t COCO3_HOT2(coco3_run)(coco3_t *m, uint32_t ticks) {
             uint64_t e = hs_next_edge(m, now);
             if (e < stop) stop = e;
         }
-        uint64_t fs = v_tick(m);
-        if (fs < stop) stop = fs;
-        if (m->vid_hb_due && m->vid_hb_due < stop) stop = m->vid_hb_due;
+        if (m->fs_due) {
+            if (m->fs_due < stop) stop = m->fs_due;
+        } else {
+            uint64_t fs = v_tick(m);
+            if (fs < stop) stop = fs;
+            if (m->vid_hb_due && m->vid_hb_due < stop) stop = m->vid_hb_due;
+        }
         uint64_t due = next_due(m);
         if (due != UINT64_MAX && due + m->tpc < stop) stop = due + m->tpc;
         due = gime_next(m);
@@ -1440,9 +1521,9 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
         (void)coco3_run(m, e > now ? (uint32_t)(e - now) : 1u);
     }
     /* The Speech/Sound Cartridge up to here, once a field unless the bus
-     * hears it sooner (ssc.h); then the field's samples, for the port to
+     * hears it sooner (ssc.h), or left behind while it is quiet; then the field's samples, for the port to
      * drain (design.md §6 M8). */
-    if (cart_ssc_live(&m->port)) cart_ssc_run(m, coco3_ticks(m));
+    if (cart_ssc_live(&m->port)) cart_ssc_before(m, coco3_ticks(m));
     if (m->port.sdc_slot >= 0) sdc_poll(m);
     pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
     return (uint32_t)(coco3_ticks(m) - start);
@@ -1455,6 +1536,7 @@ void coco3_set_frame(coco3_t *m, video_frame_t *f) {
         fs_catch_up(m, coco3_ticks(m));
     }
     m->frame = f;
+    m->fs_due = 0;
     m->vid_log_n = 0;
     m->vid_log0 = 0;
     m->vid_last_ok = false;
@@ -1521,6 +1603,7 @@ void coco3_restored(coco3_t *m) {
     size_ram(m, m->cfg.ram_k);
     map(m);
     m->hs_change = 0;
+    m->fs_due = 0;
     m->due_first = 0;
     m->cpu.io_at = 0;
     m->cpu.run_limit = 0;
@@ -1550,6 +1633,7 @@ void coco3_copy(coco3_t *dst, const coco3_t *src) {
     video_frame_t *frame = dst->frame;
     memcpy(dst, src, sizeof *dst);
     dst->ram = ram;
+    dst->fs_due = 0;
     dst->frame = frame;   /* the frame, like the RAM, is the caller's */
     memcpy(dst->ram, src->ram, (size_t)src->ram_mask + 1u);
     size_ram(dst, src->cfg.ram_k);

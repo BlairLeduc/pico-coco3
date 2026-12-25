@@ -921,6 +921,9 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
      * hand: neither is state (rsdos.h). */
     if (coco3_disk_busy(m)) return SNAP_BUSY;
 
+    /* The Speech/Sound Cartridge may have been left behind (ssc.h), which
+     * changes nothing but where its clocks stand. */
+    cart_ssc_run((coco3_t *)m, coco3_ticks(m));
     st_from(m, &s_state);
     memset(s_st, 0, sizeof s_st);
     walk_t w = { s_st, 0, true , SNAP_STATE_LEN };
@@ -1138,6 +1141,7 @@ snap_status_t snapshot_load(coco3_t *m, snap_read_fn read, void *ctx) {
         walk_t w = { s_ssc, 1, false, SNAP_SSC_LEN };
         ssc_walk(&w, &p->ssc);
         p->ssc.attached = true;
+        p->ssc.quiet_until = 0;
     }
     if (s_acia[0]) {
         walk_t w = { s_acia, 1, false, SNAP_RS232_LEN };

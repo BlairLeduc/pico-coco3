@@ -306,7 +306,8 @@ top 64 KB, banks $38-$3F; the ROM in banks $3C-$3F as MC1 and MC0 choose,
 read at the CPU's address & $7FFF whatever the bank; and with MC3 the
 page at $FE00 always RAM from bank $3F (XRoar raises RAS there whatever
 the ROM bits). `src/core/coco3.c` is the machine: pico-coco's page table
-rebuilt from the decode on any write that moves it, so a mapped access
+rebuilt from the decode on any write that moves it (only the 8 KB a bank
+register moves, since 2026-12-24), so a mapped access
 costs what it did; RAM is the caller's buffer, 128 KB (the bank's low
 four bits, every bank mirrored) or 512 KB, so the board can put it in
 PSRAM (§4); the PIAs at $FF00 and $FF20, with $FF10 and $FF30 unanswered;
@@ -867,6 +868,49 @@ once (`dskio_sdc_need`).
 
 The disks of an RS-DOS controller, which the menu and the boot put in, are
 read whole as before.
+
+**A bank register's write remaps its own 8 KB** (2026-12-24; record in
+`docs/milestones.md`). Until then any write that moved the map rebuilt all
+255 pages of it, from flash. Pac-Man (Nickolas Marentes, 1997) plays its
+sampled sound from a timer FIRQ, 60 to 100 a field, and each pages the
+samples in at $FFA2 and out again, so the map alone took over half of core
+0's time and the game ran slow with its sound broken. `map_slot`
+(`coco3.c`) decodes the one bank and fills its 32 pages, in SRAM; the
+register of either task remaps its slot, as the memory extension keeps
+the task apart from the GIME (M11). INIT0, INIT1 and TY still rebuild it
+all.
+
+Then the counting around it. Pac-Man polls $FF03, and each read had the
+field's lines worked out twice and the CPU's four interrupt lines set
+again. With a frame the field steps at every line, so `fs_due` keeps the
+first tick anything happens at, dropped by any write to $FF90-$FF9F,
+RESET, a frame given, a copy or a restored state; `update_irq` stops where
+no line has moved; and a line of the picture that does not wrap is read a
+word at a time.
+
+Then the picture. The plan of rows to send (`panel.c`) hashed all a line
+carries, and Pac-Man changes two things that do not show: its sound's FIRQ
+flips the blink state, which only text with attributes has, and its dots
+flash by one palette register, which most lines do not use. The hash now
+takes the blink state only where text can blink, and of the palette only
+the registers a line shows, by its bytes in 16 colours. A 16-colour line
+320 or 256 wide with no writes in it is drawn straight from its bytes.
+
+Then the Speech/Sound Cartridge, some 2.4 ms of a field on the owner's
+PicoCalc: its 7040 was run up to each write to the PIAs. While it is proven
+to be repeating itself with nothing sounding, it is left until its timer's
+next interrupt or a byte written to it, past the end of a field if need be.
+
+Then waiting for the button. While fire is held to start a game, Pac-Man
+loops on $FF02 and $FF00, 4,800 accesses a field, and the five fields it
+took ran at 22 ms each. An access now asks once whether anything is due
+(`nothing_due`) before it brings the parts up; a masked interrupt held
+leaves the CPU's check at once; and the keyboard is not scanned with no key
+down.
+
+The owner's PicoCalc reads its flash on one wire at 25 MHz (HW §3), so that a
+miss costs 3.8 us. A build whose boot chose a faster read did not start on it,
+and the flash is left as it is found (`docs/milestones.md`).
 
 ## 7. Unverified facts
 
