@@ -141,7 +141,8 @@ int main(void) {
         static const uint8_t alts[] = {
             PICOCALC_KEY_INSERT, PICOCALC_KEY_BREAK, PICOCALC_KEY_HOME,
             PICOCALC_KEY_END, PICOCALC_KEY_PAGE_UP, PICOCALC_KEY_PAGE_DOWN,
-            PICOCALC_KEY_F6 + 2u, PICOCALC_KEY_F6 + 3u, PICOCALC_KEY_F10,
+            PICOCALC_KEY_F6, PICOCALC_KEY_F6 + 1u, PICOCALC_KEY_F6 + 2u, PICOCALC_KEY_F6 + 3u,
+            PICOCALC_KEY_F10,
         };
         for (unsigned i = 0; i < sizeof alts; i++)
             CHECK(entry_for(alts[i], false) != NULL, "Shift alternate 0x%02X has no entry",
@@ -703,18 +704,72 @@ int main(void) {
         CHECK(k.menu_request && k.menu_page == KM_PAGE_VIEW && matrix_empty(),
               "Alt+V asks for the next view");
 
-        /* F1 and F2 are the CoCo 3's (6,5) and (6,6), with or without Alt
-         * held (design.md §6 M5); F3-F5 open Disks, Setup and Machine; F8,
-         * Shift+F3, Snapshots; F9, Shift+F4, is a screenshot; F10 is About
-         * (docs/menus.md). F6 and F7 ask for nothing. */
+        /* F1 and F2 are the CoCo 3's (6,5) and (6,6), and go to it with
+         * its ALT, CTRL and SHIFT (F6 and F7 are Shift+F1 and Shift+F2);
+         * F3-F5 open Disks, Setup and Machine, and with Alt do nothing;
+         * F8, Shift+F3, Snapshots; F9, Shift+F4, is a screenshot; F10 is
+         * About (docs/menus.md). */
         for (unsigned alt = 0; alt < 2; alt++) {
             for (unsigned f = 0; f < 2; f++) {
                 fresh();
                 if (alt) press(PICOCALC_KEY_ALT);
                 press((uint8_t)(PICOCALC_KEY_F1 + f));
                 fields(1);
-                CHECK(!k.menu_request && cell_down(6, (uint8_t)(5u + f)) && cells_down() == 1,
-                      "%sF%u is the CoCo 3's F%u alone", alt ? "Alt+" : "", f + 1, f + 1);
+                /* ALT first, then the key a field behind it. */
+                if (alt) {
+                    CHECK(cell_down(CK_ROW_ALT, CK_COL_ALT) && cells_down() == 1, "ALT leads F%u", f + 1);
+                    fields(1);
+                }
+                CHECK(!k.menu_request && cell_down(6, (uint8_t)(5u + f)) && !shift() &&
+                          cell_down(CK_ROW_ALT, CK_COL_ALT) == !!alt && cells_down() == 1 + alt,
+                      "%sF%u is the CoCo 3's", alt ? "Alt+" : "", f + 1);
+                /* Alt let go first, and the key still closes both. */
+                if (alt) release(PICOCALC_KEY_ALT);
+                release((uint8_t)(PICOCALC_KEY_F1 + f));
+                fields(COCO3_KEY_MIN_FIELDS + 3);
+                CHECK(matrix_empty() && k.n == 0, "%sF%u let go", alt ? "Alt+" : "", f + 1);
+
+                fresh();
+                if (alt) press(PICOCALC_KEY_ALT);
+                press(PICOCALC_KEY_SHIFT_L);
+                press((uint8_t)(PICOCALC_KEY_F6 + f));
+                fields(3);
+                CHECK(!k.menu_request && cell_down(6, (uint8_t)(5u + f)) && shift() &&
+                          cell_down(CK_ROW_ALT, CK_COL_ALT) == !!alt && cells_down() == 1 + alt,
+                      "%sShift+F%u is the CoCo 3's", alt ? "Alt+" : "", f + 1);
+            }
+        }
+        /* Esc is BREAK (6,2) under every mix of Shift, Ctrl and Alt, on
+         * stock firmware, where Shift makes it Break, and on PKB2; let go
+         * modifiers first, when stock's release is Esc again. */
+        for (unsigned native = 0; native < 2; native++) {
+            for (unsigned mix = 0; mix < 8u; mix++) {
+                static const uint8_t mod[3] = {
+                    PICOCALC_KEY_SHIFT_L, PICOCALC_KEY_CTRL, PICOCALC_KEY_ALT,
+                };
+                void (*const ev)(keymatrix_t *, uint8_t, uint8_t) =
+                    native ? keymatrix_native_event : keymatrix_event;
+                bool sh = mix & 1u, ct = mix & 2u, al = mix & 4u;
+                fresh();
+                for (unsigned i = 0; i < 3u; i++)
+                    if (mix >> i & 1u) ev(&k, KEY_EV_PRESSED, mod[i]);
+                ev(&k, KEY_EV_PRESSED, sh && !native ? PICOCALC_KEY_BREAK : PICOCALC_KEY_ESC);
+                /* The modifiers are never behind BREAK. */
+                for (unsigned f = 0; f < 5u; f++) {
+                    fields(1);
+                    if (!cell_down(6, 2)) continue;
+                    CHECK(shift() == sh && cell_down(CK_ROW_CTRL, CK_COL_CTRL) == ct &&
+                              cell_down(CK_ROW_ALT, CK_COL_ALT) == al,
+                          "%s Esc, mix %u: BREAK without its modifiers", native ? "PKB2" : "stock", mix);
+                }
+                CHECK(cell_down(6, 2) && !k.menu_request && !k.pause_request && !k.reset_request,
+                      "%s Esc, mix %u: BREAK", native ? "PKB2" : "stock", mix);
+                for (unsigned i = 0; i < 3u; i++)
+                    if (mix >> i & 1u) ev(&k, KEY_EV_RELEASED, mod[i]);
+                ev(&k, KEY_EV_RELEASED, PICOCALC_KEY_ESC);
+                fields(COCO3_KEY_MIN_FIELDS + 4);
+                CHECK(matrix_empty() && k.n == 0 && keymatrix_idle(&k), "%s Esc, mix %u: let go",
+                      native ? "PKB2" : "stock", mix);
             }
         }
         static const uint8_t pages[5] = {
@@ -726,8 +781,9 @@ int main(void) {
                 if (alt) press(PICOCALC_KEY_ALT);
                 press((uint8_t)(PICOCALC_KEY_F1 + f));
                 fields(1);
-                CHECK(k.menu_request && k.menu_page == pages[f], "%sF%u: page %u, want %u",
-                      alt ? "Alt+" : "", f + 1, k.menu_page, pages[f]);
+                if (alt) CHECK(!k.menu_request && k.n == 0, "Alt+F%u does nothing", f + 1);
+                else CHECK(k.menu_request && k.menu_page == pages[f], "F%u: page %u, want %u",
+                           f + 1, k.menu_page, pages[f]);
                 CHECK(matrix_empty(), "F%u reached the matrix", f + 1);
             }
         }
@@ -742,15 +798,6 @@ int main(void) {
                   "%sF9 requests only a screenshot", alt ? "Alt+" : "");
             /* The host's Shift is the CoCo's SHIFT, held as it is. */
             CHECK(cells_down() == 0, "%sF9 reached the matrix", alt ? "Alt+" : "");
-        }
-        for (unsigned f = 6; f <= 7; f++) {
-            fresh();
-            press(PICOCALC_KEY_SHIFT_L);
-            press((uint8_t)(PICOCALC_KEY_F6 + (f - 6u)));
-            fields(2);
-            CHECK(!k.menu_request && !k.pause_request && !k.reset_request && !k.shot_request &&
-                      cells_down() == 0,
-                  "F%u asks for nothing", f);
         }
         fresh();
         press(PICOCALC_KEY_SHIFT_L);
@@ -1301,6 +1348,34 @@ int main(void) {
     keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_F1 + 2u);
     fields(5);
     CHECK(k.menu_request && k.menu_page == KM_PAGE_MAIN, "native Ctrl+F3 opens the menu");
+
+    /* PKB2's F1 and F2 with each modifier are the guest's; Alt with F3 to
+     * F5 is nobody's. */
+    static const struct { uint8_t code, row, col; } mods[] = {
+        { PICOCALC_KEY_SHIFT_L, CK_ROW_SHIFT, CK_COL_SHIFT },
+        { PICOCALC_KEY_SHIFT_R, CK_ROW_SHIFT, CK_COL_SHIFT },
+        { PICOCALC_KEY_CTRL, CK_ROW_CTRL, CK_COL_CTRL },
+        { PICOCALC_KEY_ALT, CK_ROW_ALT, CK_COL_ALT },
+    };
+    for (unsigned i = 0; i < sizeof mods / sizeof mods[0]; i++) {
+        for (unsigned f = 0; f < 5u; f++) {
+            bool alt = mods[i].code == PICOCALC_KEY_ALT;
+            if (f >= 2u && !alt) continue;
+            fresh();
+            keymatrix_native_event(&k, KEY_EV_PRESSED, mods[i].code);
+            keymatrix_native_event(&k, KEY_EV_PRESSED, (uint8_t)(PICOCALC_KEY_F1 + f));
+            fields(5);
+            CHECK(cell_down(mods[i].row, mods[i].col), "native modifier %02x with F%u", mods[i].code, f + 1);
+            CHECK(!k.menu_request && !k.pause_request && !k.shot_request && k.n == (f < 2u),
+                  "native %02x+F%u asks for nothing", mods[i].code, f + 1);
+            if (f < 2u) CHECK(cell_down(6, (uint8_t)(5u + f)), "native %02x+F%u", mods[i].code, f + 1);
+        }
+    }
+    fresh();
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_CTRL);
+    keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_F1 + 3u);
+    fields(5);
+    CHECK(k.pause_request && !k.menu_request, "native Ctrl+F4 pauses");
 
     fresh();
     keymatrix_native_event(&k, KEY_EV_PRESSED, PICOCALC_KEY_SHIFT_R);

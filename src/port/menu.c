@@ -4,6 +4,7 @@
  * pico-coco's are (CoCo §14): the main page's Disks, Snapshots, Setup,
  * Machine and About, then its commands a row apart; Esc goes back a
  * page, or to the guest from the main page or from a page a key opened.
+ * Tab and Shift+Tab step between the main page's groups.
  * A list with a row of buttons under it takes Tab and Shift+Tab between
  * them, Shift+Up and Shift+Down a screen at a time; Backspace goes up a
  * folder. Setup holds what changes at once: the arrows, the picture, the
@@ -1679,6 +1680,8 @@ static void key_main(uint8_t c) {
     case PICOCALC_KEY_ESC:       s.done = true; break;
     case PICOCALC_KEY_UP:        s.item = (s.item + I_COUNT - 1) % I_COUNT; s.status[0] = 0; break;
     case PICOCALC_KEY_DOWN:      s.item = (s.item + 1) % I_COUNT; s.status[0] = 0; break;
+    case PICOCALC_KEY_TAB:       s.item = group_step(k_main_row, I_COUNT, s.item, 1); s.status[0] = 0; break;
+    case PICOCALC_KEY_HOME:      s.item = group_step(k_main_row, I_COUNT, s.item, -1); s.status[0] = 0; break;
     case PICOCALC_KEY_PAGE_UP:   s.item = 0; break;
     case PICOCALC_KEY_PAGE_DOWN: s.item = I_COUNT - 1; break;
     case PICOCALC_KEY_ENTER:     open_item(); break;
@@ -1785,6 +1788,7 @@ void menu_run(coco3_t *m, unsigned page, bool alt) {
 /* The menu's page for a key, or -1: Alt+M, Alt+H and the function keys,
  * from the same table the guest's keys come from. */
 static int menu_key(bool alt, uint8_t c) {
+    if (keymap_picocalc_dead(c, alt)) return -1;
     for (size_t i = 0; i < keymap_picocalc_len; i++) {
         const keymap_t *e = &keymap_picocalc[i];
         if (!(e->flags & KM_MENU) || e->row == KM_PAGE_VIEW) continue;

@@ -225,7 +225,14 @@ static const keymap_t *find(uint8_t code, uint8_t layer) {
     return NULL;
 }
 
-/* With Alt down the Alt layer only, so no layout can take the menu,
+/* The keys that take stock firmware's Alt to the guest as its ALT: F1,
+ * F2 and Esc, with Shift or without. PKB2's Alt always is. */
+static bool alt_is_guests(uint8_t canon) {
+    return canon == PICOCALC_KEY_F1 || canon == PICOCALC_KEY_F1 + 1u ||
+           canon == PICOCALC_KEY_ESC;
+}
+
+/* With Alt down the Alt layer only, but for the function keys and Esc, so no layout can take the menu,
  * pause or reset away. Otherwise the game layout first, by physical key,
  * then the standard map (§11.3); Ctrl, which is CTRL, changes nothing
  * here. */
@@ -240,12 +247,13 @@ static const keymap_t *lookup(const keymatrix_t *k, keymatrix_event_t ev) {
         };
         if (code >= NATIVE_MENU && code <= NATIVE_VIEW) return &commands[code - NATIVE_MENU];
     }
+    if (keymap_picocalc_dead(code, ev.native ? k->guest_alt : k->alt)) return NULL;
     /* A function key pressed with Alt still held arrives as itself
      * (hardware-notes.md §6.2), so it is matched whatever the modifiers. */
     bool fkey = code >= PICOCALC_KEY_F1 && code <= PICOCALC_KEY_F10;
     if (k->alt && !ev.native) {
         const keymap_t *e = find(code, KM_ALT);
-        return e || !fkey ? e : find(code, 0);
+        return e || !(fkey || alt_is_guests(ev.canon)) ? e : find(code, 0);
     }
     if (k->layout) {
         uint8_t canon = ev.canon;
@@ -341,9 +349,10 @@ static bool apply_head(keymatrix_t *k) {
     }
     if (k->n >= COCO3_KEY_HELD_MAX) return true;  /* more keys than fingers */
 
-    k->held[k->n++] = (keymatrix_held_t){ .canon = canon, .map = *e };
-    /* A key that changes the guest's SHIFT waits a field behind it. */
-    k->held[k->n - 1].lead = shift_wanted(k) != k->shift_shown ? 1u : 0u;
+    bool alt = k->alt && !ev.native && alt_is_guests(canon);
+    k->held[k->n++] = (keymatrix_held_t){ .canon = canon, .map = *e, .alt = alt };
+    /* A key that changes the guest's SHIFT or ALT waits a field behind it. */
+    k->held[k->n - 1].lead = alt || shift_wanted(k) != k->shift_shown ? 1u : 0u;
     return true;
 }
 
@@ -361,6 +370,7 @@ void keymatrix_field(keymatrix_t *k, coco3_t *m) {
         const keymap_t *e = &h->map;
         bool shown = h->fields >= h->lead;
         if (h->fields < UINT8_MAX) h->fields++;
+        if (h->alt) keys[CK_COL_ALT] |= 1u << CK_ROW_ALT;
         if ((e->flags & KM_JOY) && e->row < COCO3_JOYSTICKS) joy[e->row] |= (uint8_t)(1u << e->col);
         if ((e->flags & KM_NOCELL) || !shown) continue;
         keys[e->col] |= (uint8_t)(1u << e->row);

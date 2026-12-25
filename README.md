@@ -74,9 +74,9 @@ choices, as `video`, `artifacts` and `artifact_phase`.
 
 ## Controls
 
-F1 and F2 go to the emulated CoCo 3. Use F3 for **Disks**, F4 for
-**Setup** and F5 for **Machine**. Shift+F3 opens **Snapshots** and
-Shift+F5 opens **About**.
+F1 and F2 go to the emulated CoCo 3, with Shift, Ctrl and Alt too. Use
+F3 for **Disks**, F4 for **Setup** and F5 for **Machine**. Shift+F3
+opens **Snapshots** and Shift+F5 opens **About**.
 
 | Action | Stock keyboard firmware | PKB2 firmware |
 | --- | --- | --- |
@@ -86,6 +86,25 @@ Shift+F5 opens **About**.
 | Switch between average and sub-pixel display | Alt+V | Ctrl+F5 |
 | Soft reset | Alt+K | Main menu → Soft Reset |
 | Hard reset | Alt+O | Main menu → Hard Reset |
+
+### Better keyboard support with PKB2
+
+The emulator works with the PicoCalc's stock keyboard firmware, but that
+firmware never sends some key combinations, such as Shift+Left and
+Shift+Right, and the emulator keeps most Alt combinations for itself.
+[PKB2](https://github.com/BlairLeduc/picocalc-pkb2) is an optional
+replacement that gives the CoCo 3 its own Alt key and those missing
+combinations. The emulator detects it and uses the shortcuts in the
+table's last column.
+
+Download it from the
+[PKB2 releases](https://github.com/BlairLeduc/picocalc-pkb2/releases) and
+follow its
+[README](https://github.com/BlairLeduc/picocalc-pkb2#readme). It replaces
+the firmware of the chip that also controls the PicoCalc's power, so save
+and verify a recovery image of the stock firmware first.
+
+### In the menus
 
 In menus, use the arrow keys to move, Enter to select, Tab to switch
 groups and Esc to go back. Shift+Up and Shift+Down move a page at a

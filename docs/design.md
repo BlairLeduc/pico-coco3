@@ -716,7 +716,8 @@ navigated as pico-coco's are. The main page is Disks, Snapshots, Setup,
 Machine and About, then Soft Reset and Hard Reset, then Save Settings.
 The function keys are F3 Disks, F4 Setup, F5 Machine, F8 Snapshots, F9
 the screenshot (still only logged, the owner's choice) and F10 About;
-F6 and F7 are nothing. Disks is pico-coco's: a folder of `/coco/disks/`,
+F6 and F7 were nothing until 2026-12-25, and are now the guest's
+SHIFT+F1 and SHIFT+F2. Disks is pico-coco's: a folder of `/coco/disks/`,
 ".." and Backspace up, Shift+Up and Shift+Down a screen, Tab along the
 list and its buttons, and New Disk, an empty `name.dsk` made in the
 folder and put in the drive for DSKINI (`dskio_new`). Snapshots has

@@ -168,6 +168,10 @@ void keymap_binding_str(const keymap_t *e, char *out, size_t n);
  * held-state identity is this, not the code. */
 uint8_t keymap_picocalc_canonical(uint8_t code);
 
+/* A chord that does nothing (docs/menus.md): Alt with F3, F4 or F5,
+ * where the function key alone opens a page. */
+bool keymap_picocalc_dead(uint8_t code, bool alt);
+
 /* Modifier codes and event states (hardware-notes.md §6.2). */
 #define PICOCALC_KEY_ALT      0xA1u
 #define PICOCALC_KEY_SHIFT_L  0xA2u
@@ -230,6 +234,9 @@ typedef struct {
      * the guest's SHIFT (keymatrix_field); its hold is counted from the
      * cell. */
     uint8_t lead;
+    /* The guest's ALT goes down with it: F1, F2 or Esc under stock
+     * firmware's Alt, which otherwise the guest never sees. */
+    bool alt;
 } keymatrix_held_t;
 
 typedef struct {
