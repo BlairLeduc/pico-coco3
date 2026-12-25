@@ -4,6 +4,37 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## The CoCo SDC's padded names, and `..`
+
+On branch `sdc-padded-names`, 2026-12-24. **Done: checked on the host, and
+by the owner on the PicoCalc.** The owner found that SDCX 1.35, the CoCo SDC
+Explorer, calls every disk INVALID DISK. It sends a name back as the
+listing's record has it, `M:WITCHSDCDSK` or `M:SDCX    DSK`, and
+`sdcname.c` took only `WITCHSDC.DSK`. Every path now takes both
+(`design.md` §7).
+
+Inside a folder SDCX also had no `..` to go back up by: FatFs passes over
+`.` and `..`, and so did the listing. They now come first in every folder
+but the root, as the User Guide's screens have them.
+
+- SDCX itself, on the host, lists the files of the two disks tried,
+  WITCHSDC.DSK and its own; before, it said INVALID DISK for both.
+  It enters a folder, shows `..`, and goes back up by it. SDC-DOS 1.75's
+  `DIR"GAMES/"` shows both, as the guide's picture does.
+- `test_sdc` mounts, renames and deletes by padded names, and
+  has `.` and `..` listed once each, over two pages, and not in the root.
+  Eleven bugs were planted one at a time, six in the names and five in
+  the listing, and it caught each.
+- On the PicoCalc, with the release build of 742165f, the owner reports
+  that SDCX lists a disk's files and runs it, goes into a folder and back
+  by `..`, and renames, deletes and creates disks (Shift-N, Shift-X and
+  Shift-C). SDCX's last three were not run on the host.
+- All 47 host tests pass on the Mac, none skipped, and the release
+  firmware links.
+
+A name of eleven characters without a dot is now always read this way, so
+a long name of that length, which is not 8.3, no longer finds its file.
+
 ## v1.4: the CoCo SDC, composite and 80 columns together
 
 On `main` at 78e8d6f, 2026-12-24. **Done: released as v1.4, and the owner

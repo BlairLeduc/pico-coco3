@@ -15,7 +15,8 @@
 #include <stdint.h>
 
 /* The path p, from cwd, as one from the root without a leading or ending
- * `/`: "" is the root. False if it is no path, or out has no room. cwd is
+ * `/`: "" is the root. A name in it may be as a listing's record has it,
+ * eleven characters padded and without a dot. False if it is no path, or out has no room. cwd is
  * such a path. */
 bool sdc_path(const char *cwd, const char *p, char *out, size_t cap);
 
