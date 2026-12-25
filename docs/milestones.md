@@ -6,8 +6,9 @@ file keeps the record (EL §14.3).
 
 ## GIMESCOR: the real CoCo 3's interrupts, where XRoar's differ
 
-On branch `t3/gimescor-perfect-score`, 2026-12-25. **Built, and checked
-on the host. Not yet run on the PicoCalc.** Luc Dion's GIMESCOR V0.5
+On branch `t3/gimescor-perfect-score`, 2026-12-25. **Done: checked on
+the host, and by the owner on the PicoCalc, where it scores 2,576 and
+Pac-Man plays fine.** Luc Dion's GIMESCOR V0.5
 compares a machine with results taken from real CoCo 3s of both GIMEs. The
 owner found that it gave less than a perfect score here, the same on the
 PicoCalc as on the host.
@@ -43,8 +44,10 @@ what is measured and what is only a fit.
   inlined in each of its callers in SRAM. It is one copy now, and the
   writes to $FF92 and $FF93 are in flash, so `.data` is 104 bytes larger
   than before, 1,000 short of the next 2 KB that `.bss` is aligned to.
-- **Not measured:** its speed on the PicoCalc, though each read of a PIA
-  now does a little more, and Pac-Man's margin is thin (below).
+- The owner ran the release build, without the UART, on the PicoCalc:
+  GIMESCOR scores 2,576, and Pac-Man, whose margin is thin (below), plays
+  fine, though each read of a PIA now does a little more. Not recorded:
+  which GIME was fitted, and the load, which that build does not report.
 
 ## v1.6: Pac-Man at full speed
 
