@@ -64,6 +64,15 @@
 /* The GIME's timer counts the 3.58 MHz clock, a quarter of the tick, with
  * INIT1's TINS. */
 #define COCO3_TIMER_TICKS           4u
+/* Where GIMESCOR's real CoCo 3s differ from XRoar's model (design.md §7).
+ * HBORD's interrupt, and the HS that takes a zero written to the timer,
+ * come this long before their points as a register access sees them. */
+#define COCO3_GIME_EARLY_TICKS      8u
+/* The 1986 part's FS, and VBORD with it, before XRoar's point. Any of 3 to
+ * 10 ticks fits what was measured. */
+#define COCO3_FS_EARLY_1986         4u
+/* A PIA's flag is not cleared by a read this soon after it sets. */
+#define COCO3_PIA_RACE_TICKS        8u
 /* The GIME's lines begin this long after RESET, out of phase with the
  * CPU (XRoar's tcc1014_reset). */
 #define COCO3_RESET_PHASE          10u

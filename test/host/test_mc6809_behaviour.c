@@ -200,6 +200,34 @@ static int test_firq_irq(void) {
     return 0;
 }
 
+/* $xB, a DEC that sets C unless it borrows: GIMESCOR's C05, C10 and C40
+ * to C45 on a real CoCo 3 (design.md §7), which starts with C clear. The
+ * control is DEC itself, which leaves C. */
+static int test_xdec(void) {
+    static const struct { uint8_t v, r, cc; } t[] = {
+        { 0x05, 0x04, 0x51 }, { 0x00, 0xFF, 0x58 }, { 0x80, 0x7F, 0x53 }, { 0x01, 0x00, 0x55 },
+    };
+    memset(ram, 0x12, sizeof ram);
+    PUT(0x1000, 0x4B);          /* DECA, undocumented */
+    PUT(0x1010, 0x5B);          /* DECB */
+    PUT(0x1020, 0x0B, 0x40);    /* DEC <$40 */
+    PUT(0x1030, 0x4A);          /* DECA */
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
+        for (unsigned k = 0; k < 8u; k++) {
+            unsigned form = k & 3u, c = k >> 2;
+            boot(&ma, (uint16_t)(0x1000u + 0x10u * form));
+            ma.cpu.cc = (uint8_t)(0x50u | c);
+            ma.cpu.a = ma.cpu.b = ram[0x0040] = t[i].v;
+            ma.cpu.dp = 0;
+            step_n(&ma, 1);
+            uint8_t r = form == 1u ? ma.cpu.b : form == 2u ? ram[0x0040] : ma.cpu.a;
+            uint8_t cc = form == 3u ? (uint8_t)((t[i].cc & ~1u) | c) : t[i].cc;
+            CHECK(r == t[i].r && ma.cpu.cc == cc, "form %u of $%02X, C %u: $%02X, CC $%02X not $%02X",
+                  form, t[i].v, c, r, ma.cpu.cc, cc);
+        }
+    return 0;
+}
+
 /* ---- SYNC and CWAI --------------------------------------------------- */
 
 static int test_sync(void) {
@@ -231,13 +259,14 @@ static int test_sync(void) {
     step_n(&ma, 3);
     CHECK(ma.cpu.pc == 0xE000, "unmasked IRQ not taken after SYNC (PC=%04X)", ma.cpu.pc);
 
-    /* Already asserted when SYNC runs: SYNC takes 4 in all. */
+    /* Already asserted when SYNC runs: SYNC takes 3 in all,
+     * where XRoar has 4 (GIMESCOR, design.md §7). */
     boot(&ma, 0x1000);
     step_n(&ma, 1);
     mc6809_set_irq(&ma.cpu, 1, true);
     uint64_t t0 = ma.cpu.cycles;
     step_n(&ma, 2);
-    CHECK(ma.cpu.cycles - t0 == 4u && ma.cpu.wait == MC6809_RUNNING,
+    CHECK(ma.cpu.cycles - t0 == 3u && ma.cpu.wait == MC6809_RUNNING,
           "SYNC with a line already asserted took %llu", (unsigned long long)(ma.cpu.cycles - t0));
 
     /* NMI before arming does not end SYNC. Control for the arming rule. */
@@ -534,6 +563,7 @@ int main(void) {
     if (test_run_contract()) return 1;
     if (test_reset_and_nmi()) return 1;
     if (test_firq_irq()) return 1;
+    if (test_xdec()) return 1;
     if (test_sync()) return 1;
     if (test_cwai()) return 1;
     if (test_masks()) return 1;

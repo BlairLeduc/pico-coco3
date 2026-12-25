@@ -134,6 +134,22 @@ directory. Check CTest's skipped tests to see which checks did not run.
 - [Hardware notes](docs/hardware-notes.md) cover PicoCalc wiring, timing and peripherals.
 - [Emulator lessons](docs/emulator-lessons.md) collects techniques shared across the PicoCalc emulators.
 
+## Thanks
+
+**Thank you, and kudos, to Ciaran Anscomb** for
+[XRoar](https://www.6809.org.uk/xroar/), more than twenty years of hard
+work, given away with its source. The 6809, the HD6309 and the GIME here
+were measured against XRoar's, instruction by instruction and pixel by
+pixel, and this project stands on it.
+
+**Thank you, and kudos, to Luc Dion** for GIMETORT, GIMETST1 and GIMESCOR,
+tests of the CoCo 3 that took a great deal of hard work and a rare
+knowledge of the chip. They showed where a real machine differs from what
+was here, and its timing within a line and its interrupts are right
+because of them.
+
+[Third-party material](THIRD-PARTY.md) says more of what each gave.
+
 ## Licence
 
 pico-coco3 is licensed under the [GNU GPL v3](LICENSE). See

@@ -95,8 +95,10 @@ typedef struct coco3_s {
     uint64_t tick0, cyc0;
     uint32_t tpc;
     /* For the trace against XRoar only (tools/trace): the slow clock
-     * without the phase the chip gives it (retime), and VBORD an edge, not
-     * latched by a write that enables it late (design.md §7). */
+     * without the phase the chip gives it (retime), VBORD and HBORD edges,
+     * not latched by a write that enables them late, a zero written to the
+     * timer that interrupts nothing, HBORD and the 1986 part's FS where
+     * XRoar has them, and the PIAs' interrupts tRS3 late (design.md §7). */
     bool     xroar_clock;
 
     /* The GIME's lines: line n begins, and its HS falls, at line0 + n x
@@ -143,6 +145,9 @@ typedef struct coco3_s {
     uint64_t il1_due;
     bool     il1_level;
     bool     blink;            /* the timer's half-rate flip             */
+    bool     tmr_stop;         /* tmr_due is a zero written, not a count
+                                * run out: no flip (timer_start). For a
+                                * line at most, and not state            */
 
     /* The picture (video.h), kept only while a frame is given: then the
      * field steps at every line, and each line is caught at its
@@ -173,6 +178,9 @@ typedef struct coco3_s {
     bool     vid_last_ok;
 
     uint64_t irq_due[COCO3_PIA_PORTS]; /* PIA0 A, B, PIA1 A, B: a rise due */
+    uint64_t pia_edge[COCO3_PIA_PORTS]; /* when each one's C1 flag last set,
+                                * for a read as it does (pia_read); not
+                                * state                                  */
     uint64_t due_first;        /* the first of them, UINT64_MAX for none,
                                 * or 0 to work it out; not state         */
 

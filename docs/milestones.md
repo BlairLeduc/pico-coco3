@@ -4,6 +4,51 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## GIMESCOR: the real CoCo 3's interrupts, where XRoar's differ
+
+On branch `t3/gimescor-perfect-score`, 2026-12-25. **Done: checked on
+the host, and by the owner on the PicoCalc, where it scores 2,576 and
+Pac-Man plays fine.** Luc Dion's GIMESCOR V0.5
+compares a machine with results taken from real CoCo 3s of both GIMEs. The
+owner found that it gave less than a perfect score here, the same on the
+PicoCalc as on the host.
+
+| | 1987 GIME | 1986 GIME |
+|---|---:|---:|
+| Before | 2,467 | 2,462 |
+| After | 2,576 | 2,576 |
+| Of | 2,576 | 2,576 |
+
+The points lost on the 1987 were the PIAs' interrupts and SYNC (48), a
+zero written to the timer (38), HBORD and VBORD as levels (12) and the
+undocumented DEC's carry (11). In each this core followed XRoar 1.13, and
+the real machine is taken over it; `design.md` §7 has a row for each, with
+what is measured and what is only a fit.
+
+- `test_gimescor` runs the disk's full test on each GIME, 1.2 seconds of a
+  release build, and with XRoar's timing put back (`xroar_clock`) as the
+  control, which scores 2,480. It skips without the disk, which is not
+  shipped, so CI does not run it.
+- `test_irq` and `test_mc6809_behaviour` hold the same rules without the
+  disk. Sixteen bugs were planted one at a time, and those two caught
+  every one; the disk caught all but the blink's flip.
+- XRoar's trace still agrees, `xroar_clock` on: the real ROM's for 600
+  fields on the 1987, 2,189,155 instructions, and 300 on the 1986; the
+  stand-in's for 600 on each GIME and on the HD6309 in 128 KB.
+- `test_mc6809_oracle` allows for the DEC's carry and SYNC's cycle, where
+  XRoar is now known to differ. `test_snapshot`'s control, a machine
+  restored a cycle out, is held at 11 fields and not 150: HBORD's FIRQs
+  bring the ROM's two back into step by about the 45th.
+- The firmware links: without the UART, with it, and on UART0. The first
+  attempt did not with the UART, 1,704 bytes over: `c1_edge` had been
+  inlined in each of its callers in SRAM. It is one copy now, and the
+  writes to $FF92 and $FF93 are in flash, so `.data` is 104 bytes larger
+  than before, 1,000 short of the next 2 KB that `.bss` is aligned to.
+- The owner ran the release build, without the UART, on the PicoCalc:
+  GIMESCOR scores 2,576, and Pac-Man, whose margin is thin (below), plays
+  fine, though each read of a PIA now does a little more. Not recorded:
+  which GIME was fitted, and the load, which that build does not report.
+
 ## v1.6: Pac-Man at full speed
 
 On `main` at e1c029a, 2026-12-25. **Done: released as v1.6, and the owner

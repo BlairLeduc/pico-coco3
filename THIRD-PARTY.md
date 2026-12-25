@@ -126,19 +126,31 @@ XRoar runs beside `tools/trace/coco3-trace.c` for the trace diff
 (`tools/trace/trace-coco3.sh`, M2), as a separate program. XRoar is
 Ciaran Anscomb's, under the GPL-3.0-or-later.
 
+**Thank you, and kudos, to Ciaran Anscomb.** XRoar is more than twenty
+years of hard work, given away with its source, and this project stands
+on it. The 6809, the HD6309 and the GIME here were measured against its
+own, instruction by instruction and pixel by pixel, and much of what is
+known here of the chip's timing was learnt from it. The few places where
+a real CoCo 3 was found to differ could be found only because the rest
+agrees.
+
 ## The GIME tests — Luc Dion
 
 GIMETORT (0.3) and GIMETST1 are Luc Dion's stress tests for the CoCo 3's
-GIME. Neither is in the tree or in the firmware: they are run from their
-own disks, and the tests here that hold what they taught are this
-project's own.
+GIME, and GIMESCOR (V0.5) scores a machine's CPU, GIME and PIAs against
+results from real CoCo 3s of both GIMEs. None is in the tree or in the
+firmware: they are run from their own disks, and the tests here that hold
+what they taught are this project's own.
 
 **Thank you, and kudos, to Luc Dion.** Writing these took a great deal of
 hard work and a rare knowledge of the chip: they change its registers in
 the middle of a line, counted to the cycle, and lay the answer out on the
-screen where it can be measured. XRoar and MAME, as tried here, fail both.
-The writes within a line, the VBORD interrupt, the CoCo 1/2 modes' line
-count and the two GIMEs' differences are right here because of them
+screen where it can be measured. XRoar and MAME, as tried here, fail
+GIMETORT and GIMETST1. GIMESCOR puts the real machine's own answers on a
+disk, 2,576 points of them, for anyone without one to be measured by.
+The writes within a line, the HBORD, VBORD and PIA interrupts, a zero
+written to the timer, the end of SYNC, the CoCo 1/2 modes' line count and
+the two GIMEs' differences are right here because of them
 (`docs/design.md` §7, `docs/milestones.md`).
 
 ## The BSD-3-Clause licence

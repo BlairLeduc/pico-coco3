@@ -559,13 +559,15 @@ INLINE uint8_t op_clr(mc6809_t *c, uint8_t v) {
 }
 
 /* The undocumented forms (D12), as XRoar has them from hoglet67's
- * measurements: NGC, NEG with the carry in, $x2; DEC that sets C when it
- * borrows, $xB; CLR that leaves C, $4E and $5E. */
+ * measurements: NGC, NEG with the carry in, $x2; CLR that leaves C, $4E
+ * and $5E. And DEC, $xB, which sets C unless it borrows, the carry of
+ * adding $FF: GIMESCOR's real CoCo 3, where XRoar has it the other way
+ * about (design.md §7). */
 INLINE uint8_t op_ngc(mc6809_t *c, uint8_t v) { return sub8(c, 0, v, c->cc & CC_C); }
 
 INLINE uint8_t op_xdec(mc6809_t *c, uint8_t v) {
     uint8_t r = (uint8_t)(v - 1u);
-    c->cc = (uint8_t)((c->cc & ~(CC_V | CC_C)) | (r == 0x7Fu ? CC_V : 0u) | (v == 0 ? CC_C : 0u));
+    c->cc = (uint8_t)((c->cc & ~(CC_V | CC_C)) | (r == 0x7Fu ? CC_V : 0u) | (v != 0 ? CC_C : 0u));
     nz8(c, r);
     return r;
 }
@@ -1193,6 +1195,16 @@ static uint32_t COCO3_HOT2(tfm)(coco3_t *m, mc6809_t *c, uint32_t budget) {
 }
 #endif /* COCO3_HD6309 */
 
+/* The cycles SYNC takes to end: one on the MC6809E, by GIMESCOR's real
+ * CoCo 3, whose every count from a SYNC was one more than with XRoar's
+ * two (design.md §7). The HD6309's is XRoar's still: none was measured. */
+#undef SYNC_END
+#if COCO3_HD6309
+#define SYNC_END 2u
+#else
+#define SYNC_END 1u
+#endif
+
 /* What comes before an instruction when attn is set: HALT, a wait, or an
  * interrupt. Returns the cycles taken, or 0 to go on and execute.
  *
@@ -1235,8 +1247,8 @@ static uint32_t COCO3_HOT1(attention)(coco3_t *m, uint32_t remaining) {
     }
 
     /* SYNC: each cycle samples the latch, then latches the lines. Any line
-     * ends the wait, masked or not, two cycles after the poll that sees
-     * it; an unmasked one is then taken at the boundary. */
+     * ends the wait, masked or not, SYNC_END cycles after the poll that
+     * sees it; an unmasked one is then taken at the boundary. */
     if (c->wait == MC6809_SYNC) {
         if (c->latch == 0 && now == 0) {
             c->cycles += all;
@@ -1249,8 +1261,8 @@ static uint32_t COCO3_HOT1(attention)(coco3_t *m, uint32_t remaining) {
             c->active = seen;
             c->stale = true;
             mc6809_attn(c);
-            c->cycles += 2u;
-            return 2u;
+            c->cycles += SYNC_END;
+            return SYNC_END;
         }
         c->cycles += 1u;
         return 1u;

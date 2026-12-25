@@ -48,9 +48,10 @@ static int test_field(void) {
     PUT(0x8000, 0x20, 0xFE);                      /* BRA * */
     boot();
     /* The first field begins as FS falls on line 1, at its vertical-border
-     * point: RESET's phase, a line, and 225 ticks. */
+     * point: RESET's phase, a line, and 225 ticks less the 1986 part's 4
+     * (design.md §7). */
     coco3_run_field(&m);
-    CHECK(m.field_start == 10u + 912u + 225u, "the first FS fell at tick %llu",
+    CHECK(m.field_start == 10u + 912u + 221u, "the first FS fell at tick %llu",
           (unsigned long long)m.field_start);
     for (int f = 0; f < 5; f++) {
         uint64_t s = m.field_start;
