@@ -28,7 +28,9 @@ uint8_t *const g_cart_pool = s_m.cart;
 static inline void core1_turn(void) {
     g_card.us += 1000;
     uint32_t us;
+    sim_core = 0;   /* core 0's, between two fields */
     if (coco3_disk_request(&s_m)) (void)dskio_serve(&s_m, &us);
+    sim_core = 1;
     dskio_idle();
     sdcio_poll();
     coco3_disk_flush(&s_m);

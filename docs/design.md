@@ -844,6 +844,30 @@ now share one loop. Later that day the packed words went too, for each
 colour's pixel and brightnesses, so that a blend can follow the panel's
 curve (M5).
 
+**M19, the CoCo SDC's mounts, sooner** (2026-12-24; record in
+`docs/milestones.md`). A mount read the whole image into its slot before it
+answered, 150 ms for 161,280 bytes and 334 ms for 368,640 (HW §7.1), and the
+owner found going from one image to the next in SDCX slow, long ones and
+OS-9's most. It now answers with the first 4 KB in. The rest follows on
+core 1, a piece a turn of its loop, and what is asked for sooner is read at
+once (`dskio_sdc_need`).
+
+- **A write waits for the whole image**, so one with changes to put back is
+  always whole, and M10's putting back stands as it was.
+- **Core 0 never reads the card.** A track the WD1793 wants that is not in
+  yet is left waiting and named to core 1, which reads it next; the guest
+  sees BUSY meanwhile.
+- **The file is known by its length and its date** when it is opened again,
+  so that another card with a file of the same name is an error, not a
+  mixture of the two.
+- **The card taken out early is now an error**: before, an image was safe
+  from that once its mount had answered; now, once the rest is in, under a
+  second later for the longest at M10's speed. The card is tried again
+  every 5 s, and by each command that wants it.
+
+The disks of an RS-DOS controller, which the menu and the boot put in, are
+read whole as before.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and

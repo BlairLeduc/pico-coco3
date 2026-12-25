@@ -4,6 +4,31 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M19: the CoCo SDC's mounts, sooner
+
+On branch `sdc-lazy-mount`, 2026-12-24, over `sdc-padded-names`. **Built:
+checked on the host, not yet on the PicoCalc, and not timed there.** The
+owner found going between images in SDCX slow on the PicoCalc, by their
+length, and OS-9's disks slow too. A mount read the whole image before it
+answered; now it reads 4 KB, and the rest follows (`design.md` §6).
+
+- SDCX 1.35 on the host, with a card that takes no time, has what it shows
+  of a disk 4 or 5 fields after the key. By then 40 KB had been read of a
+  720 KB NitrOS-9 disk and of a 360 KB one, and 52 KB of a 157 KB Disk
+  BASIC one, counting what came in behind; before, it was all of each.
+  Those at M7's 1.1 MB/s would be some 40 to 50 ms, for 150 to 650: an
+  estimate, until it is timed on the board.
+- `test_sdc` has a far sector, a far track by the WD1793, a stream and a
+  write asked for before they are in; a transfer that fails; the card out
+  and back; another file of the same name; and an SDF. Its machine now
+  serves the WD1793 as core 0, where the simulated port had always been
+  core 1. 13 bugs were planted one at a time: it caught ten, and the other
+  three once the test was made stricter.
+- All 47 host tests pass on the Mac, none skipped, and the three firmware
+  builds link.
+
+Not checked: the two cores at once, which the host cannot show.
+
 ## The CoCo SDC's padded names, and `..`
 
 On branch `sdc-padded-names`, 2026-12-24. **Done: checked on the host, and

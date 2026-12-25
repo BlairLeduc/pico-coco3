@@ -527,10 +527,14 @@ static int test_sdf(void) {
     /* The latch's density: a double-density sector is not there in single. */
     CHECK(fdc_read(1, 0, 6, b) && !fdc_read_in(0x08, 1, 0, 6, b), "the density is not the latch's");
 
-    /* Read-only by its header; and one that is not whole. */
+    /* Read-only by its header; and one that is not whole. Its last track,
+     * a copy of the first, is asked for before it has come off the card. */
     f[6] = 1;
+    memcpy(f + 512u + 79u * 6656u, f + 512, 6656);
     CHECK(card_sim_write("/coco/sdc/GAMES/LOCK.SDF", f, n), "LOCK");
     CHECK(sdc_say(0xE1, 0, 0, "M:GAMES/LOCK.SDF") == 0, "mounted");
+    CHECK(sdc_do(0x81, 0, 79u * 18u + 3u, NULL, b) == 0 && !memcmp(b, w, 256) && dskio_sdc_loading(1),
+          "its last track's: %02X", b[0]);
     CHECK(sdc_do(0xA1, 0, 3, w, NULL) == (SDC_FAILED | SDC_PROTECTED), "written though read-only");
     CHECK(card_sim_write("/coco/sdc/GAMES/CUT.SDF", f, n - 512u), "CUT");
     free(f);
@@ -610,6 +614,98 @@ static int test_hard(void) {
           "track 1 is the third side");
     CHECK(sdc_do(0x82, 0, 20, NULL, b) == 0 && !memcmp(b, img + 38u * 256u, 256), "by one side's count");
     free(img);
+    return 0;
+}
+
+/* An image comes off the card behind its mount (dskio.h, M19). */
+static int test_behind(void) {
+    enum { SECTORS = 2880 };
+    static uint8_t img[SECTORS * 256u], other[SECTORS * 256u];
+    uint8_t b[512], w[256];
+    if (new_card()) return 1;
+    fill(img, SECTORS, 0);
+    fill(other, SECTORS, 0x20);
+    CHECK(card_sim_write("/coco/sdc/LONG.DSK", img, sizeof img), "LONG");
+    CHECK(card_sim_write("/coco/sdc/NEXT.DSK", other, sizeof other), "NEXT");
+    fit(false);
+
+    /* A mount and a far sector are a few pieces; the next one leaves the
+     * rest of the first where it is. */
+    g_card.got = 0;
+    CHECK(sdc_say(0xE0, 0, 0, "M:LONG.DSK") == 0 && sdc_do(0x80, 0, 2800, NULL, b) == 0 && sector_is(b, 2800, 0),
+          "a far sector at once: %02X", b[1]);
+    CHECK(dskio_sdc_loading(0) && g_card.got < 65536u, "%u bytes for it", g_card.got);
+    CHECK(sdc_say(0xE0, 0, 0, "M:NEXT.DSK") == 0 && sdc_do(0x80, 0, 1000, NULL, b) == 0 && sector_is(b, 1000, 0x20),
+          "the next has the last's: %02X", b[2]);
+    CHECK(g_card.got < 131072u, "%u bytes for both", g_card.got);
+
+    /* The WD1793 waits for its track, on core 0; a stream too. */
+    CHECK(fdc_read(0, 70, 5, b) && sector_is(b, 70 * 36 + 4, 0x20), "the head there first");
+    g_card.got = 0;
+    CHECK(sdc_say(0xE0, 0, 0, "M:LONG.DSK") == 0 && fdc_read(0, 70, 5, b) && sector_is(b, 70 * 36 + 4, 0),
+          "track 70: %02X", b[1]);
+    CHECK(dskio_sdc_loading(0) && g_card.got < 500000u, "it waited for those before it: %u bytes", g_card.got);
+    stream_from(0x90, 1300);
+    for (unsigned k = 0; k < 40; k++)
+        CHECK((block(b, false) & SDC_READY) && !memcmp(b, img + (1300u + k) * 512u, 512), "block %u", k);
+    bus_write(&s_m, 0xFF48, 0xD0);
+    CHECK(sdc_wait(0) == 0, "stopped");
+
+    /* All in, the card is not wanted. */
+    for (int i = 0; i < 400 && dskio_sdc_loading(0); i++) core1_turn();
+    CHECK(!dskio_sdc_loading(0) && !memcmp(sim_psram + 0x200000u, img, sizeof img), "the whole of it");
+
+    /* One that does not end with a piece. */
+    fill(other, SECTORS, 0x40);
+    CHECK(card_sim_write("/coco/sdc/SHORT.DSK", other, 630u * 256u), "SHORT");
+    CHECK(sdc_say(0xE0, 0, 0, "M:SHORT.DSK") == 0, "a short one");
+    for (int i = 0; i < 400 && dskio_sdc_loading(0); i++) core1_turn();
+    CHECK(!memcmp(sim_psram + 0x200000u, other, 630u * 256u), "the whole of that");
+    fill(other, SECTORS, 0x20);
+
+    /* Written while it comes in: nothing else of it changes. */
+    memset(w, 0x5A, sizeof w);
+    CHECK(sdc_say(0xE0, 0, 0, "M:NEXT.DSK") == 0 && sdc_do(0xA0, 0, 2001, w, NULL) == 0, "written");
+    CHECK(sdc_say(0xE0, 0, 0, "M:") == 0, "ejected");
+    memcpy(other + 2001u * 256u, w, 256);
+    size_t n;
+    uint8_t *f = card_sim_read("/coco/sdc/NEXT.DSK", &n);
+    CHECK(f && n == sizeof other && !memcmp(f, other, n), "the card is not as it was written");
+    free(f);
+
+    /* A transfer that fails once, behind and in front. */
+    CHECK(sdc_say(0xE0, 0, 0, "M:LONG.DSK") == 0, "again");
+    g_card.fail = 1;
+    core1_turn();
+    CHECK(!g_card.fail && dskio_sdc_loading(0), "a piece behind");
+    g_card.fail = 1;
+    CHECK(sdc_do(0x80, 0, 2700, NULL, b) == 0 && sector_is(b, 2700, 0), "after a failure: %02X", b[1]);
+
+    /* The card out: an error and no hang, by either way, and what is in
+     * is still read. Back, all is well. */
+    g_card.out = true;
+    CHECK(sdc_do(0x80, 0, 2500, NULL, b) == (SDC_FAILED | SDC_MISC), "read with no card");
+    for (int i = 0; i < 3; i++) core1_turn();
+    CHECK(!fdc_read(0, 60, 5, b), "a track with no card");
+    g_card.out = false;
+    CHECK(sdc_do(0x80, 0, 2500, NULL, b) == 0 && sector_is(b, 2500, 0), "back: %02X", b[1]);
+    g_card.us += DSKIO_RETRY_US;
+    for (int i = 0; i < 400 && dskio_sdc_loading(0); i++) core1_turn();
+    CHECK(!dskio_sdc_loading(0) && fdc_read(0, 61, 5, b) && sector_is(b, 61 * 36 + 4, 0), "the rest: %02X", b[1]);
+
+    /* Another card, with another file of its name: never the two mixed. */
+    CHECK(sdc_say(0xE0, 0, 0, "M:NEXT.DSK") == 0 && dskio_sdc_loading(0), "mounted");
+    g_card.out = true;
+    core1_turn();
+    CHECK(card_sim_write("/coco/sdc/NEXT.DSK", img, sizeof img - 256u), "another");
+    g_card.out = false;
+    CHECK(sdc_do(0x80, 0, 2400, NULL, b) == (SDC_FAILED | SDC_MISC), "the other file's sector");
+    CHECK(sdc_say(0xE0, 0, 0, "M:NEXT.DSK") == 0 && sdc_do(0x80, 0, 2400, NULL, b) == 0 && sector_is(b, 2400, 0),
+          "mounted afresh: %02X", b[2]);
+
+    /* An SDF's far track, by its number and by the WD1793. */
+    CHECK(sdc_say(0xE1, 80, 0x0200, "N:LONG.SDF") == 0 && dskio_sdc_loading(1), "an SDF");
+    CHECK(sdc_do(0x81, 0, 2879, NULL, b) == (SDC_FAILED | SDC_NOT_FOUND) && dskio_sdc_loading(1), "of no sector");
     return 0;
 }
 
@@ -760,7 +856,7 @@ int main(void) {
     coco3_config_default(&s_cfg);
     if (!dskio_init(true, SIM_PSRAM)) return 1;
     int (*const t[])(void) = { test_names, test_registers, test_busy, test_disks, test_set, test_files,
-                               test_sdf, test_hard, test_raw, test_stream, test_startup };
+                               test_sdf, test_hard, test_behind, test_raw, test_stream, test_startup };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
         if (t[i]()) return 1;
     TEST_DONE();

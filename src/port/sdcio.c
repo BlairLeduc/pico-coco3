@@ -109,6 +109,13 @@ static bool ready(void) {
     return true;
 }
 
+/* To be mounted again, though nobody else has. */
+static void unready(void) {
+    s_gen = 0;
+    s_open = -1;
+    s_list.open = false;
+}
+
 static void file_close(void) {
     if (s_open >= 0 && s_gen == storage_generation()) (void)f_close(&s_f);
     s_open = -1;
@@ -410,6 +417,9 @@ static uint8_t file_open(unsigned d) {
 /* A sector of an image's as the status has it (the guide's chapter 7). */
 static uint8_t sector_status(lsn_t st) {
     switch (st) {
+    case LSN_CARD:     /* tried again (again) */
+        s_card = FR_DISK_ERR;
+        return SDC_FAILED | SDC_MISC;
     case LSN_OK:       return 0;
     case LSN_DELETED:  return SDC_DELETED;
     case LSN_BAD_DATA: return SDC_BAD_DATA;
@@ -704,9 +714,7 @@ static uint8_t query(unsigned d, const uint8_t p[3], uint8_t *buf, sdc_reply_t *
  * One that changes the card's folders is not, if it may have begun. */
 static bool again(const sdc_req_t *q, const sdc_t *s) {
     if (s_card == FR_OK) return false;
-    s_gen = 0;
-    s_open = -1;
-    s_list.open = false;
+    unready();
     bool begun = s_card != FR_NOT_READY && s_card != FR_INVALID_OBJECT;
     return !(begun && (q->code & 0xF0u) == 0xE0u && strchr("NnKXR", s->block[0]));
 }
@@ -813,7 +821,11 @@ static void stream(sdc_t *s, const sdc_req_t *q) {
             st = SDC_FAILED | SDC_NOT_FOUND;
         } else if (s_drv[d].kind == DRV_IMAGE) {
             size = dskio_image_size(d);
-            if (at < size) got = dskio_image_read(d, (uint32_t)at, piece, n * COCO3_SDC_BLOCK);
+            if (at < size && dskio_sdc_loading(d) &&
+                (!ready() || !dskio_sdc_need(d, (uint32_t)at, n * COCO3_SDC_BLOCK))) {
+                s_card = FR_DISK_ERR;
+                st = SDC_FAILED | SDC_MISC;
+            } else if (at < size) got = dskio_image_read(d, (uint32_t)at, piece, n * COCO3_SDC_BLOCK);
         } else if (!ready()) {
             st = SDC_FAILED | SDC_MISC;
         } else if ((st = file_open(d)) == 0) {
@@ -855,6 +867,18 @@ static void stream(sdc_t *s, const sdc_req_t *q) {
     }
 }
 
+/* ---- the images' rest ------------------------------------------------------- */
+
+/* A piece of an image still coming off the card (dskio.h), with a second
+ * try as a command has. */
+static void load(void) {
+    for (unsigned tries = 0; tries < 2u; tries++) {
+        if (ready() && dskio_sdc_load()) return;
+        unready();
+    }
+    dskio_sdc_load_later();
+}
+
 /* ---- core 1's loop, and the power-on ---------------------------------------- */
 
 void sdcio_poll(void) {
@@ -864,6 +888,8 @@ void sdcio_poll(void) {
     if (q) {
         if ((q->code & 0xF0u) == 0x90u) stream(s, q);
         else command(s, q);
+    } else if (s && dskio_sdc_load_due()) {
+        load();
     }
     atomic_store(&s_busy, false);
 }
