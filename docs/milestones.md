@@ -36,7 +36,7 @@ what is measured and what is only a fit.
   stand-in's for 600 on each GIME and on the HD6309 in 128 KB.
 - `test_mc6809_oracle` allows for the DEC's carry and SYNC's cycle, where
   XRoar is now known to differ. `test_snapshot`'s control, a machine
-  restored a field late, is held at 11 fields and not 150: HBORD's FIRQs
+  restored a cycle out, is held at 11 fields and not 150: HBORD's FIRQs
   bring the ROM's two back into step by about the 45th.
 - The firmware links: without the UART, with it, and on UART0. The first
   attempt did not with the UART, 1,704 bytes over: `c1_edge` had been
