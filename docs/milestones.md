@@ -4,6 +4,24 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## v1.5: SDCX, and the CoCo SDC's mounts sooner
+
+On `main` at 0727e6f, 2026-12-24. **Done: released as v1.5, and the owner
+reports that it runs on the PicoCalc.** It has the two entries below, the
+CoCo SDC's padded names with `..`, and M19.
+
+- The owner had checked both on the PicoCalc before the merge, the second
+  with the release build of 43267e3. Only documents changed between that
+  and the release.
+- All 47 host tests pass on the Mac, none skipped, and CI passes, where
+  those that need a ROM skip. The release firmware links, with v1.4's
+  options.
+- The release's file was built from the tag, so that it reports `v1.5`,
+  and the one downloaded from GitHub is the same byte for byte.
+
+Not recorded: what was run on v1.5 itself. Not measured: a mount's time on
+the board, or the load on either core.
+
 ## M19: the CoCo SDC's mounts, sooner
 
 On branch `sdc-lazy-mount`, 2026-12-24, over `sdc-padded-names`. **Done:
