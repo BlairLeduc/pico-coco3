@@ -10,7 +10,7 @@ On `main` at 0eba696, 2026-12-25. **Done: released as v1.7, and the owner
 reports that it works on the PicoCalc.** It has the two entries below.
 
 - The owner ran the release's own file after it was published, where v1.6's
-  was run before.
+  was run before: GIMESCOR and Pac-Man.
 - 47 of the 50 host tests pass on the Mac, the two synthetic traces among
   them. The three GIMESCOR tests skipped, without the disk: the score of
   2,576 is from the runs in its entry below. CI passes, where those that
@@ -18,9 +18,9 @@ reports that it works on the PicoCalc.** It has the two entries below.
 - The release's file was built from the tag, so that it reports `v1.7`,
   and the one downloaded from GitHub is the same byte for byte.
 
-Not recorded: what was run on v1.7 itself. Not checked on the device: the
-chords fixed for stock keyboard firmware (below), which the release's notes
-say.
+Not recorded: GIMESCOR's score on v1.7 itself, and which GIME was fitted.
+Not checked on the device: the chords fixed for stock keyboard firmware
+(below), which the release's notes say.
 
 ## Menu keys: Tab on the main page, and F1, F2 and Esc with modifiers
 
