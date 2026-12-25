@@ -66,7 +66,9 @@ bool dskio_init(bool psram_ok, uint32_t psram_bytes);
  * the PSRAM: core 0's, between two fields, or core 1's while core 0 is
  * parked. False if a drive it names is empty, or the track written is
  * to a write-protected disk, in which case the track read is unformatted
- * (wd_served). The time taken is in *us. */
+ * (wd_served). One whose track is still on the card, or that writes to
+ * an image not all in yet, is left waiting for core 1 (dskio_sdc_load),
+ * and true. The time taken is in *us. */
 bool dskio_serve(coco3_t *m, uint32_t *us);
 
 /* Core 1's loop, between its other work: once the drives have been quiet
@@ -130,9 +132,27 @@ unsigned dskio_boot(const settings_t *set);
  * An image by the CoCo SDC's rules (dskimg_open_sdc) into its drive, as
  * dskio_insert with no machine to tell.
  *
+ * It goes in with its first DSKIO_PIECE alone, so that a mount takes no
+ * longer for a long image (M19). The rest is read behind it, a piece a
+ * turn of core 1's loop (dskio_sdc_load), and what is asked for before
+ * then at once (dskio_sdc_need). A write waits for all of it, so an image
+ * with changes to put back is always whole. The card must be mounted for
+ * these.
+ *
  * A logical sector (dskimg.h), and the file's bytes as they are: how many
  * were copied, 0 at the end. */
 const char *dskio_sdc_insert(unsigned drive, const char *path);
+/* Bytes [at, at + len) of its image in the PSRAM. False if the card
+ * failed. */
+bool     dskio_sdc_need(unsigned drive, uint32_t at, uint32_t len);
+/* Whether some of it is still to come; whether there is a piece to read
+ * now; it read, false if the card
+ * failed; and the card given up for DSKIO_RETRY_US, in which the WD1793's
+ * tracks not yet read are unformatted ones. */
+bool     dskio_sdc_loading(unsigned drive);
+bool     dskio_sdc_load_due(void);
+bool     dskio_sdc_load(void);
+void     dskio_sdc_load_later(void);
 bool     dskio_sdc_hard(unsigned drive);
 bool     dskio_sdc_sdf(unsigned drive);
 /* What the guest has written put back on the card, which must be mounted.

@@ -99,9 +99,18 @@ unsigned dskimg_put(dskimg_t *d, unsigned h, unsigned c, const uint8_t *trk, uin
  * In an SDF a sector is the track's of that number, 18 numbers to a
  * track, if it has one of 256 bytes. One whose data's CRC is bad is read
  * all the same, and a write mends it. */
-typedef enum { LSN_OK, LSN_NONE, LSN_BAD_ID, LSN_BAD_DATA, LSN_DELETED } lsn_t;
+typedef enum {
+    LSN_OK, LSN_NONE, LSN_BAD_ID, LSN_BAD_DATA, LSN_DELETED,
+    LSN_CARD,   /* dskio.c's: the card failed */
+} lsn_t;
 lsn_t dskimg_lsn_read(const dskimg_t *d, uint32_t lsn, bool one_side, uint8_t buf[256]);
 lsn_t dskimg_lsn_write(dskimg_t *d, uint32_t lsn, bool one_side, const uint8_t buf[256]);
+
+/* The image's bytes that dskimg_get or dskimg_sdf_get reads for side h of
+ * track c, and dskimg_lsn_read for a sector: *len is 0 where there are
+ * none. For a port that has not all of the image yet (dskio.c). */
+void dskimg_side_at(const dskimg_t *d, unsigned h, unsigned c, uint32_t *at, uint32_t *len);
+void dskimg_lsn_at(const dskimg_t *d, uint32_t lsn, bool one_side, uint32_t *at, uint32_t *len);
 
 /* The first part to put back, from `from` (0 to start): a side's number
  * (c * sides + h) or DSKIMG_HEAD, with the bytes [*at, *at + *len) of the

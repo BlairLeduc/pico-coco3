@@ -270,3 +270,31 @@ lsn_t dskimg_lsn_write(dskimg_t *d, uint32_t lsn, bool one_side, const uint8_t b
     dskimg_mark(d, (at + 255u - d->geom.header) / n);
     return LSN_OK;
 }
+
+/* ---- what a read is of ------------------------------------------------------ */
+
+static void clip(const dskimg_t *d, uint32_t *at, uint32_t *len, uint32_t n) {
+    uint32_t have = *at < d->size ? d->size - *at : 0u;
+    *len = have < n ? have : n;
+}
+
+void dskimg_side_at(const dskimg_t *d, unsigned h, unsigned c, uint32_t *at, uint32_t *len) {
+    const jvc_geom_t *g = &d->geom;
+    *at = *len = 0;
+    if (c >= g->tracks || h >= g->sides) return;
+    *at = d->sdf ? record_at(d, h, c) : jvc_offset(g, c, h);
+    clip(d, at, len, d->sdf ? SDF_TRACK : jvc_side_bytes(g));
+}
+
+void dskimg_lsn_at(const dskimg_t *d, uint32_t lsn, bool one_side, uint32_t *at, uint32_t *len) {
+    if (!d->sdf) {
+        *at = lsn_at(d, lsn, one_side);
+        clip(d, at, len, 256u);
+        return;
+    }
+    uint32_t t = lsn / 18u * (one_side ? d->geom.sides : 1u);
+    *at = *len = 0;
+    if (t >= (uint32_t)d->geom.tracks * d->geom.sides) return;
+    *at = SDF_HEAD + t * SDF_TRACK;
+    clip(d, at, len, SDF_TRACK);
+}

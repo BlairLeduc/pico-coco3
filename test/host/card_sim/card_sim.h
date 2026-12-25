@@ -30,9 +30,11 @@ typedef struct {
     unsigned fail;        /* this many transfers fail, the volume with
                              them until it is mounted again             */
     unsigned mounts;
+    unsigned got;         /* bytes read from its files                  */
     unsigned us;          /* time_us_32's                               */
     bool     say;         /* the log to stderr                          */
 } card_sim_t;
 extern card_sim_t g_card;
+extern unsigned   sim_core;   /* pico/platform.h                       */
 
 #endif /* PICO_COCO3_CARD_SIM_H */

@@ -27,6 +27,7 @@
 
 uint8_t    sim_psram[SIM_PSRAM];
 card_sim_t g_card;
+unsigned   sim_core = 1;
 
 static char     s_root[512];
 static unsigned s_gen;
@@ -254,6 +255,7 @@ FRESULT f_read(FIL *f, void *to, UINT n, UINT *got) {
     *got = 0;
     FRESULT r = open_ok(f);
     if (r == FR_OK) *got = (UINT)fread(to, 1, n, f->f);
+    g_card.got += *got;
     return r;
 }
 
@@ -291,6 +293,8 @@ static void info(const char *p, const char *name, FILINFO *fi) {
     if (S_ISDIR(st.st_mode)) fi->fattrib |= AM_DIR;
     else fi->fsize = (FSIZE_t)st.st_size;
     if (!(st.st_mode & S_IWUSR)) fi->fattrib |= AM_RDO;
+    fi->fdate = (WORD)((uint32_t)st.st_mtime >> 16);
+    fi->ftime = (WORD)st.st_mtime;
 }
 
 FRESULT f_stat(const char *path, FILINFO *fi) {

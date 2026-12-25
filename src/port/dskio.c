@@ -21,6 +21,7 @@
 #include "settingsio.h"
 #include "mfmdisk.h"
 #include "rsdos.h"
+#include "sdc.h"
 #include "storage.h"
 
 /* The images' place in the PSRAM: after the guest's RAM, which M11 takes
@@ -40,6 +41,27 @@ static struct {
     bool      hard;       /* a CoCo SDC's hard disk: its first tracks */
     dskimg_t  img;
 } s_drive[COCO3_DISK_DRIVES];
+
+/* The CoCo SDC's images still coming off the card (dskio.h), a piece a
+ * bit. Core 1's, but that core 0 reads `on`, `have` and `failed`, and
+ * writes the bytes it waits for, which only choose the next piece. */
+#define PIECES ((DSKIMG_ROOM + DSKIO_PIECE - 1u) / DSKIO_PIECE)
+static struct {
+    volatile bool     on, failed;
+    volatile uint8_t  have[(PIECES + 7u) / 8u];
+    volatile uint32_t want_at, want_end;
+    uint32_t          size, left, from;   /* bytes to hold, pieces to go  */
+    uint32_t          whole, t0;
+    WORD              date, time;         /* with whole, that it is still
+                                             the same file               */
+} s_load[SDC_DRIVES];
+/* Whose file s_file has open for that, and under which mount; it is
+ * closed for any other use of s_file. */
+static int      s_load_open = -1;
+static unsigned s_load_gen;
+/* When the card may be tried again (dskio_sdc_load_later). */
+static uint32_t s_load_at;
+static bool     s_load_wait;
 
 /* The first slot, past the cache; NULL without the PSRAM. */
 static uint8_t *s_slots;
@@ -105,6 +127,123 @@ bool dskio_init(bool psram_ok, uint32_t psram_bytes) {
     return true;
 }
 
+/* ---- an image's pieces ---------------------------------------------------- */
+
+static bool loading(unsigned drive) {
+    return drive < SDC_DRIVES && s_load[drive].on;
+}
+
+static bool have(unsigned drive, uint32_t piece) {
+    return (s_load[drive].have[piece >> 3] >> (piece & 7u)) & 1u;
+}
+
+static void load_close(void) {
+    if (s_load_open >= 0 && s_load_gen == storage_generation()) (void)f_close(&s_file);
+    s_load_open = -1;
+}
+
+/* The first piece of [at, end) not in yet, or PIECES. Either core's. */
+static uint32_t missing(unsigned drive, uint32_t at, uint32_t end) {
+    if (end > s_load[drive].size) end = s_load[drive].size;
+    for (uint32_t p = at / DSKIO_PIECE; p * DSKIO_PIECE < end; p++)
+        if (!have(drive, p)) return p;
+    return PIECES;
+}
+
+/* The drive's file open in s_file: the one that was mounted, not another
+ * of its name on another card. */
+static bool load_open(unsigned drive) {
+    static FILINFO fi;
+    if (s_load_open == (int)drive && s_load_gen == storage_generation()) return true;
+    load_close();
+    const char *path = s_drive[drive].path;
+    if (f_stat(path, &fi) != FR_OK || fi.fsize != s_load[drive].whole ||
+        fi.fdate != s_load[drive].date || fi.ftime != s_load[drive].time ||
+        f_open(&s_file, path, FA_READ) != FR_OK)
+        return false;
+    s_load_open = (int)drive;
+    s_load_gen = storage_generation();
+    return true;
+}
+
+/* A piece from s_file, open for the drive, into its slot. */
+static bool load_piece(unsigned drive, uint32_t piece) {
+    uint32_t at = piece * DSKIO_PIECE, left = s_load[drive].size - at;
+    UINT n = left < DSKIO_PIECE ? (UINT)left : (UINT)DSKIO_PIECE, done = 0;
+    if (f_lseek(&s_file, at) != FR_OK || f_read(&s_file, s_data, n, &done) != FR_OK || done != n)
+        return false;
+    memcpy(s_slots + drive * DSKIO_SLOT + at, s_data, n);
+    __dmb();   /* there before core 0 is told */
+    s_load[drive].have[piece >> 3] |= (uint8_t)(1u << (piece & 7u));
+    s_load[drive].failed = false;
+    if (--s_load[drive].left == 0) {
+        load_close();
+        __dmb();
+        s_load[drive].on = false;
+        log_core1("  disk         : drive %u: all %lu bytes in, %lu us after it was mounted\n", drive,
+                  (unsigned long)s_load[drive].size, (unsigned long)(time_us_32() - s_load[drive].t0));
+    }
+    return true;
+}
+
+bool dskio_sdc_need(unsigned drive, uint32_t at, uint32_t len) {
+    while (len && loading(drive)) {
+        uint32_t p = missing(drive, at, at + len);
+        if (p == PIECES) break;
+        if (!load_open(drive) || !load_piece(drive, p)) {
+            load_close();
+            return false;
+        }
+    }
+    return true;
+}
+
+bool dskio_sdc_loading(unsigned drive) {
+    return loading(drive);
+}
+
+bool dskio_sdc_load_due(void) {
+    if (!loading(0) && !loading(1)) return false;
+    return !s_load_wait || (int32_t)(time_us_32() - s_load_at) >= 0;
+}
+
+bool dskio_sdc_load(void) {
+    /* What core 0 waits for first, of either drive; then in order. */
+    unsigned drive = SDC_DRIVES;
+    uint32_t p = PIECES;
+    for (unsigned d = 0; d < SDC_DRIVES && p == PIECES; d++)
+        if (loading(d)) p = missing(d, s_load[d].want_at, s_load[d].want_end), drive = d;
+    for (unsigned d = 0; d < SDC_DRIVES && p == PIECES; d++)
+        if (loading(d)) p = missing(d, s_load[d].from, s_load[d].size), drive = d, s_load[d].from = p * DSKIO_PIECE;
+    s_load_wait = false;
+    return p == PIECES || dskio_sdc_need(drive, p * DSKIO_PIECE, 1u);
+}
+
+void dskio_sdc_load_later(void) {
+    s_load_wait = true;
+    s_load_at = time_us_32() + DSKIO_RETRY_US;
+    for (unsigned d = 0; d < SDC_DRIVES; d++) s_load[d].failed = s_load[d].on;
+    log_core1("  disk         : an image's rest cannot be read; again in %u s\n",
+              (unsigned)(DSKIO_RETRY_US / 1000000u));
+}
+
+/* What a request needs of an image still coming: true if it is not in.
+ * A track is a side's bytes; a write, all of it, or it could not go back
+ * whole. */
+static bool waits(unsigned drive, bool put, unsigned h, unsigned c) {
+    if (!loading(drive)) return false;
+    uint32_t at = 0, len = s_load[drive].size;
+    if (!put) dskimg_side_at(&s_drive[drive].img, h, c, &at, &len);
+    if (get_core_num() == 1) return !dskio_sdc_need(drive, at, len);
+    if (missing(drive, at, at + len) == PIECES) {
+        __dmb();   /* the bytes after the bit that says they are there */
+        return false;
+    }
+    s_load[drive].want_at = at;
+    s_load[drive].want_end = at + len;
+    return true;
+}
+
 /* ---- the card ------------------------------------------------------------ */
 
 /* Bytes [at, at + len) of the drive's image onto the file open in s_file,
@@ -134,6 +273,7 @@ static bool put_back(unsigned drive, unsigned most) {
     dskimg_t *d = &s_drive[drive].img;
     if (!d->ndirty) return true;
     uint32_t t0 = time_us_32();
+    load_close();
     if (f_open(&s_file, s_drive[drive].path, FA_READ | FA_WRITE) != FR_OK) {
         s_back_failed++;
         log_core1("  disk         : drive %u: cannot open %s to put back %lu pieces\n", drive,
@@ -262,16 +402,18 @@ static void full_path(const char *path, char out[COCO3_PATH_MAX]) {
 }
 
 /* The file read whole into the drive's slot, its header or OS-9's LSN0
- * read for its shape (jvc.h); or, for the CoCo SDC, what it would hold
- * of it, by its rules (dskimg.h). */
+ * read for its shape (jvc.h); or, for the CoCo SDC, the first piece of
+ * what it would hold of it, by its rules (dskimg.h), the rest to come. */
 static const char *load(unsigned drive, const char *path, bool sdc, bool *protect) {
     static FILINFO fi;
+    uint32_t t0 = time_us_32();
     if (f_stat(path, &fi) != FR_OK) return "NOT ON THE CARD";
     if (fi.fattrib & AM_DIR) return "A FOLDER";
     if (!sdc && fi.fsize > DSKIMG_MAX) return "TOO LARGE";
     if (!s_slots) return "NO PSRAM";
     uint32_t whole = (uint32_t)fi.fsize, size = whole;
     uint8_t *slot = s_slots + drive * DSKIO_SLOT;
+    load_close();
     if (f_open(&s_file, path, FA_READ) != FR_OK) return "CANNOT OPEN";
     bool ok = true;
     if (sdc) {
@@ -284,6 +426,8 @@ static const char *load(unsigned drive, const char *path, bool sdc, bool *protec
             return "TOO LARGE";
         }
     }
+    uint32_t hold = size;
+    if (sdc && size > DSKIO_PIECE) size = DSKIO_PIECE;
     for (uint32_t at = 0; ok && at < size;) {
         UINT n = size - at < DSKIO_PIECE ? (UINT)(size - at) : (UINT)DSKIO_PIECE, done = 0;
         ok = f_read(&s_file, s_data, n, &done) == FR_OK && done == n;
@@ -299,6 +443,18 @@ static const char *load(unsigned drive, const char *path, bool sdc, bool *protec
         if (no) return no;
         s_drive[drive].hard = whole > DSKIMG_MAX && !s_drive[drive].img.sdf;
         *protect |= own;
+        if (hold > size) {
+            memset(&s_load[drive], 0, sizeof s_load[drive]);
+            s_load[drive].have[0] = 1u;
+            s_load[drive].size = hold;
+            s_load[drive].left = (hold - 1u) / DSKIO_PIECE;
+            s_load[drive].whole = whole;
+            s_load[drive].date = fi.fdate;
+            s_load[drive].time = fi.ftime;
+            s_load[drive].t0 = t0;
+            s_load[drive].on = true;   /* core 0 sees no disk until its path */
+            s_load_wait = false;
+        }
         return NULL;
     }
     /* The head again, out of the slot: the first piece is long gone from
@@ -324,6 +480,7 @@ static const char *insert(coco3_t *m, unsigned drive, const char *path, bool sdc
     s_drive[drive].protect = false;
     s_drive[drive].hard = false;
     memset(&s_drive[drive].img, 0, sizeof s_drive[drive].img);
+    if (drive < SDC_DRIVES) s_load[drive].on = false;
     count_backlog();
     unlock();
     if (m) coco3_disk_eject(m, drive);
@@ -397,6 +554,7 @@ const char *dskio_new(coco3_t *m, unsigned drive, const char *dir, const char *n
     if (fr != FR_NO_FILE) return "CARD ERROR";
     /* Empty, so nothing to write through a .new: the file is whole the
      * moment it exists. */
+    load_close();
     if (f_open(&s_file, p, FA_WRITE | FA_CREATE_NEW) != FR_OK) return "CANNOT CREATE";
     if (f_close(&s_file) != FR_OK) {
         (void)f_unlink(p);
@@ -505,7 +663,12 @@ static bool put_track(unsigned drive, unsigned h, unsigned c, const wd1793_t *f)
 
 bool dskio_serve(coco3_t *m, uint32_t *us) {
     *us = 0;
-    if (!coco3_disk_request(m)) return true;
+    const wd_req_t *q = coco3_disk_request(m);
+    if (!q) return true;
+    if (get_core_num() == 0 &&
+        ((q->put && waits(q->put_drive, true, 0, 0) && !s_load[q->put_drive].failed) ||
+         (q->get && waits(q->drive, false, q->side, q->cyl) && !s_load[q->drive].failed)))
+        return true;
     return serve_request(m, time_us_32(), us);
 }
 
@@ -514,11 +677,11 @@ static bool serve_request(coco3_t *m, uint32_t t0, uint32_t *us) {
     wd1793_t *f = coco3_disk_fdc(m);
     bool ok = true;
     if (q.put) {
-        ok = put_track(q.put_drive, q.put_side, q.put_cyl, f);
+        ok = !waits(q.put_drive, true, 0, 0) && put_track(q.put_drive, q.put_side, q.put_cyl, f);
         if (ok) s_put++;
     }
     if (ok && q.get) {
-        ok = get_track(q.drive, q.side, q.cyl, f);
+        ok = !waits(q.drive, false, q.side, q.cyl) && get_track(q.drive, q.side, q.cyl, f);
         if (ok) s_got++;
     }
     *us = time_us_32() - t0;
@@ -549,11 +712,15 @@ bool dskio_sdc_flush(unsigned drive) {
 
 lsn_t dskio_lsn_read(unsigned drive, uint32_t lsn, bool one_side, uint8_t buf[256]) {
     if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0]) return LSN_NONE;
+    uint32_t at, len;
+    dskimg_lsn_at(&s_drive[drive].img, lsn, one_side, &at, &len);
+    if (!dskio_sdc_need(drive, at, len)) return LSN_CARD;
     return dskimg_lsn_read(&s_drive[drive].img, lsn, one_side, buf);
 }
 
 lsn_t dskio_lsn_write(unsigned drive, uint32_t lsn, bool one_side, const uint8_t buf[256]) {
     if (drive >= COCO3_DISK_DRIVES || !s_drive[drive].path[0] || s_drive[drive].protect) return LSN_NONE;
+    if (!dskio_sdc_need(drive, 0, DSKIMG_ROOM)) return LSN_CARD;
     lock();
     lsn_t st = dskimg_lsn_write(&s_drive[drive].img, lsn, one_side, buf);
     count_backlog();
