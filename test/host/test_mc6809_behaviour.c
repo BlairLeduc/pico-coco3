@@ -298,6 +298,31 @@ static int test_cwai(void) {
     return 0;
 }
 
+/* ---- each line behind its own mask ------------------------------------- */
+
+/* A line held through every setting of the masks: taken at the first
+ * boundary its own mask is clear, whatever the other's is. */
+static int test_masks(void) {
+    for (unsigned k = 0; k < 8u; k++) {
+        bool firq = k & 1u;
+        uint8_t cc = (uint8_t)((k & 2u ? MC6809_CC_I : 0u) | (k & 4u ? MC6809_CC_F : 0u));
+        bool take = !(cc & (firq ? MC6809_CC_F : MC6809_CC_I));
+        memset(ram, 0x12, sizeof ram);
+        PUT(0x1000, 0x10, 0xCE, 0x7F, 0x00, 0x12, 0x12, 0x1C, 0xAF, 0x1A, cc);   /* LDS, NOPs, ANDCC, ORCC */
+        boot(&ma, 0x1000);
+        step_n(&ma, 1);
+        if (firq) mc6809_set_firq(&ma.cpu, 1, true);
+        else mc6809_set_irq(&ma.cpu, 1, true);
+        step_n(&ma, 2);
+        CHECK(ma.cpu.pc == 0x1006, "%s taken with both masks set", firq ? "FIRQ" : "IRQ");
+        ma.cpu.cc = cc;
+        step_n(&ma, 1);
+        CHECK((ma.cpu.pc == (firq ? 0xE100 : 0xE000)) == take, "%s with CC=$%02X: PC=%04X", firq ? "FIRQ" : "IRQ",
+              cc, ma.cpu.pc);
+    }
+    return 0;
+}
+
 /* ---- HALT ------------------------------------------------------------ */
 
 static int test_halt(void) {
@@ -312,6 +337,13 @@ static int test_halt(void) {
     mc6809_set_halt(&ma.cpu, false);
     mc6809_run(&ma, 10);
     CHECK(ma.cpu.pc == 0x1005, "released: PC=%04X", ma.cpu.pc);
+
+    /* And with an interrupt waiting that is masked. */
+    boot(&ma, 0x1000);
+    mc6809_set_irq(&ma.cpu, 1, true);
+    mc6809_set_halt(&ma.cpu, true);
+    n = mc6809_run(&ma, 5000);
+    CHECK(n == 5000u && ma.cpu.pc == 0x1000, "halted, IRQ masked: %u cycles, PC=%04X", n, ma.cpu.pc);
     return 0;
 }
 
@@ -504,6 +536,7 @@ int main(void) {
     if (test_firq_irq()) return 1;
     if (test_sync()) return 1;
     if (test_cwai()) return 1;
+    if (test_masks()) return 1;
     if (test_halt()) return 1;
     if (test_count() || test_hcf()) return 1;
     if (test_rmw()) return 1;

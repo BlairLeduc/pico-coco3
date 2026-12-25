@@ -25,6 +25,7 @@
 #include "hardware/timer.h"
 
 #include "config.h"
+#include "handoff.h"
 #include "pwmshape.h"
 
 #define AUDIO_PIN_L 26u   /* PWM5 A, hardware-notes.md §1.1 */
@@ -154,6 +155,22 @@ static void __not_in_flash_func(refill)(unsigned which) {
     dma_channel_set_trans_count(ch, COCO3_DMA_SLOTS_PER_HALF, false);
 }
 
+#if PICO_COCO3_LOAD
+/* The interrupted PC, for the load's report (handoff.h). */
+static void __not_in_flash_func(load_sample)(uint32_t pc) {
+    load_t *d = &g_load;
+    if (!d->sampling || d->samples >= UINT16_MAX) return;
+    d->samples++;
+    uint32_t at = s_at;
+    if (at < sizeof d->at / sizeof d->at[0]) d->at[at]++;
+    if (at == AUDIO_AT_PUSH) return;
+    uint32_t r = (pc - SRAM_BASE) >> 8, f = (pc - XIP_BASE) >> 12;
+    if (r < LOAD_SRAM) d->sram[r]++;
+    else if (f < LOAD_FLASH) d->flash[f]++;
+    else d->other++;
+}
+#endif
+
 static void __not_in_flash_func(audio_irq)(void) {
     for (unsigned which = 0; which < 2u; which++) {
         uint32_t bit = 1u << s_ch[which];
@@ -163,6 +180,19 @@ static void __not_in_flash_func(audio_irq)(void) {
         }
     }
 }
+
+#if PICO_COCO3_LOAD
+static void __attribute__((used)) __not_in_flash_func(audio_irq_load)(const uint32_t *frame) {
+    load_sample(frame[6]);   /* r0-r3, r12, lr, then the PC */
+    audio_irq();
+}
+static void __attribute__((naked)) __not_in_flash_func(audio_irq_entry)(void) {
+    __asm volatile("mrs r0, msp\n b audio_irq_load");
+}
+#define AUDIO_IRQ audio_irq_entry
+#else
+#define AUDIO_IRQ audio_irq
+#endif
 
 void audio_init(void) {
     gpio_set_function(AUDIO_PIN_L, GPIO_FUNC_PWM);
@@ -208,7 +238,7 @@ void audio_init(void) {
     /* Above the default 0x80, so a refill preempts a 4-5 ms southbridge
      * transaction or anything else at default priority
      * (hardware-notes.md §5.4). */
-    irq_set_exclusive_handler(DMA_IRQ_0, audio_irq);
+    irq_set_exclusive_handler(DMA_IRQ_0, AUDIO_IRQ);
     irq_set_priority(DMA_IRQ_0, 0x40);
     irq_set_enabled(DMA_IRQ_0, true);
 

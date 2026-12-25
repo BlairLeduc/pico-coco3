@@ -58,4 +58,11 @@ void settingsio_fail(const char *what, const char *why);
  * or why not, for the menu's status row. */
 const char *settingsio_save(const settings_t *s);
 
+#if PICO_COCO3_LOAD
+/* The last run's load (handoff.h's load_t) as text; what became of it. */
+#define SETTINGSIO_LOAD "/coco/load.txt"
+struct coco3_s;
+const char *settingsio_load_report(const struct coco3_s *m);
+#endif
+
 #endif /* PICO_COCO3_SETTINGSIO_H */

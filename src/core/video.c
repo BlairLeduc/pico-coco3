@@ -50,8 +50,8 @@ unsigned video_active_ticks(const video_line_t *l) {
     return active_ticks(l->init0, l->vres);
 }
 
-unsigned video_line_bytes(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v) {
-    unsigned n = active_ticks(init0, vres) / (32u >> resolution(init0, vmode, vres, pb, sam_v));
+unsigned COCO3_HOT1(video_line_bytes)(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v) {
+    unsigned n = active_ticks(init0, vres) >> (5u - resolution(init0, vmode, vres, pb, sam_v));
     /* Text with attributes fetches a character and its attribute. */
     if (!coco_mode(init0) && !(vmode & 0x80u) && (vres & 1u)) n *= 2u;
     return n;
@@ -59,20 +59,20 @@ unsigned video_line_bytes(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb
 
 /* Rows of 1, 2, 3, 8, 9, 10, 11 lines and none by LPR; 12, 3, 2 by the
  * SAM's V in the VDG's graphics; 12 down to 1 by VSC in its text. */
-static const uint8_t lpr_mask[8] = { 0, 1, 2, 8, 9, 10, 11, 16 };
-static const uint8_t sam_v_mask[8] = { 3, 3, 3, 2, 2, 1, 1, 1 };
-static const uint8_t vsc_mask[16] = { 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 4, 3, 2, 1, 12 };
+static const uint8_t COCO3_HOT2_DATA(lpr_mask)[8] = { 0, 1, 2, 8, 9, 10, 11, 16 };
+static const uint8_t COCO3_HOT2_DATA(sam_v_mask)[8] = { 3, 3, 3, 2, 2, 1, 1, 1 };
+static const uint8_t COCO3_HOT2_DATA(vsc_mask)[16] = { 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 4, 3, 2, 1, 12 };
 
-unsigned video_rowmask(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, uint8_t vsc) {
+unsigned COCO3_HOT1(video_rowmask)(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, uint8_t vsc) {
     if (!coco_mode(init0)) return lpr_mask[vmode & 7u];
     return (pb & PB_AG) ? sam_v_mask[sam_v & 7u] : vsc_mask[vsc & 15u];
 }
 
 /* Bytes a row by HRES: graphics, and text's characters. */
-static const uint8_t bpr_gfx[8] = { 16, 20, 32, 40, 64, 80, 128, 160 };
-static const uint8_t bpr_text[8] = { 32, 40, 32, 40, 64, 80, 64, 80 };
+static const uint8_t COCO3_HOT2_DATA(bpr_gfx)[8] = { 16, 20, 32, 40, 64, 80, 128, 160 };
+static const uint8_t COCO3_HOT2_DATA(bpr_text)[8] = { 32, 40, 32, 40, 64, 80, 64, 80 };
 
-unsigned video_stride(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v,
+unsigned COCO3_HOT1(video_stride)(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v,
                       uint8_t hoff) {
     if (hoff & 0x80u) return 256u;
     unsigned hres = (vres >> 2) & 7u;
@@ -198,6 +198,17 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
     int next = n ? remode(&s, chg, n, &ci, win, (int)a0) : INT32_MAX;
     unsigned pos = a0, at = 0, widen = 0;
     const uint8_t *pal = s.r;
+
+    /* 16 colours at two ticks a pixel, 320 or 256 wide, and no writes:
+     * most games' lines, drawn straight. */
+    if (!n && a0 < a1 && !s.coco && s.bp && s.cres >= 2u && s.ticks == 4u && !s.lose_odd &&
+        l->nbytes * 4u >= aa) {
+        for (; pos < a1; pos += 4u) {
+            uint8_t v = l->data[at++];
+            uint32_t w = (pal[v >> 4] & 0x3Fu) * 0x101u | (pal[v & 15u] & 0x3Fu) * 0x1010000u;
+            memcpy(out + pos, &w, 4);
+        }
+    }
 
     while (pos < a1) {
         if ((int)pos >= next) {

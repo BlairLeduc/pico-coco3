@@ -94,7 +94,7 @@ unsigned COCO3_HOT1(gime_write)(gime_t *g, uint16_t a, uint8_t v) {
     return GIME_W_BORDER | (((was ^ g->sam) & GIME_SAM_TY) ? GIME_W_MAP : 0u);
 }
 
-unsigned gime_snoop(gime_t *g, uint16_t a, uint8_t v) {
+unsigned COCO3_HOT1(gime_snoop)(gime_t *g, uint16_t a, uint8_t v) {
     if (a == 0xFF23u) {
         g->pb_ddr = (v & 0x04u) != 0;
     } else if (a == 0xFF22u && g->pb_ddr) {

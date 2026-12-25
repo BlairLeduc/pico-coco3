@@ -109,8 +109,9 @@ typedef struct {
     bool     stale;
 
     /* Nonzero when the step must look before it fetches: an interrupt line
-     * asserted, an NMI pending, HALT, a wait, or stale. Kept by
-     * mc6809_attn(). */
+     * asserted, an NMI pending, HALT, a wait, or stale. IRQ is held at CC_I's
+     * bit and FIRQ at CC_F's, so that a masked line drops out against CC;
+     * the rest are at bit 0. Kept by mc6809_attn(). */
     uint8_t  attn;
 
     /* The cycle of the current instruction, from 1, on which a data access

@@ -35,13 +35,32 @@
 #define PSRAM_MAX_SELECT_NS      8000u
 #define PSRAM_MIN_DESELECT_NS      18u
 
+/* What must not run from flash and runs once, at boot, runs from the
+ * stack, as crt0 runs a boot stage 2, so that it keeps no SRAM: gathered
+ * in a section of its own, which the linker bounds, copied whole and
+ * entered there. Such a function calls nothing, as a branch out would not
+ * reach (the build's listing was read for that). */
+#define ONCE(name) __attribute__((noinline, used, aligned(4), section("flash_once"))) name
+extern const uint32_t __start_flash_once[], __stop_flash_once[];
+#define ONCE_WORDS 64u
+
+static void __attribute__((noinline)) run_once(void (*fn)(uintptr_t), uintptr_t arg) {
+    uint32_t code[ONCE_WORDS];
+    size_t n = (size_t)(__stop_flash_once - __start_flash_once);
+    if (n > ONCE_WORDS) panic("flash_once is %u words", (unsigned)n);
+    memcpy(code, __start_flash_once, n * sizeof code[0]);
+    __dsb();
+    __isb();
+    ((void (*)(uintptr_t))((uintptr_t)code + ((uintptr_t)fn - (uintptr_t)__start_flash_once)))(arg);
+}
+
 /* Flash XIP runs off clk_sys through the QMI's divider, and the bootrom
  * chose it for 150 MHz. Scale it, and the RX delay, which is in half
  * clk_sys cycles, by the same factor, so the flash sees at 300 MHz
  * exactly the timing it had at 150 (hardware-notes.md §3). From SRAM,
  * with interrupts off: nothing may fetch from flash while its timing
  * changes. Taken from pico-atom's board.c. */
-static void __no_inline_not_in_flash_func(flash_timing_scale)(unsigned mul) {
+static void ONCE(flash_timing_scale)(uintptr_t mul) {
     uint32_t irq = save_and_disable_interrupts();
     uint32_t t = qmi_hw->m[0].timing;
     uint32_t div = (t & QMI_M0_TIMING_CLKDIV_BITS) >> QMI_M0_TIMING_CLKDIV_LSB;
@@ -103,7 +122,7 @@ bool board_init_clocks(void) {
         }
         vreg_set_voltage(VREG_VOLTAGE_1_20);
         busy_wait_us_32(1000);
-        flash_timing_scale(BOARD_MHZ / BOARD_MHZ_BOOT);
+        run_once(flash_timing_scale, BOARD_MHZ / BOARD_MHZ_BOOT);
         if (!set_sys_clock_khz(BOARD_MHZ * 1000u, false)) {
             /* The flash stays slower than it need be; the rail stays up.
              * Neither is a fault, and the caller says the clock failed. */
@@ -250,6 +269,8 @@ void board_identify(board_info_t *info) {
     info->clk_peri_hz = clock_get_hz(clk_peri);
 #if PICO_RP2350
     info->qmi_timing  = qmi_hw->m[0].timing;
+    info->flash_rfmt  = qmi_hw->m[0].rfmt;
+    info->flash_rcmd  = qmi_hw->m[0].rcmd;
     info->vreg_mv     = 550u + 50u * (unsigned)vreg_get_voltage();
 #endif
 }

@@ -64,7 +64,98 @@ static int first_active(void) {
     return -1;
 }
 
+/* What the plan leaves out: whatever is changed of a line, in any mode, a
+ * row that draws otherwise is sent; and in the modes games use, one that
+ * draws the same because only the timer's flip or a colour it does not
+ * show moved, is not. */
+static uint32_t rs = 99u;
+static unsigned rnd(void) {
+    rs = rs * 1664525u + 1013904223u;
+    return rs >> 16;
+}
+
+static int test_plan(void) {
+    static video_frame_t f;
+    static panel_t q;
+    static uint16_t a[COCO3_PANEL_W], b[COCO3_PANEL_W];
+    panel_init(&q);
+    unsigned drawn = 0, sent = 0, flips = 0, unseen = 0, kinds[4] = { 0 };
+    for (unsigned t = 0; t < 60000u; t++) {
+        memset(&f, 0, sizeof f);
+        f.lines = 1;
+        video_line_t *l = &f.line[0];
+        l->kind = (rnd() & 7u) ? VIDEO_ACTIVE : VIDEO_BORDER;
+        l->border = rnd() & 63u;
+        l->init0 = (rnd() & 3u) ? 0u : 0x80u;
+        l->vmode = (uint8_t)rnd();
+        l->vres = (uint8_t)rnd();
+        l->pb = (uint8_t)rnd();
+        l->sam_v = rnd() & 7u;
+        l->row = rnd() & 15u;
+        l->rowmask = rnd() & 15u;
+        l->blink = rnd() & 1u;
+        l->start = 185;
+        l->flash = rnd() & 1u;
+        l->nbytes = (uint8_t)video_line_bytes(l->init0, l->vmode, l->vres, l->pb, l->sam_v);
+        for (unsigned i = 0; i < 16u; i++) l->palette[i] = rnd() & 63u;
+        unsigned few = rnd();                       /* some lines of few colours */
+        for (unsigned i = 0; i < l->nbytes; i++) l->data[i] = (uint8_t)(rnd() & ((few & 1u) ? 0x33u : 0xFFu));
+        if (!(rnd() & 7u)) {
+            l->nchg = 1;
+            f.nchg = 1;
+            video_pool(&f)[0] = (video_change_t){ (uint16_t)(rnd() % 900u), (uint8_t)(rnd() % VIDEO_REGS),
+                                         (uint8_t)(rnd() & 63u) };
+        }
+        panel_set_video(&q, t & 1u, COMPOSITE_FULL, false);
+        q.top = 0;
+        q.valid = false;
+        (void)panel_plan(&q, &f, dirty);
+        int top = q.top;
+        q.top = 0;
+        panel_row(&q, &f, 0, a);
+        q.top = top;
+        unsigned what = rnd() % 14u;
+        switch (what) {
+        case 0:  l->blink = !l->blink; break;
+        case 1: case 2: case 3: l->palette[rnd() & 15u] ^= (uint8_t)(1u << rnd() % 6u); break;
+        case 4: case 5: if (l->nbytes) l->data[rnd() % l->nbytes] ^= (uint8_t)(1u << (rnd() & 7u)); break;
+        case 6:  l->border ^= (uint8_t)(1u << rnd() % 6u); break;
+        case 7:  l->vmode ^= (uint8_t)(1u << (rnd() & 7u)); break;
+        case 8:  l->vres ^= (uint8_t)(1u << (rnd() & 7u)); break;
+        case 9:  l->pb ^= (uint8_t)(1u << (rnd() & 7u)); break;
+        case 10: l->row = (l->row + 1u) & 15u; break;
+        case 11: l->rowmask ^= (uint8_t)(1u << (rnd() & 3u)); break;
+        case 12: l->init0 ^= 0x80u; break;
+        default:
+            if (l->nchg) video_pool(&f)[0].v ^= 1u;
+            else l->sam_v ^= 1u;
+            break;
+        }
+        (void)panel_plan(&q, &f, dirty);
+        unsigned y = (unsigned)(0 - q.top);
+        bool d = q.top <= 0 && y < COCO3_PANEL_H && dirty[y];
+        q.top = 0;
+        panel_row(&q, &f, 0, b);
+        bool differ = memcmp(a, b, sizeof a) != 0;
+        CHECK(!differ || d, "trial %u: change %u drew another row and was not sent (vmode %02X vres %02X init0 %02X)",
+              t, what, l->vmode, l->vres, l->init0);
+        drawn += differ;
+        sent += d;
+        kinds[what == 0u ? 0 : what <= 3u ? 1 : what <= 5u ? 2 : 3] += differ;
+        bool bp = !(l->init0 & 0x80u) && (l->vmode & 0x80u) && l->kind == VIDEO_ACTIVE && !l->nchg;
+        if (bp && what == 0u) { flips++; CHECK(!d, "trial %u: a graphics line sent for the timer's flip", t); }
+        if (bp && what >= 1u && what <= 3u && !differ && (few & 1u) && (l->vres & 3u) >= 2u)
+            unseen += !d;
+    }
+    CHECK(drawn > 10000u && sent < 50000u && flips > 500u && unseen > 500u && kinds[0] > 20u &&
+              kinds[1] > 1000u && kinds[2] > 1000u && kinds[3] > 1000u,
+          "too few of a kind: %u drawn, %u sent, %u flips, %u unseen, %u %u %u %u", drawn, sent, flips,
+          unseen, kinds[0], kinds[1], kinds[2], kinds[3]);
+    return 0;
+}
+
 int main(void) {
+    if (test_plan()) return 1;
     panel_init(&p);
 
     /* Every colour alone is its guns, on each monitor. */

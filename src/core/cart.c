@@ -326,7 +326,7 @@ bool COCO3_HOT1(cart_io_write)(coco3_t *m, uint16_t a, bool scs, uint8_t v, uint
     return false;
 }
 
-uint32_t cart_beside(const coco3_t *m) {
+uint32_t COCO3_HOT1(cart_beside)(const coco3_t *m) {
     uint32_t sum = 0;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         const cart_t *c = &m->port.slot[s];
@@ -339,7 +339,7 @@ uint32_t cart_beside(const coco3_t *m) {
     return level > COCO3_SOUND_LEVEL_MAX ? COCO3_SOUND_LEVEL_MAX : level;
 }
 
-int32_t cart_side(const coco3_t *m) {
+int32_t COCO3_HOT1(cart_side)(const coco3_t *m) {
     int32_t diff = 0;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         const cart_t *c = &m->port.slot[s];
@@ -385,6 +385,10 @@ void cart_reset_select(coco3_t *m) {
 
 void cart_ssc_run(coco3_t *m, uint64_t now) {
     if (cart_ssc_live(&m->port)) ssc_run(&m->port.ssc, ssc_rom(m), ssc_al2(m), now);
+}
+
+void cart_ssc_before(coco3_t *m, uint64_t now) {
+    if (cart_ssc_live(&m->port)) ssc_run_unless_quiet(&m->port.ssc, ssc_rom(m), ssc_al2(m), now);
 }
 
 static bool ssc_take(coco3_t *m, uint32_t rom_at, uint32_t al2_at) {

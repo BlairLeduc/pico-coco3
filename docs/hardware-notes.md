@@ -767,6 +767,25 @@ its edge passes on one boot and fails on the next, so take the middle of
 the window, not an edge that passed once. One board, one temperature:
 qualify again on another board, or hot.
 
+**A program can be started with the flash on one wire.** On 2026-12-24 a
+Pico Plus 2 W in a PicoCalc, started from its SD card, was found with the
+QMI's flash window at read command `03h`, every field on one wire (`rfmt`
+`0x1000`), clkdiv 6 and RX delay 2 at 150 MHz: 25 MHz. The boot had the
+divider and delay doubled for 300 MHz and nothing else, so it stayed at 25,
+and 4 KB read in sequence past the cache took 1,330 µs. A miss of the XIP
+cache, 8 bytes at an address of its own, is then 96 clocks, 3.8 µs, against
+some 0.26 for one in the PSRAM: code that misses often, large interpreters
+above all, runs many times slower, and nothing looks wrong. The other Plus
+2 W above read its image 3.5 times as fast at 50 MHz as one wire can. What
+left it so is not known; the program's starter is suspected. So read
+`qmi_hw->m[0].rfmt` and `rcmd` at boot, not only the timing. The faster
+reads are `EBh`, four wires, which the part's QE bit must allow, and `BBh`,
+two, which needs no bit.
+Changing to one is not proved here: a build that did so at boot, after
+checking it against the program's own words, started to a black screen on
+that board, cause unknown. Check with the PSRAM's traffic in between, and
+with a probe attached.
+
 **The core rail survives a reset.** A 150 MHz build flashed over SWD after a
 300 MHz run, or restarted by the watchdog, comes back with the rail still at
 1.20 V: the regulator is not in the domain a system reset clears. The QMI

@@ -14,6 +14,9 @@ boot_report_t g_boot;
 volatile uint8_t g_view;
 ui_t g_ui;
 park_job_t g_park;
+#if PICO_COCO3_LOAD
+load_t g_load;
+#endif
 
 static spin_lock_t *s_lock;
 

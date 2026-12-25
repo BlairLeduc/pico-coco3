@@ -19,6 +19,9 @@
 #include <string.h>
 
 #include "hardware/clocks.h"
+#if PICO_COCO3_LOAD
+#include "hardware/structs/xip_ctrl.h"
+#endif
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 
@@ -296,6 +299,85 @@ static void permille(char *out, size_t n, uint32_t v) {
     snprintf(out, n, "%lu.%lu", (unsigned long)(v / 10u), (unsigned long)(v % 10u));
 }
 
+#if PICO_COCO3_LOAD
+/* The run since the last park, for the menu's About (handoff.h). */
+static struct {
+    uint64_t us, ticks, insns;
+    uint32_t c1_us, underruns, late, dropped, worst_us, over, edges;
+} s_run;
+
+static void run_counts(uint32_t *underruns, uint32_t *late) {
+    *underruns = *late = 0;
+#if PICO_COCO3_AUDIO
+    audio_stats_t au;
+    audio_stats(&au, false);
+    *underruns = au.underrun_samples;
+    *late = au.late_refills;
+#endif
+}
+
+static void run_start(const coco3_t *m) {
+    memset(&s_run, 0, sizeof s_run);
+    s_run.us = time_us_64();
+    s_run.ticks = coco3_ticks(m);
+    s_run.c1_us = g_c1.busy_us;
+    s_run.dropped = g_pool.dropped;
+    s_run.insns = m->cpu.instructions;
+    s_run.edges = m->sound_edges;
+    run_counts(&s_run.underruns, &s_run.late);
+    memset(&g_load, 0, sizeof g_load);
+    g_load.sampling = true;
+}
+
+static uint32_t run_ms(void) { return (uint32_t)((time_us_64() - s_run.us) / 1000u); }
+
+/* The XIP cache's counters, both cores', from a field's start. */
+static void run_begin(void) {
+    xip_ctrl_hw->ctr_acc = 0;   /* any write clears it */
+    xip_ctrl_hw->ctr_hit = 0;
+}
+
+static void run_field(uint32_t us, uint32_t run_us) {
+    uint32_t hit = xip_ctrl_hw->ctr_hit, acc = xip_ctrl_hw->ctr_acc;
+    uint32_t miss = acc > hit ? acc - hit : 0u;
+    load_t *d = &g_load;
+    d->fields++;
+    d->busy_us += us;
+    d->run_us += run_us;
+    d->acc += acc;
+    d->miss += miss;
+    if (us > s_run.worst_us) s_run.worst_us = us;
+    if (us > 16683u) s_run.over++;
+    if (us > 15500u && d->slow_n++ < LOAD_EVENTS) {
+        unsigned i = d->slow_n - 1u;
+        d->slow[i].ms = run_ms();
+        d->slow[i].us = (uint16_t)(us > UINT16_MAX ? UINT16_MAX : us);
+        d->slow[i].run_us = (uint16_t)(run_us > UINT16_MAX ? UINT16_MAX : run_us);
+        d->slow[i].miss = miss;
+    }
+}
+
+static void run_end(const coco3_t *m) {
+    uint64_t wall = time_us_64() - s_run.us + 1u;
+    uint32_t under, late;
+    run_counts(&under, &late);
+    load_t *d = &g_load;
+    d->sampling = false;
+    d->secs = (uint32_t)(wall / 1000000u);
+    d->speed = (uint32_t)((coco3_ticks(m) - s_run.ticks) * 1000000u / COCO3_TICK_HZ * 1000u / wall);
+    d->busy = (uint32_t)(d->busy_us * 1000u / wall);
+    d->core1 = (uint32_t)((uint64_t)(g_c1.busy_us - s_run.c1_us) * 1000u / wall);
+    d->mean_us = (uint32_t)(d->busy_us / (d->fields + 1u));
+    d->worst_us = s_run.worst_us;
+    d->over = s_run.over;
+    d->underruns = under - s_run.underruns;
+    d->late = late - s_run.late;
+    d->dropped = g_pool.dropped - s_run.dropped;
+    d->insns = m->cpu.instructions - s_run.insns;
+    d->edges = m->sound_edges - s_run.edges;
+}
+#endif
+
 #if PICO_COCO3_AUDIO
 /* The heartbeat's audio line: samples consumed a second against the
  * nominal rate, the queue, and the two failures counted apart (audio.h). */
@@ -324,6 +406,15 @@ static void log_gap(void) {
     };
     audio_gap_t g;
     if (!audio_gap(&g)) return;
+#if PICO_COCO3_LOAD
+    if (g_load.gap_n++ < LOAD_EVENTS) {
+        unsigned i = g_load.gap_n - 1u;
+        g_load.gap[i].ms = (g.start_us - (uint32_t)s_run.us) / 1000u;
+        g_load.gap[i].push_us = g.push_us;
+        g_load.gap[i].samples = (uint16_t)g.samples;
+        g_load.gap[i].at = (uint16_t)g.at;
+    }
+#endif
     log_printf("  audio gap    : %lu samples at %lu.%06lu s; core 0 in %s for %lu us, "
                "%lu us since the last push\n",
                (unsigned long)g.samples, (unsigned long)(g.start_us / 1000000u),
@@ -377,6 +468,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
     (void)apply_ui(m, k);
     window_t hb;
     window_start(&hb, m, late);
+#if PICO_COCO3_LOAD
+    run_start(m);
+#endif
 
     int fi = pool_claim();
     coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
@@ -401,6 +495,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
 
         AT(AUDIO_AT_KEYS);
         uint32_t t_busy = time_us_32();
+#if PICO_COCO3_LOAD
+        run_begin();
+#endif
         /* Keys first, so the matrix the guest scans this field is the
          * one the events describe (CoCo §11.1). */
         uart_keys(k, m);
@@ -426,6 +523,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
          * and the keys from none held: theirs were not the guest's. */
         if (why != PARK_NONE || g_ui.power) {
             AT(AUDIO_AT_PARK);
+#if PICO_COCO3_LOAD
+            run_end(m);
+#endif
             uint32_t parked = why != PARK_NONE ? park(m, why, page, alt) : 0u;
             AT(AUDIO_AT_APPLY);
             keymatrix_init(k);
@@ -444,6 +544,9 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                                                                              : "pause",
                            (unsigned long)parked);
             window_start(&hb, m, late);
+#if PICO_COCO3_LOAD
+            run_start(m);
+#endif
             /* The park is not this window's work: busy from here. */
             t_busy = time_us_32();
 #if PICO_COCO3_AUDIO
@@ -517,7 +620,11 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
                       : coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN);
 #endif
         hb.run_us += run_us;
-        hb.busy_us += time_us_32() - t_busy;
+        uint32_t field_us = time_us_32() - t_busy;
+        hb.busy_us += field_us;
+#if PICO_COCO3_LOAD
+        run_field(field_us, run_us);
+#endif
 #if PICO_COCO3_AUDIO
         /* Blocks while the queue is full: this is the throttle, on the
          * PWM wrap, which shares clk_sys with nothing that drifts (EL

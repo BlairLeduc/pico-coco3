@@ -278,6 +278,25 @@ static int test_snapshot(void) {
  * taken at once (ssc.c) end where stepping every one does: two machines,
  * one exact, through idling, speech and idling again. */
 static guest3_t e;
+
+/* A field with the sound's multiplexer written 64 times in it, as a game
+ * that plays samples and reads the joysticks does: no run between two
+ * writes is as long as a pass of the 7040's idle loop. */
+static uint32_t s_heard[2];   /* each machine's samples, hashed */
+static void busy_field(coco3_t *m) {
+    for (unsigned i = 0; i < 64u; i++) {
+        (void)coco3_run(m, 3600);
+        bus_write(m, 0xFF01, (i & 7u) ? 0x34 : 0x3C);
+        bus_write(m, 0xFF23, 0x3C);
+        (void)bus_read(m, 0xFF22);
+    }
+    (void)coco3_run_field(m);
+    static int16_t pcm[COCO3_AUDIO_BUF_LEN];
+    uint32_t *h = &s_heard[m == &e.m];
+    for (size_t n; (n = coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN)) > 0;)
+        for (size_t i = 0; i < n; i++) *h = (*h ^ (uint16_t)pcm[i]) * 16777619u;
+}
+
 static int test_skip(void) {
     build_ssc();
     twin(&e, &g);
@@ -292,8 +311,93 @@ static int test_skip(void) {
             coco3_run_field(m);
         }
         for (int f = 0; f < 600; f++) coco3_run_field(m);
+        /* The same from such fields, a word begun and ended in them. */
+        uint32_t was = m->port.ssc.skipped;
+        for (int f = 0; f < 300; f++) busy_field(m);
+        uint32_t idle = m->port.ssc.skipped - was;
+        CHECK(pass ? idle == 0 : idle > 300u * 5u, "%u passes skipped in 300 busy fields", idle);
+        for (const char *p = "SO.\r"; *p; p++) {
+            while (!(bus_read(m, 0xFF7E) & 0x80)) busy_field(m);
+            bus_write(m, 0xFF7E, (uint8_t)*p);
+            busy_field(m);
+        }
+        for (int f = 0; f < 200; f++) busy_field(m);
     }
+    CHECK(s_heard[0] == s_heard[1], "the busy fields' samples parted");
+    CHECK(g.m.sound_edges == e.m.sound_edges && g.m.port.ssc.level == e.m.port.ssc.level,
+          "the bus moved %u times, and %u stepping", g.m.sound_edges, e.m.sound_edges);
     const ssc_t *a = &g.m.port.ssc, *b = &e.m.port.ssc;
+    /* Left behind at a field's end while it is quiet, and then to the same. */
+    CHECK(coco3_ticks(&g.m) == coco3_ticks(&e.m), "the two machines' clocks parted");
+    cart_ssc_run(&g.m, coco3_ticks(&g.m));
+    /* Left behind only up to the timer's next interrupt, and not at all
+     * once a byte is written. */
+    unsigned quiet = 0, lagged = 0;
+    static guest3_t q;
+    twin(&q, &g);
+    for (int f = 0; f < 200; f++) {
+        coco3_run_field(&q.m);
+        const ssc_t *s = &q.m.port.ssc;
+        lagged += s->cycle0 + (s->cpu.cycles + 1000u) * SSC_TICKS_PER_CYCLE < coco3_ticks(&q.m);
+        if (s->quiet_until <= s->cpu.cycles) continue;
+        quiet++;
+        CHECK(s->quiet_until == s->cpu.cycles + tms7000_timer_horizon(&s->cpu),
+              "quiet until %llu, the timer's interrupt %llu", (unsigned long long)s->quiet_until,
+              (unsigned long long)(s->cpu.cycles + tms7000_timer_horizon(&s->cpu)));
+    }
+    CHECK(lagged > 100u, "left behind at the end of %u fields of 200", lagged);
+    CHECK(quiet > 100u, "quiet at the end of %u fields of 200", quiet);
+    bus_write(&q.m, 0xFF7E, 'A');
+    (void)coco3_run(&q.m, 4000);
+    uint64_t behind = q.m.port.ssc.cpu.cycles;
+    bus_write(&q.m, 0xFF23, 0x3C);
+    CHECK(q.m.port.ssc.cpu.cycles > behind, "a byte written, and the 7040 left behind");
+    for (int f = 0; f < 200; f++) coco3_run_field(&q.m);
+    /* A snapshot of a machine left behind is one like any other, and takes
+     * no promise of quiet from the machine it is read into. */
+    static mem_t lag;
+    for (int f = 0; f < 8 && coco3_ticks(&q.m) - q.m.port.ssc.cycle0 <
+                             (q.m.port.ssc.cpu.cycles + 5000u) * SSC_TICKS_PER_CYCLE; f++)
+        coco3_run_field(&q.m);
+    snap_status_t st = mem_save(&lag, &q.m, NULL);
+    CHECK(st == SNAP_OK, "saved left behind: %s", snapshot_status_str(st));
+    q.m.port.ssc.quiet_until = UINT64_MAX;
+    st = mem_load(&lag, &q.m);
+    CHECK(st == SNAP_OK, "loaded, saved left behind: %s", snapshot_status_str(st));
+    CHECK(q.m.port.ssc.quiet_until == 0, "quiet by another machine's promise");
+    /* A tone the AY goes on with while the 7040 repeats itself is heard to
+     * the field, as stepping has it: each brought up and given the same. */
+    static guest3_t w;
+    static const uint8_t tone[][2] = { { 0, 200 }, { 1, 1 }, { 7, 0x3E }, { 8, 15 } };
+    twin(&w, &g);
+    w.m.port.ssc.exact = true;
+    cart_ssc_run(&q.m, coco3_ticks(&q.m));
+    twin(&q, &w);
+    q.m.port.ssc.exact = false;
+    uint32_t heard[2] = { 0, 0 }, loud = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        coco3_t *m = pass ? &w.m : &q.m;
+        for (int f = 0; f < 40; f++) coco3_run_field(m);
+        ssc_t *s = &m->port.ssc;
+        cart_ssc_run(m, coco3_ticks(m));
+        uint64_t at = (coco3_ticks(m) - s->cycle0) / SSC_TICKS_PER_AY;
+        for (unsigned i = 0; i < 4u; i++) {
+            ay8912_bus(&s->ay, AY_BUS_LATCH, tone[i][0], at);
+            ay8912_bus(&s->ay, AY_BUS_WRITE, tone[i][1], at);
+        }
+        ay8912_bus(&s->ay, AY_BUS_INACTIVE, 0, at);
+        for (int f = 0; f < 30; f++) {
+            static int16_t pcm[COCO3_AUDIO_BUF_LEN];
+            coco3_run_field(m);
+            for (size_t n; (n = coco3_audio_drain(m, pcm, COCO3_AUDIO_BUF_LEN)) > 0;)
+                for (size_t i = 0; i < n; i++) {
+                    if (f >= 2) heard[pass] = (heard[pass] ^ (uint16_t)pcm[i]) * 16777619u;
+                    if (f >= 2 && (pcm[i] > 500 || pcm[i] < -500)) loud++;
+                }
+        }
+    }
+    CHECK(loud > 1000u, "no tone to hear: %u samples", loud);
+    CHECK(heard[0] == heard[1], "the AY's tone parted from stepping");
     CHECK(a->skipped > 1000u && b->skipped == 0, "skipped %u passes, and %u exact", a->skipped, b->skipped);
     CHECK(a->cpu.pc == b->cpu.pc && a->cpu.cycles == b->cpu.cycles &&
           a->cpu.instructions == b->cpu.instructions && a->cpu.t1_dec == b->cpu.t1_dec &&

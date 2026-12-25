@@ -10,6 +10,7 @@
 #include "bus.h"
 #include "coco3.h"
 #include "panel.h"
+#include "snap_util.h"
 #include "test_util.h"
 #include "video.h"
 
@@ -209,6 +210,126 @@ static int test_border_hash(void) {
     return 0;
 }
 
+/* ---- the field's next step, kept (coco3.h's fs_due) -------------------- */
+
+/* Two machines given the same: one keeps the tick the field next steps
+ * at, the other works it out again before everything it does. */
+static coco3_t kept, fresh;
+static uint8_t kept_ram[COCO3_RAM_MAX], fresh_ram[COCO3_RAM_MAX];
+static video_frame_t kept_f, fresh_f;
+static mem_t saved;
+
+static uint32_t due_s = 7u;
+static unsigned due_rnd(void) {
+    due_s = due_s * 1664525u + 1013904223u;
+    return due_s >> 16;
+}
+
+static int due_agrees(int step, unsigned op) {
+    const coco3_t *a = &kept, *b = &fresh;
+    CHECK(coco3_ticks(a) == coco3_ticks(b) && a->cpu.pc == b->cpu.pc && a->fields == b->fields &&
+              a->v_next == b->v_next && a->v_active == b->v_active && a->line0 == b->line0,
+          "step %d, op %u: the field parted", step, op);
+    CHECK(a->gime.irq == b->gime.irq && a->cpu.irq == b->cpu.irq && a->pia0.b.cr == b->pia0.b.cr &&
+              a->vbord_due == b->vbord_due,
+          "step %d, op %u: the interrupts parted", step, op);
+    CHECK(a->vid_b == b->vid_b && a->vid_row == b->vid_row && a->vid_xoff == b->vid_xoff &&
+              a->vid_stride == b->vid_stride && a->vid_hb_due == b->vid_hb_due,
+          "step %d, op %u: the picture's counts parted", step, op);
+    CHECK(kept_f.lines == fresh_f.lines && kept_f.nchg == fresh_f.nchg, "step %d, op %u: %u lines, not %u",
+          step, op, kept_f.lines, fresh_f.lines);
+    for (unsigned y = 0; y < kept_f.lines; y++) {
+        const video_line_t *l = &kept_f.line[y], *n = &fresh_f.line[y];
+        CHECK(l->kind == n->kind && l->row == n->row && l->nbytes == n->nbytes && l->vres == n->vres &&
+                  !memcmp(l->data, n->data, l->nbytes),
+              "step %d, op %u: line %u parted", step, op, y);
+    }
+    return 0;
+}
+
+static int test_due(void) {
+    memset(rom, 0x12, sizeof rom);
+    rom[0] = 0x20; rom[1] = 0xFE;                 /* $8000: BRA * */
+    rom[0x7FFE] = 0x80; rom[0x7FFF] = 0x00;
+    coco3_config_t cfg;
+    coco3_config_default(&cfg);
+    coco3_t *mc[2] = { &kept, &fresh };
+    video_frame_t *fr[2] = { &kept_f, &fresh_f };
+    for (unsigned k = 0; k < 2u; k++) {
+        coco3_init(mc[k], &cfg, k ? fresh_ram : kept_ram);
+        coco3_load_rom(mc[k], rom, sizeof rom);
+        coco3_power_on(mc[k]);
+        for (uint32_t i = 0; i < 512u * 1024u; i++) mc[k]->ram[i] = (uint8_t)(i * 31u >> 3);
+        coco3_set_frame(mc[k], fr[k]);
+    }
+    CHECK(mem_save(&saved, &kept, NULL) == SNAP_OK, "the state was not saved");
+    static const uint8_t regs[8] = { 0x90, 0x98, 0x98, 0x99, 0x99, 0x99, 0x9F, 0x92 };
+    for (int s = 0; s < 60000; s++) {
+        unsigned op = due_rnd() % 400u;
+        uint8_t v = (uint8_t)due_rnd(), reg = regs[due_rnd() % 8u];
+        uint32_t t = op % 7u ? due_rnd() % 700u + 1u : due_rnd() % 20000u + 1u;
+        if (reg == 0x90u) v |= 0x20u;             /* IEN */
+        if (reg == 0x92u) v = 0x08u;              /* VBORD */
+        for (unsigned k = 0; k < 2u; k++) {
+            coco3_t *m = mc[k];
+            if (k) m->fs_due = 0;
+            if (op == 0u) {
+                coco3_reset(m);
+            } else if (op == 1u) {
+                coco3_set_frame(m, NULL);
+            } else if (op < 5u) {
+                fr[k]->lines = 0;
+                coco3_set_frame(m, fr[k]);
+            } else if (op == 5u) {                /* back to an earlier time */
+                CHECK(mem_load(&saved, m) == SNAP_OK, "the state was refused");
+            } else if (op == 6u) {
+                coco3_run_field(m);               /* where the board saves */
+                if (k) CHECK(mem_save(&saved, m, NULL) == SNAP_OK, "the state was not saved");
+            } else if (op < 150u) {
+                bus_write(m, (uint16_t)(0xFF00u | reg), v);
+            }
+            if (k) m->fs_due = 0;
+            coco3_run(m, t);
+        }
+        if (due_agrees(s, op)) return 1;
+    }
+    /* A copy of a machine with a frame, into one without. */
+    static coco3_t copy;
+    static uint8_t copy_ram[COCO3_RAM_MAX];
+    coco3_init(&copy, &cfg, copy_ram);
+    for (unsigned k = 0; k < 2u; k++) coco3_set_frame(mc[k], fr[k]);
+    coco3_run(&kept, 5000u);
+    coco3_copy(&copy, &kept);
+    CHECK(copy.fs_due == 0 && !copy.frame, "a copy without the frame kept the frame's next step");
+    return 0;
+}
+
+/* A line's bytes against RAM, at every HOFF: they wrap in the 256 from
+ * the line's address, across the 8 KB blocks too. */
+static int test_hoff_bytes(void) {
+    static const uint8_t rest[] = { 0x20, 0xFE };
+    boot(0x00, rest, sizeof rest);
+    for (uint32_t i = 0; i < 0x10000u; i++) ram[0x60000u + i] = (uint8_t)(i ^ (i >> 7) ^ (i >> 11));
+    for (unsigned h = 0; h < 128u; h++) {
+        bus_write(&m, 0xFF9F, (uint8_t)h);
+        for (unsigned f = 0; f < 2u; f++) (void)coco3_run_field(&m);
+        unsigned y = 0;
+        for (unsigned r = 0; r < frame.lines; r++) {
+            const video_line_t *l = &frame.line[r];
+            if (l->kind != VIDEO_ACTIVE) continue;
+            for (unsigned k = 0; k < l->nbytes; k++) {
+                uint32_t a = 0x60000u + y * 160u + ((2u * h + k) & 0xFFu);
+                CHECK(l->data[k] == ram[a], "HOFF %u, line %u, byte %u: %02X, not %02X", h, y, k,
+                      l->data[k], ram[a]);
+                if (l->data[k] != ram[a]) return 1;
+            }
+            y++;
+        }
+        CHECK(y == 192u, "%u lines of picture", y);
+    }
+    return 0;
+}
+
 int main(void) {
     const video_change_t *c = NULL;
     if (test_many()) return 1;
@@ -362,5 +483,7 @@ int main(void) {
         }
     }
     CHECK(slow > 50u && odd > 50u, "%u slow, %u fast out of its phase", slow, odd);
+    if (test_hoff_bytes()) return 1;
+    if (test_due()) return 1;
     TEST_DONE();
 }

@@ -101,37 +101,68 @@ int panel_top(const panel_t *p, const video_frame_t *f) {
     return (first + last + 1) / 2 - (int)(COCO3_PANEL_H / 2u);
 }
 
-/* FNV-1a over what video_render reads of a line, never 0: 0 is a black
+/* The palette registers an active line without writes shows: by its bytes
+ * in 16 colours, else as many as its mode can reach. Register 0 always,
+ * which stands for a byte not fetched. */
+static inline unsigned colours_used(const video_line_t *l) {
+    if ((l->init0 & 0x80u) || (!(l->vmode & 0x80u) && (l->vres & 1u))) return 0xFFFFu;
+    if (!(l->vmode & 0x80u) || !(l->vres & 3u)) return 0x3u;
+    if ((l->vres & 3u) == 1u) return 0xFu;
+    unsigned used = 1u;
+    uint32_t was = 0;
+    for (unsigned i = 0; i < l->nbytes; i += 4u) {
+        uint32_t w;
+        memcpy(&w, l->data + i, 4);
+        if (w == was) continue;   /* a run of one colour, or black */
+        was = w;
+        for (unsigned k = 0; k < 8u; k++, w >>= 4) used |= 1u << (w & 15u);
+    }
+    return used;
+}
+
+static inline uint32_t mix(uint32_t h, uint32_t w) {
+    h ^= w * 0xCC9E2D51u;
+    return ((h << 13) | (h >> 19)) * 5u + 0xE6546B64u;
+}
+
+/* A hash of what video_render shows of a line, never 0: 0 is a black
  * row's. A border line is drawn from its colour alone, and the writes
  * within it: the mode, the row counter, the timer's flip and the palette
  * it carries besides change from field to field without changing it
- * (seen on the board, M5). On a composite monitor VMODE's BPI and MOCH
- * change that colour, so there they are read too. */
-static uint32_t line_hash(const video_frame_t *f, const video_line_t *l, bool composite) {
+ * (seen on the board, M5). An active line has the flip only where its text
+ * can blink, and only the palette registers it shows: Pac-Man's sound
+ * flips the one some 60 to 100 times a field, and its dots flash by one
+ * register, which each sent rows that had not changed (design.md §6). On a
+ * composite monitor VMODE's BPI and MOCH change a border's colour, so
+ * there they are read too. */
+static inline uint32_t line_hash(const video_frame_t *f, const video_line_t *l, bool composite) {
     uint32_t h = 2166136261u;
     const video_change_t *c = video_changes(f, l);
     unsigned nc = c ? l->nchg : 0u;
     if (l->kind != VIDEO_ACTIVE) {
-        h = (h ^ l->kind) * 16777619u;
-        h = (h ^ l->border) * 16777619u;
-        if (composite) h = (h ^ (l->vmode & (COMPOSITE_BPI | COMPOSITE_MOCH))) * 16777619u;
+        h = mix(h, l->kind | (uint32_t)l->border << 8);
+        if (composite) h = mix(h, l->vmode & (COMPOSITE_BPI | COMPOSITE_MOCH));
         /* Where in it a write shows. */
-        if (nc) h = (h ^ video_window_tick(l)) * 16777619u;
+        if (nc) h = mix(h, video_window_tick(l));
     } else {
-        const uint8_t *b = (const uint8_t *)l;
-        size_t n = offsetof(video_line_t, data) + l->nbytes;
-        for (size_t i = 0; i < n; i++) {
-            /* nchg as the writes found count it */
-            uint8_t v = i == offsetof(video_line_t, nchg) ? (uint8_t)nc : b[i];
-            h = (h ^ v) * 16777619u;
+        bool blinks = nc || (!(l->init0 & 0x80u) && !(l->vmode & 0x80u) && (l->vres & 1u));
+        h = mix(h, l->kind | (uint32_t)l->border << 8 | (uint32_t)l->init0 << 16 |
+                   (uint32_t)l->vmode << 24);
+        h = mix(h, l->vres | (uint32_t)l->pb << 8 | (uint32_t)l->sam_v << 16 | (uint32_t)l->row << 24);
+        /* nc: nchg as the writes found count it */
+        h = mix(h, l->rowmask | (uint32_t)(blinks && l->blink) << 8 | (uint32_t)l->nbytes << 16 | nc << 24);
+        h = mix(h, l->start | (uint32_t)l->flash << 8);
+        unsigned used = nc ? 0xFFFFu : colours_used(l);
+        for (unsigned i = 0; i < 16u; i++)
+            if (used & (1u << i)) h = mix(h, i << 8 | l->palette[i]);
+        for (unsigned i = 0; i < l->nbytes; i += 4u) {
+            uint32_t w;
+            memcpy(&w, l->data + i, 4);
+            h = mix(h, w);
         }
     }
-    for (unsigned i = 0; i < nc; i++) {
-        h = (h ^ (c[i].at & 0xFFu)) * 16777619u;
-        h = (h ^ (c[i].at >> 8)) * 16777619u;
-        h = (h ^ c[i].reg) * 16777619u;
-        h = (h ^ c[i].v) * 16777619u;
-    }
+    for (unsigned i = 0; i < nc; i++)
+        h = mix(h, c[i].at | (uint32_t)c[i].reg << 16 | (uint32_t)c[i].v << 24);
     return h ? h : 1u;
 }
 

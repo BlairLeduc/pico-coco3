@@ -511,6 +511,14 @@ change, do not end the run slice on a latch write, and keep the access path
 in SRAM: 41.4 %. Mark in the per-page flags which array each page points
 into, so that copying the machine can rebuild the table.
 
+**So must a bank register, and it should remap only its own bank.** A
+Color Computer 3 game played sampled sound from a timer interrupt that
+paged the samples in and out, some 200 bank writes a field. Rebuilding all
+255 pages for each, from flash, took over half the instructions of a
+300 MHz core's field; filling the one bank's 32 pages in SRAM halved the
+whole load. No workload measured until then (a prompt, a scrolling
+listing, a multitasking OS) wrote its banks often enough to show it.
+
 ### 4.2 Model the chip, then wire it
 
 Write each chip as the generic part (an 8255, a 6522, an 8271) with the
@@ -720,6 +728,13 @@ changed, so the span sent must grow by that reach on each side. The same
 simulated-panel test shows it: on the CoCo, with a reach of 2, nothing
 was stale over a thousand changes; with 1 or 0, about 450 presents left
 stale pixels.
+
+**Compare what a line shows, not all the state it carries.** Where each
+line keeps the registers it was drawn with, one that does not reach its
+pixels sends it for nothing. A game that flipped a text-blink bit from its
+sound interrupt, and flashed one palette register, had 75 rows a field
+sent where 18 had changed. Test it both ways: change one thing at random,
+and require that a line which draws otherwise is always sent.
 
 ### 5.4 Geometry and what to leave out
 

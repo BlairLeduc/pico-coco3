@@ -304,6 +304,15 @@ else()
     else()
         target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_PRESENT=0)
     endif()
+    # The guest's speed, the cores' load and the sound's gaps since the menu
+    # was last left, on the menu's About: for a board with no UART or probe
+    # to read them by (design.md §6). Off in the build that ships.
+    option(PICO_COCO3_LOAD "Show the load on the About page" OFF)
+    if (PICO_COCO3_LOAD)
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_LOAD=1)
+    else()
+        target_compile_definitions(pico-coco3 PRIVATE PICO_COCO3_LOAD=0)
+    endif()
     # Sound on GP26/GP27 and core 0 paced on its queue (design.md §6 M8).
     # OFF paces on the microsecond timer and leaves the PWM alone: the
     # control for audio's cost (EL §6.3).

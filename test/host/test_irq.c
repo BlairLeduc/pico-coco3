@@ -394,6 +394,16 @@ static int test_keyboard(void) {
     bus_write(&m, 0xFF92, 0);
     bus_write(&m, 0xFF92, GIME_INT_EI1);
     CHECK(m.gime.irq & GIME_INT_EI1, "enabling EI1 with a key held latched nothing");
+    /* And the strobe alone moves it: the key's column let go, then taken
+     * low again with the key still held. */
+    bus_write(&m, 0xFF02, 0xFF);
+    coco3_run(&m, 64u);
+    (void)bus_read(&m, 0xFF92);
+    coco3_run(&m, 64u);
+    CHECK(!(m.gime.irq & GIME_INT_EI1), "EI1 with the key's column not driven");
+    bus_write(&m, 0xFF02, 0xFE);
+    coco3_run(&m, 64u);
+    CHECK(m.gime.irq & GIME_INT_EI1, "no EI1 from a strobe with a key held");
     return 0;
 }
 
@@ -459,6 +469,127 @@ static int test_reset(void) {
     return 0;
 }
 
+/* ---- asking when nothing is due ---------------------------------------- */
+
+static uint32_t s_seed = 0x2545F491u;
+static uint32_t rnd(uint32_t n) {
+    s_seed ^= s_seed << 13;
+    s_seed ^= s_seed >> 17;
+    s_seed ^= s_seed << 5;
+    return s_seed % n;
+}
+
+/* Programs of random instructions on the PIAs' and the GIME's registers,
+ * with random waits, keys and masks, on two machines: one with a frame,
+ * whose accesses stop at once where nothing is due (before_io), and one
+ * without, which knows no next line (fs_due) and so brings every part up at
+ * every access. What each reads goes to RAM, and all of it is compared. */
+static int test_polling(void) {
+    static uint8_t ram_b[COCO3_RAM_MAX];
+    static coco3_t b;
+    static video_frame_t frame;
+    static const uint8_t regs[] = { 0x00, 0x01, 0x02, 0x03, 0x00, 0x01, 0x02, 0x03, 0x20, 0x21, 0x22,
+                                    0x23, 0x91, 0x92, 0x93, 0x94, 0x95 };
+    static const uint8_t rmw[] = { 0x7F, 0x7C, 0x73, 0x7D, 0xB6, 0xB6, 0xFC };   /* CLR INC COM TST LDA LDA LDD */
+    unsigned irqs = 0;
+    for (unsigned trial = 0; trial < 300u; trial++) {
+        coco3_gime_t was = part;
+        part = trial & 1u ? COCO3_GIME_1987 : COCO3_GIME_1986;
+        boot(true);
+        part = was;
+        unsigned at = 0x8200u;
+        /* A stack, the GIME's interrupts on in half, unmasked, to the program. */
+        PUT(0x8000, 0x10, 0xCE, 0x04, 0x00, 0x86, trial & 2u ? 0x30 : 0x00, 0xB7, 0xFF, 0x90,
+                    0x1C, 0xAF, 0x7E, 0x82, 0x00);
+        /* The handlers take the PIAs' flags too, the data registers chosen
+         * and the interrupts off, or they would never end. */
+        for (unsigned h = 0; h < 2u; h++) {
+            unsigned a = h ? 0x8140u : 0x8100u;
+            PUT(a, 0x34, 0x02, 0x86, 0x34, 0xB7, 0xFF, 0x01, 0xB7, 0xFF, 0x03, 0xB7, 0xFF, 0x21, 0xB7, 0xFF, 0x23,
+                   0xB6, 0xFF, 0x00, 0xB6, 0xFF, 0x02, 0xB6, 0xFF, 0x20, 0xB6, 0xFF, 0x22,
+                   0xB6, 0xFF, (uint8_t)(0x92u + h), 0x7C, 0x01, (uint8_t)h, 0x35, 0x02, 0x3B);
+        }
+        rom[0x7FF6] = 0x81;
+        rom[0x7FF7] = 0x40;
+        while (at < 0x9000u) {
+            uint8_t r = regs[rnd(sizeof regs)];
+            switch (rnd(8u)) {
+            case 0: case 1:                              /* LDA #, STA the register */
+                PUT(at, 0x86, (uint8_t)rnd(256u), 0xB7, 0xFF, r);
+                at += 5u;
+                break;
+            case 2: case 3: case 4:                      /* asked, and kept */
+                PUT(at, rmw[rnd(sizeof rmw)], 0xFF, r, 0xB7, 0x02, (uint8_t)rnd(256u));
+                at += 6u;
+                break;
+            case 5:                                      /* MUL, a long one */
+                PUT(at, 0x3D);
+                at += 1u;
+                break;
+            case 6:                                      /* ANDCC or ORCC */
+                if (rnd(2u)) PUT(at, 0x1C, 0xAF);
+                else PUT(at, 0x1A, 0x50);
+                at += 2u;
+                break;
+            default:                                     /* a wait: LDB #, DECB, BNE */
+                PUT(at, 0xC6, (uint8_t)(1u + rnd(30u)), 0x5A, 0x26, 0xFD);
+                at += 5u;
+            }
+        }
+        PUT(at, 0x7E, 0x82, 0x00);
+        coco3_load_rom(&m, rom, sizeof rom);
+        coco3_reset(&m);
+        b.ram = ram_b;
+        coco3_copy(&b, &m);
+        coco3_load_rom(&b, rom, sizeof rom);
+        coco3_reset(&b);
+        coco3_reset(&m);
+        const uint8_t *low = ram + coco3_ram_index(&m, 0);
+        coco3_set_frame(&b, NULL);
+        coco3_set_frame(&m, &frame);
+        for (unsigned i = 0; i < 400u; i++) {
+            uint8_t keys[COCO3_KEY_COLS] = { 0 };
+            if (rnd(3u) == 0) keys[rnd(COCO3_KEY_COLS)] = (uint8_t)(1u << rnd(7u));
+            coco3_keys_set(&m, keys);
+            coco3_keys_set(&b, keys);
+            uint32_t ticks = 1u + rnd(4000u);
+            uint32_t ta = coco3_run(&m, ticks), tb = coco3_run(&b, ticks);
+            CHECK(ta == tb && m.cpu.pc == b.cpu.pc && m.cpu.cycles == b.cpu.cycles &&
+                  m.cpu.instructions == b.cpu.instructions && m.cpu.cc == b.cpu.cc && m.cpu.a == b.cpu.a &&
+                  m.cpu.b == b.cpu.b && m.cpu.s == b.cpu.s,
+                  "program %u, step %u: the CPU at $%04X and $%04X, %llu and %llu cycles", trial, i, m.cpu.pc,
+                  b.cpu.pc, (unsigned long long)m.cpu.cycles, (unsigned long long)b.cpu.cycles);
+            CHECK(m.cpu.irq == b.cpu.irq && m.cpu.firq == b.cpu.firq && m.gime.irq == b.gime.irq &&
+                  m.gime.firq == b.gime.firq && m.gime.il == b.gime.il && m.tmr_due == b.tmr_due &&
+                  m.il1_due == b.il1_due && m.vbord_due == b.vbord_due &&
+                  m.pia0.a.cr == b.pia0.a.cr && m.pia0.b.cr == b.pia0.b.cr &&
+                  m.sound_edges == b.sound_edges,
+                  "program %u, step %u: the interrupts or the PIAs differ", trial, i);
+            CHECK(memcmp(low, ram_b + (low - ram), 0x400u) == 0, "program %u, step %u: something read differs", trial, i);
+        }
+        irqs += low[0x100] + low[0x101];
+    }
+    CHECK(irqs > 3000u, "%u interrupts taken in all: too few to prove anything", irqs);
+
+    /* A key in every place still reads low, in its own column alone. */
+    boot(false);
+    bus_write(&m, 0xFF03, 0x00);
+    bus_write(&m, 0xFF02, 0xFF);
+    bus_write(&m, 0xFF03, 0x04);
+    bus_write(&m, 0xFF01, 0x04);
+    for (unsigned c = 0; c < COCO3_KEY_COLS; c++) {
+        uint8_t keys[COCO3_KEY_COLS] = { 0 };
+        keys[c] = 0x08;
+        coco3_keys_set(&m, keys);
+        for (unsigned k = 0; k < COCO3_KEY_COLS; k++) {
+            bus_write(&m, 0xFF02, (uint8_t)~(1u << k));
+            uint8_t v = bus_read(&m, 0xFF00) & 0x7Fu;
+            CHECK(v == (k == c ? 0x77u : 0x7Fu), "a key in column %u, column %u strobed: $%02X", c, k, v);
+        }
+    }
+    return 0;
+}
+
 int main(void) {
     if (test_timer()) return 1;
     if (test_borders()) return 1;
@@ -469,5 +600,6 @@ int main(void) {
     if (test_keyboard()) return 1;
     if (test_cpu()) return 1;
     if (test_reset()) return 1;
+    if (test_polling()) return 1;
     TEST_DONE();
 }
