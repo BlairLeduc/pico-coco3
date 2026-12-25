@@ -611,7 +611,7 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
 #if PICO_COCO3_AUDIO
         AT(AUDIO_AT_DRAIN);
         /* In stereo only once the ears have parted (pcm.h): an
-         * Orchestra-90's DACs apart, and the setting on. */
+         * Orchestra-90's DACs apart, or a Symphony 12's jacks, and the setting on. */
         lr = g_ui.set.stereo && m->pcm.side_on;
         /* Through its jacks' network or raw (pcm.h), each field, as a
          * power-on's pcm_init turns it back on. */

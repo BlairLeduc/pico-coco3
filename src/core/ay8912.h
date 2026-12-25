@@ -8,7 +8,10 @@
  * ticks, and its output goes to the board rather than to a pcm: the
  * board defines ay8912_sink_advance and ay8912_sink_level (ssc.c) and
  * finds itself from the ay8912_t, a member of its own state, as the
- * TMS7040's ports work (tms7000.h). Nothing else changed.
+ * TMS7040's ports work (tms7000.h). A board of several chips sets
+ * `polled` instead: the level is left in `level`, no sink is told, and
+ * the board steps the chips together, earliest event first, with
+ * ay8912_next and ay8912_step (sym12.c). Nothing else changed.
  *
  * Sixteen registers behind an address latch, reached through BDIR and
  * BC1 on a shared data bus. And its sound: three tone generators, one
@@ -126,6 +129,9 @@ typedef struct {
     bool     avg_off;       /* tests: step every tone, however fast   */
 
     uint32_t events;        /* ticks run event by event               */
+
+    bool     polled;        /* the board reads `level`, and has no sink */
+    uint32_t level;         /* polled: the level, to AY_LEVEL_MAX       */
 } ay8912_t;
 
 /* The board's (ssc.c): the level holds until cycle `at`; the level from
@@ -135,8 +141,8 @@ void ay8912_sink_level(ay8912_t *ay, uint64_t at, uint32_t level);
 
 /* RESET: every register to 0 and every generator to its start, at cycle
  * `now`; the pins float high. The level goes to the sink at once. The
- * averaging threshold is the chip's wiring to the output, not its state,
- * and is kept. */
+ * averaging threshold and `polled` are the chip's wiring to the output,
+ * not its state, and are kept. */
 void ay8912_reset(ay8912_t *ay, uint64_t now);
 
 /* Put a bus mode and data on the pins at cycle `now`. A read leaves the
@@ -146,6 +152,12 @@ void ay8912_bus(ay8912_t *ay, ay_bus_t mode, uint8_t data, uint64_t now);
 
 /* Bring the sound up to cycle `now`. */
 void ay8912_advance(ay8912_t *ay, uint64_t now);
+
+/* The tick, of AY_TICK_CYCLES, at which a generator that can be heard
+ * next acts; INT64_MAX with none. And that tick, e = ay8912_next, alone:
+ * the rest of the chip is left for the next ay8912_advance or write. */
+int64_t ay8912_next(const ay8912_t *ay);
+void    ay8912_step(ay8912_t *ay, int64_t e);
 
 /* Average tones whose half period, 8 TP cycles, is shorter than a sample
  * of num/den cycles of the chip's. */

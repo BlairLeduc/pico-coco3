@@ -189,8 +189,8 @@ typedef struct coco3_s {
      * it has moved since power-on (coco3.c). */
     uint32_t sound_level;
     uint32_t sound_out;        /* it with the cartridges' sound beside the
-                                * multiplexer (cart_beside), as the PCM
-                                * has it; not state                     */
+                                * multiplexer (cart_beside, cart_sym12_mono), as
+                                * the PCM has it; not state             */
     int32_t  sound_side;       /* the cartridges' stereo (cart_side), as
                                 * the PCM's side channel has it; not
                                 * state                                 */

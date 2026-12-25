@@ -116,6 +116,7 @@ void pcm_restart(pcm_t *p, uint32_t now) {
     p->pos = 0;
     p->acc = 0;
     p->side_acc = 0;
+    p->dry_acc = 0;
     p->beside_acc = 0;
     /* The network's memory belongs to the time before: its slowest pole,
      * near 70 Hz, would ring the last song out after a power-on or a
@@ -140,9 +141,10 @@ static inline int32_t block(int32_t x, int32_t *hx, int32_t *hy) {
 }
 
 /* An ear, the mono's units and the side's together, as a sample:
- * rounded once at the scale. acc x scale reaches 2^63 at full scale and
- * |side_acc x scale| 2^62, so each is halved before the sum, a bit of
- * the scale's 48 lost, and the sum, signed, stays inside int64. */
+ * rounded once at the scale. acc x scale reaches 2^64 at twice full scale
+ * and |side_acc x scale| 2^63, so each is halved before the sum, a bit of
+ * the scale's 48 lost, and the sum, an ear's own level, stays inside
+ * int64 (pcm.h). */
 static inline int32_t ear(const pcm_t *p, uint64_t acc, int64_t side_acc) {
     int64_t v = (int64_t)((acc * p->scale) >> 1) + ((side_acc * (int64_t)p->scale) >> 1);
     return (int32_t)((v + (1ll << (PCM_SCALE_BITS - 2u))) >> (PCM_SCALE_BITS - 1u));
@@ -169,7 +171,8 @@ static inline int32_t signed_sample(const pcm_t *p, int64_t a) {
     return (int32_t)((v + (1ll << (PCM_SCALE_BITS - 1u))) >> PCM_SCALE_BITS);
 }
 
-static void COCO3_HOT1(emit)(pcm_t *p, uint64_t acc, int64_t side_acc, uint64_t beside_acc) {
+static void COCO3_HOT1(emit)(pcm_t *p, uint64_t acc, int64_t side_acc, int64_t dry_acc,
+                              uint64_t beside_acc) {
     int32_t x = (int32_t)((acc * p->scale + (1ull << (PCM_SCALE_BITS - 1u))) >> PCM_SCALE_BITS);
     /* The cartridge's sound through its jacks' network (pcm.h): the
      * filtered beside in place of the beside, and in each ear the
@@ -177,7 +180,7 @@ static void COCO3_HOT1(emit)(pcm_t *p, uint64_t acc, int64_t side_acc, uint64_t 
     int32_t dm = 0, ds = 0;
     if (p->beside_on && p->net_on && p->net_set) {
         int32_t b = signed_sample(p, (int64_t)beside_acc);
-        int32_t sd = p->side_on ? signed_sample(p, side_acc) : 0;
+        int32_t sd = p->side_on ? signed_sample(p, side_acc - dry_acc) : 0;
         if (p->net_prime) {
             p->nb_x1 = p->nb_x2 = b;
             p->ns_x1 = p->ns_x2 = sd;
@@ -230,6 +233,7 @@ void COCO3_HOT1(pcm_advance)(pcm_t *p, uint32_t now) {
     while (t >= p->num) {
         emit(p, p->acc + (uint64_t)p->level * (p->num - p->pos),
              p->side_acc + (int64_t)p->side * (p->num - p->pos),
+             p->dry_acc + (int64_t)p->dry * (p->num - p->pos),
              p->beside_acc + (uint64_t)(uint32_t)p->beside * (p->num - p->pos));
 
         t -= p->num;
@@ -242,12 +246,14 @@ void COCO3_HOT1(pcm_advance)(pcm_t *p, uint32_t now) {
         p->pos = 0;
         p->acc = 0;
         p->side_acc = 0;
+        p->dry_acc = 0;
         p->beside_acc = 0;
     }
 
     if (t > p->pos) {
         p->acc += (uint64_t)p->level * ((uint32_t)t - p->pos);
         p->side_acc += (int64_t)p->side * ((uint32_t)t - p->pos);
+        p->dry_acc += (int64_t)p->dry * ((uint32_t)t - p->pos);
         p->beside_acc += (uint64_t)(uint32_t)p->beside * ((uint32_t)t - p->pos);
         p->pos = (uint32_t)t;
     }

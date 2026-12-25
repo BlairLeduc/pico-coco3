@@ -34,6 +34,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/sp0256.c
     src/core/tms7000.c
     src/core/ssc.c
+    src/core/sym12.c
     src/core/rsdos.c
     src/core/sdc.c
     src/core/sdcname.c

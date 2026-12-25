@@ -68,6 +68,11 @@
  *                    SCS at $FF40-$FF4F, with SDC-DOS on CTS, in banks,
  *                    and as the controller's not on Q. It or the RS-DOS
  *                    controller, one in the port at most
+ *   CART_SYM12       Speech Systems' Symphony 12 (sym12.h, design.md §6
+ *                    M21): four AYs behind a PIA at $FF60-$FF63, outside
+ *                    SCS, no ROM and no interrupt, whose sound is beside
+ *                    the multiplexer as the Orchestra-90's is. One in the
+ *                    port at most: its chips are the port's, `sym12`
  * CART_MPI is a Multi-Pak, and only ever the port's. The kinds after it
  * were added after pico-coco's save states had numbered the first five.
  *
@@ -90,6 +95,7 @@
 #include "sdc.h"
 #include "smartwatch.h"
 #include "ssc.h"
+#include "sym12.h"
 
 struct coco3_s;
 
@@ -103,6 +109,7 @@ typedef enum {
     CART_SSC,
     CART_RS232,
     CART_SDC,
+    CART_SYM12,
     CART_KINDS
 } cart_kind_t;
 
@@ -139,6 +146,8 @@ typedef struct {
     int8_t   rs232_slot;     /* the Deluxe RS-232 Program Pak's, or -1    */
     bool     cart_low;       /* the CART line from the CTS slot's 6551    */
     acia_t   acia;
+    int8_t   sym12_slot;     /* the Symphony 12's, or -1                  */
+    sym12_t  sym12;
 } cart_port_t;
 
 /* The cartridges' ROMs the port knows by SHA-1, as the board looks for
@@ -237,6 +246,22 @@ uint32_t cart_beside(const struct coco3_s *m);
  * bus and the right; 0 without an Orchestra-90. */
 int32_t cart_side(const struct coco3_s *m);
 
+/* The Symphony 12's two jacks beside those: its mono, half the sum of its
+ * sides, each side at full scale reaching COCO3_SOUND_LEVEL_MAX, and half
+ * their difference (sym12.h); 0 without one. The scale is an estimate
+ * (design.md §7). */
+static inline uint32_t cart_sym12_side(uint32_t v) {
+    return v * COCO3_SOUND_LEVEL_MAX / SYM12_SIDE_MAX;
+}
+static inline uint32_t cart_sym12_mono(const cart_port_t *p) {
+    if (p->sym12_slot < 0) return 0;
+    return (cart_sym12_side(p->sym12.left) + cart_sym12_side(p->sym12.right)) / 2u;
+}
+static inline int32_t cart_sym12_stereo(const cart_port_t *p) {
+    if (p->sym12_slot < 0) return 0;
+    return ((int32_t)cart_sym12_side(p->sym12.left) - (int32_t)cart_sym12_side(p->sym12.right)) / 2;
+}
+
 /* An Orchestra-90's jacks' network (CoCo §12.10), from Tandy's schematic
  * E: each ladder, 10 kOhm seen from its output, through C11 (C13) into a
  * node held by C12 (C14) to ground and R5 (R4) to the summing op-amp's
@@ -277,6 +302,20 @@ void cart_ssc_run(struct coco3_s *m, uint64_t now);
 /* The same before something else moves or reads the sound bus: left
  * behind while it is quiet (ssc_run_unless_quiet). */
 void cart_ssc_before(struct coco3_s *m, uint64_t now);
+
+/* The Symphony 12, if one is fitted, brought up to tick `now`, before
+ * anything else moves the sound (sym12_run). */
+static inline void cart_sym12_run(cart_port_t *p, uint64_t now) {
+    if (p->sym12_slot >= 0) sym12_run(&p->sym12, now);
+}
+static inline bool cart_sym12_at(const cart_port_t *p, uint16_t a) {
+    return p->sym12_slot >= 0 && (uint16_t)(a - SYM12_FIRST) <= SYM12_LAST - SYM12_FIRST;
+}
+/* Its piano keyboard's, which is not fitted (sym12.h). */
+static inline bool cart_piano_at(const cart_port_t *p, uint16_t a) {
+    return p->sym12_slot >= 0 &&
+           (uint16_t)(a - SYM12_PIANO_FIRST) <= SYM12_PIANO_LAST - SYM12_PIANO_FIRST;
+}
 
 /* The CART line a 6551 drives, low while its IRQ is: the CTS slot's
  * alone reaches PIA1 CB1 and the GIME's EI0 (above). */

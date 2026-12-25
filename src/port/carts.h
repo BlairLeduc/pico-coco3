@@ -11,7 +11,8 @@
  * "rs232" the Deluxe RS-232 Program Pak, its ROM likewise if the card has
  * it and its 6551 alone if not (design.md §6 M14), "sdc" the CoCo SDC,
  * SDC-DOS likewise, with Disk BASIC in its Flash's bank 1 where the card
- * has it and the pool has room (design.md §6 M16), else a ROM image in
+ * has it and the pool has room (design.md §6 M16), "sym12" the Symphony
+ * 12, which has no ROM (design.md §6 M21), else a ROM image in
  * /coco/carts/, an Orchestra-90 or the RS-232 pak too if its SHA-1 is
  * that ROM's (cart.h). Core 1
  * reads the ROMs off the card straight into the machine's pool,
@@ -39,6 +40,7 @@
 #define CARTS_ORCH90     "orch90"
 #define CARTS_RS232      "rs232"
 #define CARTS_SDC        "sdc"
+#define CARTS_SYM12      "sym12"
 /* The Speech/Sound Cartridge's two ROMs in the pool, its TMS7040's then
  * its SP0256-AL2's: their bytes, not a window on CTS. */
 #define CARTS_SSC_BYTES  (TMS7000_ROM_SIZE + SP0256_ROM_SIZE)
@@ -102,7 +104,7 @@ bool carts_place(const port_media_t *pm, coco3_t *m);
 
 /* A slot's name as the menu and the log show it: "None", "Disk
  * controller", "XT-RTC clock", "Speech/Sound", "Orchestra-90", "RS-232
- * pak", "CoCo SDC", "Multi-Pak", or the image's file name. */
+ * pak", "CoCo SDC", "Symphony 12", "Multi-Pak", or the image's file name. */
 const char *carts_label(const char *name);
 
 /* The port in a line for the log, into out. */

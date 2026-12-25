@@ -39,6 +39,10 @@
  * filtered. Nothing runs until a beside level other than 0 is first
  * set, or with `net_on` false, which tests holding the unfiltered model
  * set.
+ *
+ * A second cartridge's sound may be there that has no such network (the
+ * Symphony 12's, design.md §6 M21). Its mono is in the level and not in
+ * `beside`; its part of the side is `dry`, which the network passes over.
  */
 #ifndef PICO_COCO3_PCM_H
 #define PICO_COCO3_PCM_H
@@ -52,7 +56,12 @@
 
 /* The level `level_max` held for a whole sample, before the DC blocker.
  * The blocker's output for an input in [0, M] stays in [-M, M], so this
- * cannot wrap int16: headroom by construction. */
+ * cannot wrap int16: headroom by construction.
+ *
+ * A level, or an ear's, may reach twice level_max, which the arithmetic
+ * holds (acc x scale stays under 2^64, and half of it under 2^63); the
+ * blocker takes its middle away, and what is still outside int16 is cut
+ * there and not before. The bus alone never does. */
 #define PCM_FULL_SCALE 32767
 
 typedef struct {
@@ -96,6 +105,8 @@ typedef struct {
     bool     side_on;
     int32_t  side;
     int64_t  side_acc;       /* side x units over the current sample      */
+    int32_t  dry;            /* the part of it the network passes over    */
+    int64_t  dry_acc;
     int32_t  hl_x, hl_y;     /* the left ear's DC blocker, as hp_x, hp_y  */
     int32_t  hr_x, hr_y;     /* the right's                               */
 
@@ -136,7 +147,8 @@ static inline void pcm_set_level(pcm_t *p, uint32_t now, uint32_t level) {
 }
 
 /* The side level changes to `side` at `now`: half the difference of the
- * ears, in the levels' units, |side| at most level_max / 2. */
+ * ears, in the levels' units, neither ear, the level with it added or
+ * taken away, under 0 or past twice level_max. */
 static inline void pcm_set_side(pcm_t *p, uint32_t now, int32_t side) {
     if (side == p->side) return;
     pcm_advance(p, now);
@@ -157,6 +169,14 @@ static inline void pcm_set_beside(pcm_t *p, uint32_t now, int32_t beside) {
     pcm_advance(p, now);
     p->beside = beside;
     if (beside) p->beside_on = true;
+}
+
+/* The part of the side level the network passes over changes to `dry` at
+ * `now` (above): set with the side. */
+static inline void pcm_set_dry(pcm_t *p, uint32_t now, int32_t dry) {
+    if (dry == p->dry) return;
+    pcm_advance(p, now);
+    p->dry = dry;
 }
 
 /* The network the cartridge's sound passes through (above), as an

@@ -145,26 +145,40 @@ uint32_t ay8912_level(const ay8912_t *ay) {
     return mix(ay, &st, &av);
 }
 
+/* The level from cycle `at`, to the board. */
+static inline void tell(ay8912_t *ay, uint64_t at, uint32_t level) {
+    if (ay->polled) ay->level = level;
+    else ay8912_sink_level(ay, at, level);
+}
+
+int64_t COCO3_HOT1(ay8912_next)(const ay8912_t *ay) {
+    uint8_t st = ay->stepped;
+    int64_t e = INT64_MAX;
+    for (unsigned g = 0; g < AY_GEN_COUNT; g++)
+        if ((st >> g & 1u) && ay->next[g] < e) e = ay->next[g];
+    return e;
+}
+
+void COCO3_HOT1(ay8912_step)(ay8912_t *ay, int64_t e) {
+    uint8_t st = ay->stepped;
+    for (unsigned g = 0; g < AY_GEN_COUNT; g++)
+        if ((st >> g & 1u) && ay->next[g] == e) catch_up(ay, g, e + 1);
+    ay->events++;
+    tell(ay, (uint64_t)e * AY_TICK_CYCLES, remix(ay));
+}
+
 void COCO3_HOT1(ay8912_advance)(ay8912_t *ay, uint64_t now) {
     if ((int64_t)(now - ay->t) <= 0) return;
     int64_t k_end = first_tick(now);
 
     /* Event to event through the generators the level depends on. */
     for (;;) {
-        uint8_t st = ay->stepped;
-        int64_t e = INT64_MAX;
-        for (unsigned g = 0; g < AY_GEN_COUNT; g++)
-            if ((st >> g & 1u) && ay->next[g] < e) e = ay->next[g];
+        int64_t e = ay8912_next(ay);
         if (e >= k_end) break;
-
-        uint64_t at = (uint64_t)e * AY_TICK_CYCLES;
-        ay8912_sink_advance(ay, at);
-        for (unsigned g = 0; g < AY_GEN_COUNT; g++)
-            if ((st >> g & 1u) && ay->next[g] == e) catch_up(ay, g, e + 1);
-        ay->events++;
-        ay8912_sink_level(ay, at, remix(ay));
+        if (!ay->polled) ay8912_sink_advance(ay, (uint64_t)e * AY_TICK_CYCLES);
+        ay8912_step(ay, e);
     }
-    ay8912_sink_advance(ay, now);
+    if (!ay->polled) ay8912_sink_advance(ay, now);
 
     /* The rest, which the level does not depend on, arithmetically. */
     for (unsigned g = 0; g < AY_GEN_COUNT; g++) catch_up(ay, g, k_end);
@@ -224,14 +238,15 @@ static void COCO3_HOT1(write_sound)(ay8912_t *ay, unsigned r, uint8_t v, uint64_
     default:
         break;      /* the mixer and the amplitudes: the level alone */
     }
-    ay8912_sink_level(ay, ay->t, remix(ay));
+    tell(ay, ay->t, remix(ay));
 }
 
 void ay8912_reset(ay8912_t *ay, uint64_t now) {
     /* RESET clears every register; the pins float high. */
     uint16_t avg_tp = ay->avg_tp;
-    bool avg_off = ay->avg_off;
+    bool avg_off = ay->avg_off, polled = ay->polled;
     memset(ay, 0, sizeof(*ay));
+    ay->polled = polled;
     ay->avg_tp = avg_tp;
     ay->avg_off = avg_off;
     ay->port_a_in = 0xFFu;
@@ -248,7 +263,7 @@ void ay8912_reset(ay8912_t *ay, uint64_t now) {
     }
     ay->rng = 1;
     set_shape(ay, 0, k0);
-    ay8912_sink_level(ay, now, remix(ay));
+    tell(ay, now, remix(ay));
 }
 
 void ay8912_set_average(ay8912_t *ay, uint32_t num, uint32_t den) {

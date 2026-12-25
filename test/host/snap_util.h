@@ -286,6 +286,28 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
                   p->sp.samples != q->sp.samples, "the SP0256: PC %X/%X", (unsigned)p->sp.pc,
                   (unsigned)q->sp.pc);
     }
+    /* M21's, the Symphony 12: its PIA, and each PSG as sym12_settle leaves
+     * it. */
+    SNAP_DIFF(pa->sym12_slot != pb->sym12_slot, "the Symphony 12: slot %d/%d", pa->sym12_slot,
+              pb->sym12_slot);
+    if (pa->sym12_slot >= 0) {
+        const sym12_t *p = &pa->sym12, *q = &pb->sym12;
+        SNAP_DIFF(memcmp(&p->pia, &q->pia, sizeof p->pia) != 0 || p->bus != q->bus ||
+                  p->lines != q->lines || p->tpc != q->tpc || p->tick0 != q->tick0 ||
+                  p->cyc0 != q->cyc0 || p->due != q->due || p->left != q->left || p->right != q->right,
+                  "its board: levels %u/%u", (unsigned)p->left, (unsigned)q->left);
+        for (unsigned i = 0; i < SYM12_CHIPS; i++) {
+            const ay8912_t *x = &p->ay[i], *y = &q->ay[i];
+            SNAP_DIFF(memcmp(x->reg, y->reg, sizeof x->reg) != 0 || x->addr != y->addr ||
+                      x->selected != y->selected || x->mode != y->mode || x->t != y->t ||
+                      memcmp(x->next, y->next, sizeof x->next) != 0 ||
+                      memcmp(x->per, y->per, sizeof x->per) != 0 || x->tone_out != y->tone_out ||
+                      x->noise_pre != y->noise_pre || x->rng != y->rng || x->env_step != y->env_step ||
+                      x->env_attack != y->env_attack || x->env_holding != y->env_holding ||
+                      x->stepped != y->stepped || x->averaged != y->averaged || x->level != y->level,
+                      "its PSG %u", i);
+        }
+    }
     SNAP_DIFF(pa->rs232_slot != pb->rs232_slot || pa->cart_low != pb->cart_low,
               "the RS-232 pak: slot %d/%d, CART %d/%d", pa->rs232_slot, pb->rs232_slot,
               pa->cart_low, pb->cart_low);
