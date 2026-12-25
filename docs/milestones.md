@@ -13,8 +13,9 @@ reports that it works on the PicoCalc.** It has the two entries below.
   published; v1.6's was run before. With the 1987 GIME, GIMESCOR gives the
   full score, 2,576.
 - 47 of the 50 host tests pass on the Mac, the two synthetic traces among
-  them. The three GIMESCOR tests skipped, without the disk; their
-  runs are in its entry below. CI passes, where those that need a ROM skip. The release firmware links, with v1.6's options.
+  them. The three GIMESCOR tests skipped, without the disk; their runs are
+  in its entry below. CI passes, where those that need a ROM skip. The
+  release firmware links, with v1.6's options.
 - The release's file was built from the tag, so that it reports `v1.7`,
   and the one downloaded from GitHub is the same byte for byte.
 
