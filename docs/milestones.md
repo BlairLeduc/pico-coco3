@@ -6,8 +6,8 @@ file keeps the record (EL §14.3).
 
 ## The CoCo SDC's padded names, and `..`
 
-On branch `sdc-padded-names`, 2026-12-24. **Built: checked on the host,
-not yet on the PicoCalc.** The owner found that SDCX 1.35, the CoCo SDC
+On branch `sdc-padded-names`, 2026-12-24. **Done: checked on the host, and
+by the owner on the PicoCalc.** The owner found that SDCX 1.35, the CoCo SDC
 Explorer, calls every disk INVALID DISK. It sends a name back as the
 listing's record has it, `M:WITCHSDCDSK` or `M:SDCX    DSK`, and
 `sdcname.c` took only `WITCHSDC.DSK`. Every path now takes both
@@ -25,6 +25,10 @@ but the root, as the User Guide's screens have them.
   has `.` and `..` listed once each, over two pages, and not in the root.
   Eleven bugs were planted one at a time, six in the names and five in
   the listing, and it caught each.
+- On the PicoCalc, with the release build of 742165f, the owner reports
+  that SDCX lists a disk's files and runs it, goes into a folder and back
+  by `..`, and renames, deletes and creates disks (Shift-N, Shift-X and
+  Shift-C). SDCX's last three were not run on the host.
 - All 47 host tests pass on the Mac, none skipped, and the release
   firmware links.
 
