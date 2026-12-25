@@ -7,8 +7,10 @@ file keeps the record (EL §14.3).
 ## Menu keys: Tab on the main page, and F1, F2 and Esc with modifiers
 
 On branch `t3/fix-menu-function-keys`, 2026-12-25. **Done: checked on the
-host, and the owner reports that it works on the PicoCalc.** Not recorded:
-which keyboard firmware that was on, and which chords were tried.
+host, and the owner reports that it works on the PicoCalc with PKB2.**
+Not checked on the device: stock keyboard firmware, whose Shift+F1,
+Shift+F2, Alt+F1, Alt+F2 and Alt+Esc are held by `test_keymap` alone. Not
+recorded: which chords were tried.
 
 - Tab and Shift+Tab step between the main page's groups, as on Setup. The
   menu's keys have no host test.
