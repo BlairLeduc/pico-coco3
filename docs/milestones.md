@@ -9,8 +9,8 @@ file keeps the record (EL §14.3).
 On `main` at 0eba696, 2026-12-25. **Done: released as v1.7, and the owner
 reports that it works on the PicoCalc.** It has the two entries below.
 
-- The owner ran the release's own file after it was published, where v1.6's
-  was run before: GIMESCOR and Pac-Man.
+- The owner ran GIMESCOR and Pac-Man on the release's own file, after it was
+  published; v1.6's was run before.
 - 47 of the 50 host tests pass on the Mac, the two synthetic traces among
   them. The three GIMESCOR tests skipped, without the disk: the score of
   2,576 is from the runs in its entry below. CI passes, where those that
