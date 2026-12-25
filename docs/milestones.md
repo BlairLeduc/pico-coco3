@@ -4,10 +4,26 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## v1.6: Pac-Man at full speed
+
+On `main` at e1c029a, 2026-12-25. **Done: released as v1.6, and the owner
+reports that it works on the PicoCalc.** It has the entry below.
+
+- The owner ran the release's own file before it was published. The runs in
+  the entry below were of builds with the load report on, which is off here.
+- All 47 host tests pass on the Mac, none skipped, and CI passes, where
+  those that need a ROM skip. The release firmware links, with v1.5's
+  options.
+- The release's file was built from the tag, so that it reports `v1.6`,
+  and the one downloaded from GitHub is the same byte for byte.
+
+Not recorded: what was run on v1.6 itself, and whether a snapshot from v1.5
+was among it. The snapshot's format did not change.
+
 ## Pac-Man's speed: the map a slot at a time, less counting, and fewer rows sent
 
-On branch `mmu-slot-remap`, 2026-12-24. **Done on the branch: checked on
-the host, and by the owner on the PicoCalc, 2026-12-25 (below).**
+On branch `mmu-slot-remap`, 2026-12-24. **Done: checked on the host,
+and by the owner on the PicoCalc, 2026-12-25 (below).**
 The owner found that Pac-Man (Nickolas Marentes, 1997) plays slow on the
 PicoCalc at 300 MHz, with stuttering sound. With the first step it plays
 much better and still stutters. `design.md` §6 has the steps.
