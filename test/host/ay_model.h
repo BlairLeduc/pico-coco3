@@ -108,15 +108,6 @@ typedef struct {
     uint8_t  reg, val;
 } aw_t;
 
-#define MAX_WRITES  200000u
-#define MAX_SAMPLES 600000u
-
-static aw_t     writes[MAX_WRITES];
-static size_t   n_writes;
-static int16_t  core_out[MAX_SAMPLES];
-static size_t   n_core;
-static int16_t  model_out[MAX_SAMPLES];
-
 /* The model from a reset at `reset_at` to `end`, each write applied at its
  * cycle before that cycle's tick, the level box-filtered over samples of
  * num/den cycles from cycle 0, scaled as pcm.h scales, no DC blocker.

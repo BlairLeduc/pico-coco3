@@ -31,6 +31,7 @@ cart_kind_t carts_kind(const char *name) {
     if (strcasecmp(name, CARTS_ORCH90) == 0) return CART_ORCH90;
     if (strcasecmp(name, CARTS_RS232) == 0) return CART_RS232;
     if (strcasecmp(name, CARTS_SDC) == 0) return CART_SDC;
+    if (strcasecmp(name, CARTS_SYM12) == 0) return CART_SYM12;
     if (strcasecmp(name, CARTS_MPI) == 0) return CART_MPI;
     return CART_ROM;
 }
@@ -101,13 +102,13 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
     uint32_t at = 0;
     pm->sdc_bank1 = false;
     bool sdc = false;
-    bool rsdos = false, ssc = false, rs232 = false;
+    bool rsdos = false, ssc = false, rs232 = false, sym12 = false;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         slot_media_t *sm = &pm->slot[s];
         sm->at = sm->len = 0;
         cart_kind_t k = carts_kind(sm->name);
         if (k != CART_ROM && k != CART_RSDOS && k != CART_SSC && k != CART_ORCH90 && k != CART_RS232 &&
-            k != CART_SDC)
+            k != CART_SDC && k != CART_SYM12)
             continue;
         const char *err;
         uint32_t len = 0, max = COCO3_CART_POOL - at;
@@ -129,6 +130,11 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
                                        max - TMS7000_ROM_SIZE);
             len = CARTS_SSC_BYTES;
             ssc = err == NULL;
+        } else if (k == CART_SYM12 && sym12) {
+            err = "ONE SYMPHONY 12";       /* cart.h */
+        } else if (k == CART_SYM12) {
+            sym12 = true;   /* no ROM: nothing in the pool */
+            continue;
         } else if (k == CART_ORCH90) {
             err = read_known(r, CART_IMG_ORCH90, g_cart_pool + at, max);
             len = cart_images[CART_IMG_ORCH90].size;
@@ -223,7 +229,8 @@ bool carts_drop_rsdos(port_media_t *pm) {
 }
 
 /* A slot's kind, or none where a ROM it needs did not load; the
- * SmartWatch has none to have loaded, nor the RS-232 pak's 6551. */
+ * SmartWatch and the Symphony 12 have none to have loaded, nor the RS-232
+ * pak's 6551. */
 static cart_kind_t loaded(const slot_media_t *sm) {
     cart_kind_t k = carts_kind(sm->name);
     bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90 ||
@@ -270,6 +277,7 @@ const char *carts_label(const char *name) {
     case CART_ORCH90:     return "Orchestra-90";
     case CART_RS232:      return "RS-232 pak";
     case CART_SDC:        return "CoCo SDC";
+    case CART_SYM12:      return "Symphony 12";
     case CART_MPI:        return "Multi-Pak";
     default:              return base_of(name);
     }

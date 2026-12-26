@@ -161,6 +161,7 @@ static void retime(coco3_t *m) {
     if (before) before--;
     m->tick0 = coco3_ticks(m) + (uint64_t)before * m->tpc;
     m->cyc0 = m->cpu.cycles + before;
+    uint64_t at = m->tick0;
     uint32_t was = m->tpc;
     m->tpc = gime_fast(&m->gime) ? 8u : 16u;
     /* The slow clock keeps the phase RESET gave it against the lines: a
@@ -169,6 +170,9 @@ static void retime(coco3_t *m) {
      * XRoar has no such wait). */
     if (m->tpc > was && !m->xroar_clock)
         m->tick0 += (m->line0 - COCO3_RESET_PHASE - m->tick0) & 15u;
+    /* The Symphony 12's PSGs run on E (sym12.h). */
+    if (m->port.sym12_slot >= 0)
+        sym12_retime(&m->port.sym12, at, m->tick0, m->tpc, m->pcm.num, m->pcm.den);
     /* The slice was sized in cycles at the old rate: end it after this
      * instruction, so the run recomputes it in ticks (coco3_run). */
     mc6809_stop(&m->cpu);
@@ -1059,31 +1063,65 @@ static uint32_t COCO3_HOT1(sound_level_now)(const coco3_t *m) {
  * sound updates, and feeds PB1 back, at each FS rise and when the single
  * bit or the multiplexer is first enabled (CoCo §10). */
 /* What the PCM hears: the bus and, beside the multiplexer, the
- * cartridges' own sound (cart_beside, CoCo §12.10), to the full scale. */
-static inline uint32_t sound_out(const coco3_t *m, uint32_t bus) {
+ * cartridges' own sound (cart_beside, CoCo §12.10), to the full scale;
+ * and beside those, past it, a Symphony 12's (sym12.h). */
+typedef struct {
+    uint32_t out;      /* the mono                                         */
+    int32_t  beside;   /* the part of it for the jacks' network (pcm.h)    */
+    int32_t  side;     /* the stereo                                       */
+    int32_t  dry;      /* the part of it that is not for the network       */
+} heard_t;
+
+static inline heard_t heard(const coco3_t *m, uint32_t bus) {
     uint32_t out = bus + cart_beside(m);
-    return out > COCO3_SOUND_LEVEL_MAX ? COCO3_SOUND_LEVEL_MAX : out;
+    if (out > COCO3_SOUND_LEVEL_MAX) out = COCO3_SOUND_LEVEL_MAX;
+    heard_t h = { out, (int32_t)(out - bus), cart_side(m), 0 };
+    if (m->port.sym12_slot >= 0) {
+        h.out += cart_sym12_mono(&m->port);
+        int32_t side = h.side + cart_sym12_stereo(&m->port);
+        /* Neither ear below 0 or past twice the full scale (pcm.h), which
+         * only an Orchestra-90 cut short above could make one. */
+        int32_t top = (int32_t)(2u * COCO3_SOUND_LEVEL_MAX - h.out);
+        if ((int32_t)h.out < top) top = (int32_t)h.out;
+        if (side > top) side = top;
+        if (side < -top) side = -top;
+        h.dry = side - h.side;
+        h.side = side;
+    }
+    return h;
+}
+
+/* It given to the PCM whole, at tick `at`. */
+static void sound_give(coco3_t *m, uint32_t at) {
+    heard_t h = heard(m, m->sound_level);
+    m->sound_out = h.out;
+    m->sound_side = h.side;
+    pcm_set_level(&m->pcm, at, h.out);
+    pcm_set_side(&m->pcm, at, h.side);
+    pcm_set_beside(&m->pcm, at, h.beside);
+    pcm_set_dry(&m->pcm, at, h.dry);
 }
 
 /* The bus moved to `level` at tick `at`, or the cartridges' sound beside
  * it did: the pcm's mono and side levels from there, if either changed. */
 static inline void sound_stamp(coco3_t *m, uint32_t at, uint32_t level) {
-    uint32_t out = sound_out(m, level);
-    int32_t side = cart_side(m);
-    if (level == m->sound_level && out == m->sound_out && side == m->sound_side) return;
-    if (out != m->sound_out) pcm_set_level(&m->pcm, at, out);
-    if (side != m->sound_side) pcm_set_side(&m->pcm, at, side);
+    heard_t h = heard(m, level);
+    if (level == m->sound_level && h.out == m->sound_out && h.side == m->sound_side) return;
+    if (h.out != m->sound_out) pcm_set_level(&m->pcm, at, h.out);
+    if (h.side != m->sound_side) pcm_set_side(&m->pcm, at, h.side);
     /* The cartridges' part of it, as clipped, for their network (pcm.h). */
-    pcm_set_beside(&m->pcm, at, (int32_t)(out - level));
+    pcm_set_beside(&m->pcm, at, h.beside);
+    pcm_set_dry(&m->pcm, at, h.dry);
     m->sound_level = level;
-    m->sound_out = out;
-    m->sound_side = side;
+    m->sound_out = h.out;
+    m->sound_side = h.side;
     m->sound_edges++;
 }
 
 static void COCO3_HOT1(update_sound)(coco3_t *m) {
     const mc6821_port_t *pb = &m->pia1.b;
     if ((pb->ddr & 0x02u) || cb2_level(pb)) m->sound_fed = true;
+    cart_sym12_run(&m->port, coco3_ticks(m));   /* its levels before this one */
     sound_stamp(m, (uint32_t)coco3_ticks(m), sound_level_now(m));
 }
 
@@ -1102,11 +1140,20 @@ static inline bool cart_heard(const coco3_t *m) {
  * never behind the pcm. */
 void ssc_level_changed(ssc_t *s, uint64_t at) {
     coco3_t *m = (coco3_t *)((char *)s - offsetof(cart_port_t, ssc) - offsetof(coco3_t, port));
+    cart_sym12_run(&m->port, at);
     sound_stamp(m, (uint32_t)at, sound_level_now(m));
+}
+
+/* The Symphony 12's levels moved at tick `at` (sym12.h), the bus as it
+ * was. Whatever moves the bus brings the PSGs up to its tick first. */
+void COCO3_HOT1(sym12_level_changed)(sym12_t *s, uint64_t at) {
+    coco3_t *m = (coco3_t *)((char *)s - offsetof(cart_port_t, sym12) - offsetof(coco3_t, port));
+    sound_stamp(m, (uint32_t)at, m->sound_level);
 }
 
 void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
     uint32_t now = (uint32_t)coco3_ticks(m);
+    cart_sym12_run(&m->port, coco3_ticks(m));
     pcm_advance(&m->pcm, now);
     /* What is waiting and the DC blocker stay as they are, so the change
      * makes no step. */
@@ -1114,6 +1161,8 @@ void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
     cart_ssc_run(m, coco3_ticks(m));
     if (cart_ssc_live(&m->port))
         ay8912_set_average(&m->port.ssc.ay, m->pcm.num, m->pcm.den * SSC_TICKS_PER_AY);
+    if (m->port.sym12_slot >= 0)
+        sym12_retime(&m->port.sym12, coco3_ticks(m), coco3_ticks(m), m->tpc, m->pcm.num, m->pcm.den);
 }
 
 size_t coco3_audio_drain(coco3_t *m, int16_t *dst, size_t max) {
@@ -1166,6 +1215,13 @@ static uint8_t pia_read(coco3_t *m, unsigned base, unsigned reg) {
     return v;
 }
 
+/* Before an access to the Symphony 12, which brings its levels up to it:
+ * the Speech/Sound Cartridge's first, if the bus hears one beside it, so
+ * that the pcm has both in order. */
+static inline void sym12_after_ssc(coco3_t *m, uint16_t a) {
+    if (cart_sym12_at(&m->port, a) && cart_heard(m)) cart_ssc_before(m, access_tick(m));
+}
+
 static uint8_t io_read(coco3_t *m, uint16_t a) {
     unsigned off = a & 0xFFu;
     unsigned reg = a & 3u;
@@ -1200,8 +1256,10 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
         return m->rom_present ? m->rom[a & (COCO3_ROM_SIZE - 1u)] : open_bus(m);
     /* SCS, and the rest of the page to $FF8F, the cartridges' (cart.h):
      * the bus unless one answers. */
-    if (off >= 0x40u && off < 0x90u)
+    if (off >= 0x40u && off < 0x90u) {
+        sym12_after_ssc(m, a);
         return cart_io_read(m, a, cart_scs(m->gime.reg[0], a), open_bus(m), access_tick(m));
+    }
     return open_bus(m);   /* the unused */
 }
 
@@ -1280,6 +1338,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         return;
     }
     if (off >= 0x40u && off < 0x90u) {
+        sym12_after_ssc(m, a);
         if (cart_io_write(m, a, cart_scs(m->gime.reg[0], a), v, access_tick(m))) update_sound(m);
     }
 }
@@ -1514,15 +1573,11 @@ void coco3_power_on(coco3_t *m) {
     m->vid_hb_due = 0;
     m->sound_fed = false;
     m->sound_level = 0;   /* XRoar's bus starts at 0 */
-    m->sound_out = sound_out(m, 0);
-    m->sound_side = cart_side(m);
     m->sound_edges = 0;
     /* The tick count starts again, and the next sample with it; the
      * drives fall silent, their motors stopped. */
     pcm_restart(&m->pcm, 0);
-    pcm_set_level(&m->pcm, 0, m->sound_out);
-    pcm_set_side(&m->pcm, 0, m->sound_side);
-    pcm_set_beside(&m->pcm, 0, (int32_t)(m->sound_out - m->sound_level));
+    sound_give(m, 0);
     drivesnd_motor(&m->pcm.drive, false);
     drivesnd_quiet(&m->pcm.drive);
     reset_lines(m);
@@ -1595,6 +1650,7 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
      * hears it sooner (ssc.h), or left behind while it is quiet; then the field's samples, for the port to
      * drain (design.md §6 M8). */
     if (cart_ssc_live(&m->port)) cart_ssc_before(m, coco3_ticks(m));
+    cart_sym12_run(&m->port, coco3_ticks(m));
     if (m->port.sdc_slot >= 0) sdc_poll(m);
     pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));
     return (uint32_t)(coco3_ticks(m) - start);
@@ -1694,11 +1750,7 @@ void coco3_restored(coco3_t *m) {
     coco3_disk_restored(m);
     drivesnd_quiet(&m->pcm.drive);
     pcm_restart(&m->pcm, now);
-    m->sound_out = sound_out(m, m->sound_level);
-    m->sound_side = cart_side(m);
-    pcm_set_level(&m->pcm, now, m->sound_out);
-    pcm_set_side(&m->pcm, now, m->sound_side);
-    pcm_set_beside(&m->pcm, now, (int32_t)(m->sound_out - m->sound_level));
+    sound_give(m, now);
 }
 
 void coco3_copy(coco3_t *dst, const coco3_t *src) {

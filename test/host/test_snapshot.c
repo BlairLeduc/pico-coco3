@@ -353,9 +353,9 @@ static int test_control(void) {
     return 0;
 }
 
-/* Where version 3's media begin: after the state and the SSC's and the
- * pak's sections (snapshot.h). */
-#define MEDIA_AT (SNAP_HEADER_LEN + SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN)
+/* Where version 4's media begin: after the state and the SSC's, the
+ * pak's and the Symphony 12's sections (snapshot.h). */
+#define MEDIA_AT (SNAP_HEADER_LEN + SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_SYM12_LEN)
 
 /* A refusal the first pass makes alone, leaving h as it was: damage in
  * the RAM, which the second pass reads straight into the machine and
@@ -797,11 +797,11 @@ static void set_version(mem_t *m, unsigned v) {
     mem_recrc(m);
 }
 
-/* A version 2 file, as M13 wrote it: version 3's without the Speech/Sound
- * Cartridge's and the RS-232 pak's sections, made from a version 3 file
+/* A version 2 file, as M13 wrote it: without the Speech/Sound Cartridge's,
+ * the RS-232 pak's and the Symphony 12's sections, made from a version 4 file
  * (snapshot.h). Its Orchestra-90 bytes in the state were reserved. */
 static size_t to_version2(mem_t *m) {
-    const size_t at = SNAP_HEADER_LEN + SNAP_STATE_LEN, cut = SNAP_SSC_LEN + SNAP_RS232_LEN;
+    const size_t at = SNAP_HEADER_LEN + SNAP_STATE_LEN, cut = SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_SYM12_LEN;
     memmove(m->buf + at, m->buf + at + cut, m->len - at - cut);
     m->len -= cut;
     set_version(m, 2u);

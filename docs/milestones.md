@@ -4,6 +4,56 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M21: the Symphony 12
+
+On branch `t3/symphony-12-cartridge-support`, 2026-12-25. **Done:
+checked on the host, and by the owner on the PicoCalc, but not timed
+there.** The owner heard static from the MUSICA files with the first
+build, and reports that the second works, and that a song chosen for its
+twelve voices sounds good; which one was not recorded. Speech Systems'
+twelve-voice cartridge, on Machine and in the settings as `sym12`
+(`design.md` §6, and §7 for what is taken on trust).
+
+- Symphony XII v1.1 (DEL Software) runs from its disk under Disk BASIC,
+  the cartridge in a Multi-Pak's slot 1 and the controller in slot 4. Its
+  title picture was looked at, and its title tune sounds all four PSGs in
+  both ears, 1.5 cents from equal temperament at the median in one ear and
+  1.6 in the other. Its sound demo's explosion plays, in the left ear. Nothing
+  was tried at 1.79 MHz.
+- The first build left the synthesizer with eight notes held down, before
+  and between songs. Symphony XII polls Speech Systems' piano keyboard at
+  $FF64, sold separately, and any bit low there is a key; the empty bus
+  gave it $1B. $FF64-$FF67 now read as a keyboard with no key down
+  (`design.md` §7). The owner's static went with it.
+- All nine MUSICA files on the disk then play on the host, each to within
+  4 cents of equal temperament at the median in both ears, with silence
+  before them, and SHIFT+O stops the title tune and a song. A song moves
+  the levels some 60 to 90 times a field, so the PSGs are not much of core
+  0's work then.
+- Ten songs from other MUSICA disks, in drive 1, play in tune on the host
+  too. A MUSICA song has four parts, each played as a note and up to two
+  harmonics. FINLANDI, on Musica Vol 100's disk 3, has all twelve voices
+  sounding in over 99 % of the fields of its first 40 seconds. No `.SYM`
+  file, which holds twelve voices of its own, was found to try.
+- `test_sym12` needs no ROM. It holds six random scripts of register
+  writes, four of them with 25 to 39 changes of speed, to an independent
+  model within 2 LSB; and the ears, the mono, the pitch at both speeds,
+  RESET, twelve voices at full level over the sound bus, an Orchestra-90
+  beside it, every slot, and snapshots of version 4 and 3. 19 bugs were
+  planted one at a time: 15 were caught at first, and all 19 once the test
+  was made stricter. A 20th, the piano keyboard's answer taken out, was
+  caught too.
+- The first firmware overflowed SRAM by 5,096 bytes in the development
+  build and 3,028 in the release, where `main` had 336 bytes to spare in
+  the first. The snapshot code's scratch copies now share one buffer, and
+  the development build has 5,752 bytes free.
+- 45 of the 51 host tests pass on the Mac and none fails; the two synthetic
+  traces, the three GIMESCOR tests and `test_os9` skipped, without a
+  headless XRoar or their disks. The three firmware builds link.
+
+Not measured: what it costs core 0. Four PSGs with fast noise on each is
+the worst case, and by estimate could take up to some 45 % of the core.
+
 ## v1.7: the real CoCo 3's interrupts, and the menu keys
 
 On `main` at 0eba696, 2026-12-25. **Done: released as v1.7, and the owner

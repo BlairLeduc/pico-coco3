@@ -948,6 +948,28 @@ To settle by the ROM, as the guide contradicts itself or is silent:
 To decide with the owner: a cartridge kind of its own beside `sdc`, so that
 software for either has the one it knows, or one in place of the other.
 
+**M21, the Symphony 12** (2026-12-25; record in
+`docs/milestones.md`). Speech Systems' cartridge of twelve
+voices: four AY-3-8912s behind an MC6821 at $FF60-$FF63, and no ROM.
+pico-coco has none; it is new here (`sym12.c`), from the schematic in its
+manual, on the PIA and the AY this project already had.
+
+- **The PSGs count E**, so their pitch doubles with the CPU at 1.79 MHz.
+  `retime` in `coco3.c` tells the board when the rate changes, to the
+  cycle.
+- **The four are run together, the earliest event first**, so that the
+  levels reach `pcm.c` in time order, and only as far as something can be
+  heard.
+- **What is heard is its two jacks**, beside the sound bus and in stereo,
+  whatever the multiplexer selects, as with the Orchestra-90; `stereo =
+  off` gives both ears the mono. The copy it puts on the port's SND line
+  is left out: added to the jacks in one speaker it would only double them.
+- **It has the Multi-Pak's I/O to itself in any slot**, as it decodes its
+  own four bytes outside SCS. One in the port at most. It is `sym12` in the
+  settings.
+- **Snapshots are version 4**, with a section for the board; version 3 and
+  version 2 files still load.
+
 ## 7. Unverified facts
 
 Everything about the guest in this sketch is written from memory, and
@@ -1003,6 +1025,12 @@ the host harness) before it becomes a constant:
 | RESET does not reach the extension: its MMUEN, task and bits stay as they were, so after a RESET with them set the GIME's $38-$3F gain bank 0's top bits until INIT0 is written | XRoar 1.13's model, whose DAT state no reset clears; followed (M11) so the trace agrees; power-on clears it here. Likely a property of the board, not settled | Low |
 | A cartridge's /IRQ on the CART line reaches the GIME's EI0 as a level, latched as it falls and again by an IRQENR or FIRQENR write that enables EI0 while it is low, as well as PIA1 CB1's edge | XRoar 1.13's coco3.c (CART to CB1 and EI0) and the GIME's level-sensitive latch as XRoar has it (§7's interrupts row), followed (M14). NitrOS-9 3.3.0's Level 2 `sc6551` receives at 9600 baud only through EI0 on the host (`test_os9`, the path planted out, 2026-12-06). Not seen on a real CoCo 3 | Medium |
 | The Deluxe RS-232 Program Pak's 6551 at $FF68-$FF6B, the Speech/Sound Cartridge at $FF7D-$FF7E, the Orchestra-90's DACs at $FF7A (left) and $FF7B (right), the same on the CoCo 3 as the CoCo 1/2 | pico-coco's (CoCo §12.9-§12.11), from MAME's `coco_rs232.cpp`, `coco_ssc.cpp` and `coco_orch90.cpp`; the pak's own program and the Orchestra-90's run on Super Extended BASIC on the host (M14). Not tried on a real CoCo 3 | Medium |
+| The Symphony 12: a 6821 at $FF60-$FF63, port A the data bus of four AY-3-8912s, port B a BC1 and BDIR pair for each, IC2's lowest; no interrupt line; no ROM | The schematic in its [owner's manual](https://colorcomputerarchive.com/repo/Documents/Manuals/Hardware/Symphony%2012%20(Speech%20Systems).pdf) (1 August 1985), read 2026-12-25, and followed (M21). MAME's `coco_sym12.cpp` agrees. Symphony XII v1.1 and its sound demo drive it on the host. Not tried on a real CoCo 3 | High |
+| The Symphony 12's PSGs are clocked by E, so on a CoCo 3 they play an octave up at 1.79 MHz | The schematic, and the README of the Philharmonic 12, a modern copy. At 0.89 MHz Symphony XII's title tune is in tune with A = 440 Hz: medians of 1.5 and 1.6 cents sharp, 2026-12-25. MAME has a fixed clock. The doubling was not compared with a real one | High |
+| The Symphony 12's first two PSGs are the left jack and its last two the right | MAME's routes. The schematic shows the pairs; which is the left is taken from MAME (M21) | Medium |
+| A Symphony 12 side with six channels at 15 is as loud as the sound bus's full scale; the three channels tied together add linearly; the mono jumper is off | Estimates (M21): the divider and amplifier are on the schematic, but its volume is the listener's. A recording would settle the sum | Low |
+| With a Symphony 12 fitted, $FF64-$FF67 read as $FF: Speech Systems' piano keyboard, its PIA there, with no key down | Symphony XII v1.1's code: it writes $FF66, reads $FF64 and takes $FF for no key (read and run on the host, 2026-12-25). What a real CoCo 3 without the keyboard reads there is not known; the bus as modelled here held eight keys down, and the manual does not warn of that. A choice (M21) | Medium |
+| A Symphony 12 PSG's port B lines read as low while the PIA has them as inputs, so the PSGs are idle after RESET; two PSGs read at once give the AND of both | Assumed (M21). MAME gives the OR. No software seen to do either | Low |
 | NitrOS-9 3.3.0 refuses a driver loaded after boot with error 207 when the system map's top free slot is empty: IOMan links the modules' block there, and the driver's storage, taken from the top, lands on it | Read off the system DAT image and block map at each call on the host, 2026-12-06, against 3.3.0's `fsrqmem.asm` (its re-marking `IFEQ 1`) and `fallimg.asm`; attaching the pipe device first, its storage in that slot, avoids it. A property of the guest, not checked on a real CoCo 3 | Medium |
 | The CoCo SDC's registers, command mode, commands and status bits, and SDC-DOS in the first Flash bank | The [CoCo SDC User Guide v4](https://colorcomputerarchive.com/repo/Documents/Manuals/Hardware/CoCo%20SDC%20User%20Guide%20v4%20(Darren%20Atkinson).pdf), chapter 7, followed (M16); SDC-DOS 1.75 boots, lists, mounts, saves, copies and makes a disk through them, and Dead Air streams its data, on the host, 2026-12-23. No oracle: XRoar 1.13 has no command mode. Not compared with a real one | Medium |
 | SDC-DOS 1.75's `DRIVE n,"X",NEW` asks for 40 cylinders and 0 sides, and gets a 40-track, one-sided image here | The parameters are the real ROM's, seen on the host (M16, 2026-12-23). The guide gives 0 cylinders for an unformatted 35-track disk and says nothing of 40 with 0, so the size is inferred | Low |

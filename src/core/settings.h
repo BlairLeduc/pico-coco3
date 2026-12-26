@@ -23,24 +23,26 @@
  *   boot_disk   = <file>           a disk in /coco/disks/ put in drive 0;
  *   boot_disk1 .. boot_disk3       and in drives 1 to 3
  *   cart        = <file> | rsdos | smartwatch | ssc | orch90 | rs232 |
- *                 sdc | mpi
+ *                 sdc | sym12 | mpi
  *                                  a ROM cartridge in /coco/carts/, the
  *                                  RS-DOS controller with Disk BASIC
  *                                  (rsdos.h), the SmartWatch alone, the
  *                                  Speech/Sound Cartridge, the
  *                                  Orchestra-90, the Deluxe RS-232
  *                                  Program Pak (design.md §6 M14), the
- *                                  CoCo SDC (sdc.h), a Multi-Pak, or
+ *                                  CoCo SDC (sdc.h), the Symphony 12
+ *                                  (sym12.h), a Multi-Pak, or
  *                                  none (left empty);
  *                                  rsdos by default, taken out when
  *                                  the card has no Disk BASIC
  *   slot1 .. slot4 = <file> | rsdos | smartwatch | ssc | orch90 | rs232 |
- *                 sdc
+ *                 sdc | sym12
  *                                  the Multi-Pak's slots (cart.h): any
  *                                  of the above but a Multi-Pak, or empty
  *   mpi_switch  = 1-4              its front switch: the slot it starts
- *   stereo      = on | off         an Orchestra-90's DACs each to its
- *                                  own ear, or the mono to both
+ *   stereo      = on | off         an Orchestra-90's DACs, or a Symphony
+ *                                  12's jacks, each to its own ear, or
+ *                                  the mono to both
  *   orch90_filter = on | off       an Orchestra-90 through its jacks'
  *                                  network (pcm.h), or raw
  *   sdc_dir     = <folder>         the folder that is the CoCo SDC's SD
@@ -96,7 +98,7 @@ typedef struct {
     char        cart[COCO3_PATH_MAX];
     char        slot[COCO3_MPI_SLOTS][COCO3_PATH_MAX];
     unsigned    mpi_switch;  /* 1-4                                       */
-    bool        stereo;      /* an Orchestra-90 in stereo (pcm.h)         */
+    bool        stereo;      /* an Orchestra-90 or Symphony 12 in stereo (pcm.h) */
     bool        orch90_filter;   /* through its jacks' network (pcm.h)    */
     char        sdc_dir[COCO3_SDC_DIR_MAX];   /* the CoCo SDC's card: from
                                 the root, "" the root itself              */

@@ -196,7 +196,7 @@ _Static_assert(MACHINE_SUB_ROW_MPI + 1 < ROW_BUTTONS, "the Machine page's rows f
 
 /* A cartridge as the Machine page steps through them; the SmartWatch in
  * a Multi-Pak's slots only, as pico-coco (the owner, 2026-12-07). */
-enum { MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_RS232, MK_SDC, MK_CLOCK, MK_ROM, MK_COUNT };
+enum { MK_NONE, MK_RSDOS, MK_SSC, MK_ORCH90, MK_SYM12, MK_RS232, MK_SDC, MK_CLOCK, MK_ROM, MK_COUNT };
 
 /* The staged positions: the four slots, then the single cartridge. */
 #define POS_SINGLE COCO3_MPI_SLOTS
@@ -668,6 +668,7 @@ static void draw_snaps(void) {
             static const char *const kind[CART_KINDS] = {
                 [CART_ROM] = " +CART", [CART_RSDOS] = " +DISK", [CART_SMARTWATCH] = " +CLOCK",
                 [CART_ORCH90] = " +ORCH90", [CART_SSC] = " +SSC", [CART_RS232] = " +RS232",
+                [CART_SYM12] = " +SYM12",
             };
             char mc[24];
             machine_name(mc, sizeof mc, in->ram_k, in->cpu);
@@ -904,8 +905,8 @@ static void key_setup(uint8_t c) {
 /* ---- the Machine page ------------------------------------------------------ */
 
 static const char *const k_kind_label[MK_COUNT] = {
-    "None", "Disk Controller", "Speech/Sound", "Orchestra-90", "RS-232 Pak", "CoCo SDC", "SmartWatch",
-    "ROM Cartridge",
+    "None", "Disk Controller", "Speech/Sound", "Orchestra-90", "Symphony 12", "RS-232 Pak", "CoCo SDC",
+    "SmartWatch", "ROM Cartridge",
 };
 
 /* A kind and its image from a name as the settings write it. */
@@ -914,6 +915,7 @@ static void stage_name(machine_t *mc, unsigned pos, const char *name) {
     case CART_RSDOS:      mc->kind[pos] = MK_RSDOS; break;
     case CART_SSC:        mc->kind[pos] = MK_SSC; break;
     case CART_ORCH90:     mc->kind[pos] = MK_ORCH90; break;
+    case CART_SYM12:      mc->kind[pos] = MK_SYM12; break;
     case CART_RS232:      mc->kind[pos] = MK_RS232; break;
     case CART_SDC:        mc->kind[pos] = MK_SDC; break;
     case CART_SMARTWATCH: mc->kind[pos] = MK_CLOCK; break;
@@ -931,6 +933,7 @@ static const char *staged_name(const machine_t *mc, unsigned pos) {
     case MK_RSDOS:  return CARTS_RSDOS;
     case MK_SSC:    return CARTS_SSC;
     case MK_ORCH90: return CARTS_ORCH90;
+    case MK_SYM12:  return CARTS_SYM12;
     case MK_RS232:  return CARTS_RS232;
     case MK_SDC:    return CARTS_SDC;
     case MK_CLOCK:  return CARTS_SMARTWATCH;
@@ -1000,6 +1003,7 @@ static int machine_subs(int kind, int out[2]) {
     if (kind == MK_RSDOS) { out[0] = S_RSDOS_ROM; out[1] = S_SNDS; return 2; }
     if (kind == MK_SDC) { out[0] = S_SDC_ROM; out[1] = S_SDC_DIR; return 2; }
     if (kind == MK_ORCH90) { out[0] = S_STEREO; out[1] = S_FILTER; return 2; }
+    if (kind == MK_SYM12) { out[0] = S_STEREO; return 1; }
     return 0;
 }
 
@@ -1111,7 +1115,7 @@ static void draw_machine(void) {
                 setting(row[i], m2, true, "Sounds", on_off(g_ui.set.disk_sounds), sel);
                 break;
             case S_STEREO:
-                /* Its two DACs, each to its own ear or both to both (pcm.h). */
+                /* Its two DACs or jacks, each to its own ear or both to both (pcm.h). */
                 setting(row[i], m2, true, "Stereo", on_off(g_ui.set.stereo), sel);
                 break;
             case S_FILTER:
@@ -1147,7 +1151,8 @@ static void open_machine(void) {
 }
 
 /* The next kind at a position: none, the disk controller, the
- * Speech/Sound Cartridge, the Orchestra-90, the RS-232 pak, in a slot
+ * Speech/Sound Cartridge, the Orchestra-90, the Symphony 12, the RS-232
+ * pak, the CoCo SDC, in a slot
  * the SmartWatch, then a ROM cartridge, with the image it last had here,
  * or the card's first. */
 static void next_kind(unsigned pos, int dir) {

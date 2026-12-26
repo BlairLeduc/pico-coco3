@@ -178,6 +178,7 @@ const char *snapio_power_on(coco3_t *m, const snap_info_t *info, snap_status_t *
             break;
         case CART_SMARTWATCH: name = CARTS_SMARTWATCH; break;
         case CART_SSC:        name = CARTS_SSC; break;
+        case CART_SYM12:      name = CARTS_SYM12; break;
         /* Chosen by name, or an image in /coco/carts/ the media name. */
         case CART_ORCH90:     name = s_media.cart[i][0] ? s_media.cart[i] : CARTS_ORCH90; break;
         case CART_RS232:      name = s_media.cart[i][0] ? s_media.cart[i] : CARTS_RS232; break;

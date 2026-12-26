@@ -23,6 +23,15 @@
 #include "config.h"
 #include "test_util.h"
 
+#define MAX_WRITES  200000u
+#define MAX_SAMPLES 600000u
+
+static aw_t     writes[MAX_WRITES];
+static size_t   n_writes;
+static int16_t  core_out[MAX_SAMPLES];
+static size_t   n_core;
+static int16_t  model_out[MAX_SAMPLES];
+
 /* The cartridge's AY clock, twice the port's E (CoCo §12.9). */
 #define AY_CLOCK_HZ 1789773u
 

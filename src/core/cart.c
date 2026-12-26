@@ -90,6 +90,7 @@ void cart_init(coco3_t *m) {
     p->sdc_slot = -1;
     p->ssc_slot = -1;
     p->rs232_slot = -1;
+    p->sym12_slot = -1;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         cart_kind_t k = CART_NONE;
         if (p->mpi) k = cfg->slot[s];
@@ -108,12 +109,17 @@ void cart_init(coco3_t *m) {
             if (p->rs232_slot >= 0) k = CART_NONE;   /* one 6551 (cart.h) */
             else p->rs232_slot = (int8_t)s;
         }
+        if (k == CART_SYM12) {
+            if (p->sym12_slot >= 0) k = CART_NONE;   /* one set of chips (cart.h) */
+            else p->sym12_slot = (int8_t)s;
+        }
         p->slot[s].kind = k;
         if (k == CART_SMARTWATCH) smartwatch_init(&p->slot[s].u.clock);
     }
     if (p->rsdos_slot >= 0) wd_init(&p->dk.fdc);
     sdc_init(&p->sdc);
     if (p->rs232_slot >= 0) acia_init(&p->acia, 0);
+    if (p->sym12_slot >= 0) sym12_reset(&p->sym12, 0, m->tpc, m->pcm.num, m->pcm.den);
     p->switch_slot = p->mpi ? (uint8_t)(cfg->mpi_switch & 3u) : 0u;
     p->cts = p->scs = p->switch_slot;
 }
@@ -274,10 +280,13 @@ uint8_t COCO3_HOT1(cart_io_read)(coco3_t *m, uint16_t a, bool scs, uint8_t bus, 
     if (scs) return scs_read(m, &p->slot[p->scs], a, bus, now);
     if (p->mpi && a == MPI_REG) return (uint8_t)(p->cts << 4 | p->scs);
     /* The rest of the page reaches every slot: the Speech/Sound
-     * Cartridge's two addresses and the 6551's four. The Orchestra-90's
+     * Cartridge's two addresses, the 6551's four and the Symphony 12's
+     * four. The Orchestra-90's
      * DACs are written only. */
     if ((a == SSC_RESET || a == SSC_DATA) && cart_ssc_live(p))
         return ssc_read(&p->ssc, ssc_rom(m), ssc_al2(m), a, now);
+    if (cart_sym12_at(p, a)) return sym12_read(&p->sym12, a & 3u, now);
+    if (cart_piano_at(p, a)) return SYM12_PIANO_IDLE;
     if (acia_at(a) && p->rs232_slot >= 0) {
         uint8_t v = acia_read(&p->acia, a, now);
         coco3_cart_line(m, now);   /* a status read clears IRQ */
@@ -297,6 +306,10 @@ bool COCO3_HOT1(cart_io_write)(coco3_t *m, uint16_t a, bool scs, uint8_t v, uint
     if ((a == SSC_RESET || a == SSC_DATA) && cart_ssc_live(p)) {
         ssc_write(&p->ssc, ssc_rom(m), ssc_al2(m), a, v, now);
         return false;   /* its sound reaches the bus by itself */
+    }
+    if (cart_sym12_at(p, a)) {
+        sym12_write(&p->sym12, a & 3u, v, now);
+        return false;   /* its sound reaches the pcm by itself */
     }
     if (acia_at(a) && p->rs232_slot >= 0) {
         acia_write(&p->acia, a, v, now);
@@ -427,6 +440,8 @@ void cart_reset(coco3_t *m) {
         p->ssc.attached = true;
         ay8912_set_average(&p->ssc.ay, m->pcm.num, m->pcm.den * SSC_TICKS_PER_AY);
     }
+    if (p->sym12_slot >= 0)
+        sym12_reset(&p->sym12, coco3_ticks(m), m->tpc, m->pcm.num, m->pcm.den);
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         cart_t *c = &p->slot[s];
         /* The SmartWatch keeps its state: the DS1216 does not see RESET. */
@@ -480,6 +495,7 @@ void cart_restored(coco3_t *m) {
     cart_port_t *p = &m->port;
     if (p->rsdos_slot >= 0) rsdos_lines(m, &p->slot[p->rsdos_slot]);
     else cart_lines(m);
+    if (p->sym12_slot >= 0) sym12_restored(&p->sym12, m->pcm.num, m->pcm.den);
     p->cart_low = cart_line_low(p);   /* PIA1's CB1 is in the state */
 }
 

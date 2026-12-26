@@ -487,6 +487,7 @@ static unsigned media_len(void) {
 
 static unsigned fixed_len(unsigned version) {
     return SNAP_STATE_LEN + (version >= 3u ? SNAP_SSC_LEN + SNAP_RS232_LEN : 0u) +
+           (version >= 4u ? SNAP_SYM12_LEN : 0u) +
            (version >= 2u ? SNAP_MEDIA_LEN : SNAP_MEDIA_LEN_1) + SNAP_MAP_LEN;
 }
 
@@ -581,7 +582,7 @@ static bool has_rsdos(const st_t *s) {
 static bool port_plausible(const st_t *s) {
     if (s->mpi_switch > 3u || s->cts > 3u || s->scs > 3u) return false;
     if (!s->mpi && (s->mpi_switch | s->cts | s->scs)) return false;
-    unsigned controllers = 0, sscs = 0, paks = 0;
+    unsigned controllers = 0, sscs = 0, paks = 0, syms = 0;
     const int64_t reach = SMARTWATCH_LAST - SMARTWATCH_FIRST;
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         uint8_t k = s->slot_kind[i];
@@ -597,12 +598,14 @@ static bool port_plausible(const st_t *s) {
         controllers += k == CART_RSDOS;
         sscs += k == CART_SSC;
         paks += k == CART_RS232;
+        syms += k == CART_SYM12;
         int64_t off = (int64_t)s->sw_offset[i];
         if (k != CART_SMARTWATCH && (off || s->sw_sets[i])) return false;
         if (off < -reach || off > reach) return false;
         if (k != CART_ORCH90 && (s->orch_l[i] | s->orch_r[i])) return false;
     }
-    if (controllers > 1u || sscs > 1u || paks > 1u) return false;
+    if (controllers > 1u || sscs > 1u || paks > 1u || syms > 1u) return false;
+    if (s_version < 4u && syms) return false;
     /* Version 2 knew the kinds before the Orchestra-90's (cart.h). */
     if (s_version < 3u) {
         for (unsigned i = 0; i < SNAP_SLOTS; i++)
@@ -725,6 +728,32 @@ static bool plausible(const st_t *s) {
  * writes or reads each, so the two cannot part. Byte 0 is 1 with the
  * cartridge: the SSC live, its ROMs present, or the pak's 6551 fitted;
  * the rest zero without. */
+/* Room to walk one section into, and to write one again: shared, since
+ * the calls run one at a time (snapshot.h), and SRAM is short. Whoever
+ * reads a section into s_try clears it first. */
+static union {
+    ssc_t   ssc;
+    acia_t  acia;
+    sym12_t sym12;
+} s_try;
+static uint8_t s_again[SNAP_SSC_LEN];
+_Static_assert(SNAP_RS232_LEN <= sizeof s_again && SNAP_SYM12_LEN <= sizeof s_again &&
+               SNAP_STATE_LEN <= sizeof s_again, "the longest section");
+
+/* An AY: the Speech/Sound Cartridge's, or one of the Symphony 12's. */
+static void ay_walk(walk_t *w, ay8912_t *a) {
+    w_bytes(w, a->reg, sizeof a->reg);
+    w_u8(w, &a->addr); w_bool(w, &a->selected); w_u8(w, &a->mode); w_bool(w, &a->driving);
+    w_u8(w, &a->bus_out); w_u8(w, &a->port_a_in); w_u32(w, &a->writes); w_u32(w, &a->env_starts);
+    w_u64(w, &a->t);
+    for (unsigned g = 0; g < AY_GEN_COUNT; g++) { w_i64(w, &a->next[g]); w_u32(w, &a->per[g]); }
+    w_u8(w, &a->tone_out); w_u8(w, &a->noise_pre); w_u32(w, &a->rng);
+    w_i8(w, &a->env_step); w_u8(w, &a->env_attack);
+    w_bool(w, &a->env_hold); w_bool(w, &a->env_alt); w_bool(w, &a->env_holding);
+    w_u8(w, &a->stepped); w_u8(w, &a->averaged); w_u16(w, &a->avg_tp); w_bool(w, &a->avg_off);
+    w_u32(w, &a->events);
+}
+
 static void ssc_walk(walk_t *w, ssc_t *s) {
     tms7000_t *c = &s->cpu;
     w_u16(w, &c->pc); w_u8(w, &c->sp); w_u8(w, &c->st);
@@ -743,17 +772,7 @@ static void ssc_walk(walk_t *w, ssc_t *s) {
     w_u64(w, &s->cycle0); w_u64(w, &s->sp_next); w_u32(w, &s->sp_frac);
     w_u32(w, &s->ay_level); w_u32(w, &s->level); w_u32(w, &s->allophones);
 
-    ay8912_t *a = &s->ay;
-    w_bytes(w, a->reg, sizeof a->reg);
-    w_u8(w, &a->addr); w_bool(w, &a->selected); w_u8(w, &a->mode); w_bool(w, &a->driving);
-    w_u8(w, &a->bus_out); w_u8(w, &a->port_a_in); w_u32(w, &a->writes); w_u32(w, &a->env_starts);
-    w_u64(w, &a->t);
-    for (unsigned g = 0; g < AY_GEN_COUNT; g++) { w_i64(w, &a->next[g]); w_u32(w, &a->per[g]); }
-    w_u8(w, &a->tone_out); w_u8(w, &a->noise_pre); w_u32(w, &a->rng);
-    w_i8(w, &a->env_step); w_u8(w, &a->env_attack);
-    w_bool(w, &a->env_hold); w_bool(w, &a->env_alt); w_bool(w, &a->env_holding);
-    w_u8(w, &a->stepped); w_u8(w, &a->averaged); w_u16(w, &a->avg_tp); w_bool(w, &a->avg_off);
-    w_u32(w, &a->events);
+    ay_walk(w, &s->ay);
 
     sp0256_t *p = &s->sp;
     w_u32(w, &p->pc); w_u32(w, &p->stack); w_u32(w, &p->page); w_u8(w, &p->mode);
@@ -787,19 +806,42 @@ static void acia_walk(walk_t *w, acia_t *a) {
 }
 
 unsigned snapshot_ssc_used(void) {
-    static ssc_t t;
-    static uint8_t b[SNAP_SSC_LEN];
-    walk_t w = { b, 1, true, SNAP_SSC_LEN };
-    ssc_walk(&w, &t);
+    walk_t w = { s_again, 1, true, SNAP_SSC_LEN };
+    ssc_walk(&w, &s_try.ssc);
     return w.at;
 }
 
 unsigned snapshot_rs232_used(void) {
-    static acia_t t;
-    static uint8_t b[SNAP_RS232_LEN];
-    walk_t w = { b, 1, true, SNAP_RS232_LEN };
-    acia_walk(&w, &t);
+    walk_t w = { s_again, 1, true, SNAP_RS232_LEN };
+    acia_walk(&w, &s_try.acia);
     return w.at;
+}
+
+/* The Symphony 12's (version 4), likewise: byte 0 is 1 with one fitted. */
+static void sym12_walk(walk_t *w, sym12_t *s) {
+    mc6821_port_t *port[2] = { &s->pia.a, &s->pia.b };
+    for (unsigned i = 0; i < 2u; i++) {
+        mc6821_port_t *p = port[i];
+        w_u8(w, &p->out); w_u8(w, &p->ddr); w_u8(w, &p->cr); w_u8(w, &p->in);
+        w_bool(w, &p->c1); w_bool(w, &p->c2); w_bool(w, &p->irq_out);
+    }
+    w_u8(w, &s->bus); w_u8(w, &s->lines); w_u8(w, &s->tpc);
+    w_u64(w, &s->tick0); w_u64(w, &s->cyc0);
+    for (unsigned i = 0; i < SYM12_CHIPS; i++) ay_walk(w, &s->ay[i]);
+}
+
+unsigned snapshot_sym12_used(void) {
+    walk_t w = { s_again, 1, true, SNAP_SYM12_LEN };
+    sym12_walk(&w, &s_try.sym12);
+    return w.at;
+}
+
+static void sym12_encode(const coco3_t *m, uint8_t b[SNAP_SYM12_LEN]) {
+    memset(b, 0, SNAP_SYM12_LEN);
+    if (m->port.sym12_slot < 0) return;
+    b[0] = 1;
+    walk_t w = { b, 1, true, SNAP_SYM12_LEN };
+    sym12_walk(&w, (sym12_t *)&m->port.sym12);
 }
 
 static void ssc_encode(const coco3_t *m, uint8_t b[SNAP_SSC_LEN]) {
@@ -821,16 +863,16 @@ static void acia_encode(const coco3_t *m, uint8_t b[SNAP_RS232_LEN]) {
 /* A section walked again, writing, gives back the same bytes: every
  * bool 0 or 1, and what the walk does not reach zero. */
 static bool walk_exact(const uint8_t *b, unsigned len, void (*walk)(walk_t *, void *), void *t) {
-    static uint8_t again[SNAP_SSC_LEN > SNAP_RS232_LEN ? SNAP_SSC_LEN : SNAP_RS232_LEN];
-    memset(again, 0, len);
-    again[0] = 1;
-    walk_t w = { again, 1, true, len };
+    memset(s_again, 0, len);
+    s_again[0] = 1;
+    walk_t w = { s_again, 1, true, len };
     walk(&w, t);
-    return w.at <= len && memcmp(again, b, len) == 0;
+    return w.at <= len && memcmp(s_again, b, len) == 0;
 }
 
 static void ssc_walk_v(walk_t *w, void *t) { ssc_walk(w, t); }
 static void acia_walk_v(walk_t *w, void *t) { acia_walk(w, t); }
+static void sym12_walk_v(walk_t *w, void *t) { sym12_walk(w, t); }
 
 /* Could a running cartridge have had this at tick `now`? Its clocks near
  * now, as ssc_run leaves them; the counts it indexes and divides by in
@@ -838,20 +880,20 @@ static void acia_walk_v(walk_t *w, void *t) { acia_walk(w, t); }
 static bool ssc_plausible(const uint8_t b[SNAP_SSC_LEN], uint64_t now) {
     if (b[0] > 1u) return false;
     if (!b[0]) return zero(b + 1, SNAP_SSC_LEN - 1u);
-    static ssc_t t;
-    memset(&t, 0, sizeof t);
+    memset(&s_try, 0, sizeof s_try);
     walk_t w = { (uint8_t *)b, 1, false, SNAP_SSC_LEN };
-    ssc_walk(&w, &t);
-    if (!walk_exact(b, SNAP_SSC_LEN, ssc_walk_v, &t)) return false;
-    if (t.cpu.t1_phase >= 8u || t.sp_frac >= SSC_SP_TICKS_DEN) return false;
-    if (t.cycle0 > now) return false;
-    uint64_t cpu_at = t.cycle0 + t.cpu.cycles * SSC_TICKS_PER_CYCLE;
+    ssc_walk(&w, &s_try.ssc);
+    if (!walk_exact(b, SNAP_SSC_LEN, ssc_walk_v, &s_try.ssc)) return false;
+    const ssc_t *t = &s_try.ssc;
+    if (t->cpu.t1_phase >= 8u || t->sp_frac >= SSC_SP_TICKS_DEN) return false;
+    if (t->cycle0 > now) return false;
+    uint64_t cpu_at = t->cycle0 + t->cpu.cycles * SSC_TICKS_PER_CYCLE;
     if (!near(cpu_at, now, 1024, 1024)) return false;
-    if (!near(t.sp_next, now, 0, (int64_t)(2u * SSC_SP_TICKS_NUM / SSC_SP_TICKS_DEN))) return false;
-    if (dist(t.cycle0 + t.ay.t * SSC_TICKS_PER_AY, now) > 64) return false;
+    if (!near(t->sp_next, now, 0, (int64_t)(2u * SSC_SP_TICKS_NUM / SSC_SP_TICKS_DEN))) return false;
+    if (dist(t->cycle0 + t->ay.t * SSC_TICKS_PER_AY, now) > 64) return false;
     for (unsigned g = 0; g < AY_GEN_COUNT; g++)
-        if (!t.ay.per[g]) return false;
-    if (t.sp.rpt < -1 || t.sp.cnt < -1) return false;
+        if (!t->ay.per[g]) return false;
+    if (t->sp.rpt < -1 || t->sp.cnt < -1) return false;
     return true;
 }
 
@@ -862,23 +904,52 @@ static bool ssc_plausible(const uint8_t b[SNAP_SSC_LEN], uint64_t now) {
 static bool acia_plausible(const uint8_t b[SNAP_RS232_LEN], uint64_t now) {
     if (b[0] > 1u) return false;
     if (!b[0]) return zero(b + 1, SNAP_RS232_LEN - 1u);
-    static acia_t t;
-    memset(&t, 0, sizeof t);
+    memset(&s_try, 0, sizeof s_try);
     walk_t w = { (uint8_t *)b, 1, false, SNAP_RS232_LEN };
-    acia_walk(&w, &t);
-    if (!walk_exact(b, SNAP_RS232_LEN, acia_walk_v, &t)) return false;
-    if (t.frame != acia_frame_ticks(t.control, t.command)) return false;
-    if (t.irq_src & ~3u) return false;
-    if (((t.status & ACIA_SR_IRQ) != 0) != (t.irq_src != 0)) return false;
-    if (t.status & (ACIA_SR_DCD | ACIA_SR_DSR | ACIA_SR_PARITY | ACIA_SR_FRAMING)) return false;
-    if ((uint16_t)(t.tx.head - t.tx.tail) > COCO3_SERIAL_RING ||
-        (uint16_t)(t.rx.head - t.rx.tail) > COCO3_SERIAL_RING)
+    acia_walk(&w, &s_try.acia);
+    if (!walk_exact(b, SNAP_RS232_LEN, acia_walk_v, &s_try.acia)) return false;
+    const acia_t *t = &s_try.acia;
+    if (t->frame != acia_frame_ticks(t->control, t->command)) return false;
+    if (t->irq_src & ~3u) return false;
+    if (((t->status & ACIA_SR_IRQ) != 0) != (t->irq_src != 0)) return false;
+    if (t->status & (ACIA_SR_DCD | ACIA_SR_DSR | ACIA_SR_PARITY | ACIA_SR_FRAMING)) return false;
+    if ((uint16_t)(t->tx.head - t->tx.tail) > COCO3_SERIAL_RING ||
+        (uint16_t)(t->rx.head - t->rx.tail) > COCO3_SERIAL_RING)
         return false;
-    int64_t fr = (int64_t)t.frame;
-    if (t.tx_busy && !near(t.tx_end, now, -1, fr)) return false;
-    if (t.rx_busy && !near(t.rx_end, now, -1, fr)) return false;
-    if (dist(t.tx_next, now) > fr) return false;
-    if (t.due != UINT64_MAX && !near(t.due, now, -1, fr)) return false;
+    int64_t fr = (int64_t)t->frame;
+    if (t->tx_busy && !near(t->tx_end, now, -1, fr)) return false;
+    if (t->rx_busy && !near(t->rx_end, now, -1, fr)) return false;
+    if (dist(t->tx_next, now) > fr) return false;
+    if (t->due != UINT64_MAX && !near(t->due, now, -1, fr)) return false;
+    return true;
+}
+
+/* Could a running Symphony 12 have had this at tick `now`, E at tpc ticks
+ * a cycle? Its clock the machine's, each PSG whole up to now, as
+ * sym12_settle leaves it, and every generator due within its period: one
+ * far behind would be stepped event by event all the way. */
+static bool sym12_plausible(const uint8_t b[SNAP_SYM12_LEN], uint64_t now, uint32_t tpc) {
+    if (b[0] > 1u) return false;
+    if (!b[0]) return zero(b + 1, SNAP_SYM12_LEN - 1u);
+    memset(&s_try, 0, sizeof s_try);
+    walk_t w = { (uint8_t *)b, 1, false, SNAP_SYM12_LEN };
+    sym12_walk(&w, &s_try.sym12);
+    if (!walk_exact(b, SNAP_SYM12_LEN, sym12_walk_v, &s_try.sym12)) return false;
+    const sym12_t *t = &s_try.sym12;
+    if (t->tpc != tpc || t->tick0 > now || t->cyc0 > now) return false;
+    uint64_t c = sym12_cycle(t, now);
+    int64_t k0 = (int64_t)((c + AY_TICK_CYCLES - 1u) / AY_TICK_CYCLES);
+    for (unsigned i = 0; i < SYM12_CHIPS; i++) {
+        const ay8912_t *a = &t->ay[i];
+        if (a->t != c || a->addr >= AY_REG_COUNT || a->mode > AY_BUS_LATCH) return false;
+        if (a->env_step < 0 || a->env_step > 15 || a->rng == 0 || a->rng > 0x1FFFFu) return false;
+        if (a->tone_out > 7u || a->noise_pre > 1u || a->env_attack > 15u) return false;
+        for (unsigned g = 0; g < AY_GEN_COUNT; g++) {
+            if (!a->per[g] || a->per[g] > 2u * 0xFFFFu) return false;
+            if (g == AY_GEN_ENV && a->env_holding) continue;
+            if (a->next[g] < k0 || a->next[g] > k0 + (int64_t)a->per[g]) return false;
+        }
+    }
     return true;
 }
 
@@ -886,11 +957,10 @@ static bool acia_plausible(const uint8_t b[SNAP_RS232_LEN], uint64_t now) {
  * over the section, writing, and must give back the same bytes; and the
  * reserved part is zero. */
 static bool section_exact(const uint8_t st[SNAP_STATE_LEN], const st_t *s) {
-    static uint8_t again[SNAP_STATE_LEN];
-    memset(again, 0, sizeof again);
-    walk_t w = { again, 0, true , SNAP_STATE_LEN };
+    memset(s_again, 0, SNAP_STATE_LEN);
+    walk_t w = { s_again, 0, true , SNAP_STATE_LEN };
     st_walk(&w, (st_t *)s);
-    return memcmp(again, st, SNAP_STATE_LEN) == 0;
+    return memcmp(s_again, st, SNAP_STATE_LEN) == 0;
 }
 
 /* The field's shape, the build's (config.h), and either GIME's. */
@@ -907,6 +977,7 @@ static bool same_field(const st_t *s) {
 static uint8_t s_st[SNAP_STATE_LEN];
 static uint8_t s_ssc[SNAP_SSC_LEN];
 static uint8_t s_acia[SNAP_RS232_LEN];
+static uint8_t s_sym12[SNAP_SYM12_LEN];
 static uint8_t s_media[SNAP_MEDIA_LEN];
 static uint8_t s_map[SNAP_MAP_LEN];
 static uint8_t s_piece[1024];
@@ -921,15 +992,18 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
      * hand: neither is state (rsdos.h). */
     if (coco3_disk_busy(m)) return SNAP_BUSY;
 
-    /* The Speech/Sound Cartridge may have been left behind (ssc.h), which
-     * changes nothing but where its clocks stand. */
+    /* The Speech/Sound Cartridge and the Symphony 12 may have been left
+     * behind (ssc.h, sym12.h), which changes nothing but where their
+     * clocks stand. */
     cart_ssc_run((coco3_t *)m, coco3_ticks(m));
+    if (m->port.sym12_slot >= 0) sym12_settle(&((coco3_t *)m)->port.sym12, coco3_ticks(m));
     st_from(m, &s_state);
     memset(s_st, 0, sizeof s_st);
     walk_t w = { s_st, 0, true , SNAP_STATE_LEN };
     st_walk(&w, &s_state);
     ssc_encode(m, s_ssc);
     acia_encode(m, s_acia);
+    sym12_encode(m, s_sym12);
     media_encode(media, s_media);
     map_of(m, s_map);
     unsigned n = blocks_of(m->cfg.ram_k), count = popcount(s_map);
@@ -939,6 +1013,7 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
     uint32_t crc = snapshot_crc32(0, s_st, SNAP_STATE_LEN);
     crc = snapshot_crc32(crc, s_ssc, SNAP_SSC_LEN);
     crc = snapshot_crc32(crc, s_acia, SNAP_RS232_LEN);
+    crc = snapshot_crc32(crc, s_sym12, SNAP_SYM12_LEN);
     crc = snapshot_crc32(crc, s_media, SNAP_MEDIA_LEN);
     crc = snapshot_crc32(crc, s_map, SNAP_MAP_LEN);
     for (unsigned b = 0; b < n; b++)
@@ -947,8 +1022,8 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
     uint8_t hdr[SNAP_HEADER_LEN];
     memcpy(hdr, magic, sizeof magic);
     put16(hdr + 8, SNAP_VERSION);
-    _Static_assert(SNAP_FIXED_LEN == SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_MEDIA_LEN +
-                   SNAP_MAP_LEN, "version 3's");
+    _Static_assert(SNAP_FIXED_LEN == SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_SYM12_LEN +
+                   SNAP_MEDIA_LEN + SNAP_MAP_LEN, "version 4's");
     put16(hdr + 10, SNAP_HEADER_LEN);
     put32(hdr + 12, SNAP_FIXED_LEN + count * COCO3_BANK_SIZE);
     put32(hdr + 16, crc);
@@ -957,6 +1032,7 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
     if (!write(ctx, s_st, SNAP_STATE_LEN)) return SNAP_IO;
     if (!write(ctx, s_ssc, SNAP_SSC_LEN)) return SNAP_IO;
     if (!write(ctx, s_acia, SNAP_RS232_LEN)) return SNAP_IO;
+    if (!write(ctx, s_sym12, SNAP_SYM12_LEN)) return SNAP_IO;
     if (!write(ctx, s_media, SNAP_MEDIA_LEN)) return SNAP_IO;
     if (!write(ctx, s_map, SNAP_MAP_LEN)) return SNAP_IO;
     for (unsigned b = 0; b < n; b++) {
@@ -986,18 +1062,24 @@ static snap_status_t read_header(snap_read_fn read, void *ctx, uint32_t *crc, un
 }
 
 /* The state, the SSC's and the pak's sections (zero before version 3),
+ * the Symphony 12's (before version 4),
  * the media and the map, the CRC run over them; and the state walked
  * into s_state. False on a short read. */
 static bool read_fixed(snap_read_fn read, void *ctx, uint32_t *crc) {
     memset(s_media, 0, sizeof s_media);
     memset(s_ssc, 0, sizeof s_ssc);
     memset(s_acia, 0, sizeof s_acia);
+    memset(s_sym12, 0, sizeof s_sym12);
     if (!read(ctx, s_st, SNAP_STATE_LEN)) return false;
     *crc = snapshot_crc32(0, s_st, SNAP_STATE_LEN);
     if (s_version >= 3u) {
         if (!read(ctx, s_ssc, SNAP_SSC_LEN) || !read(ctx, s_acia, SNAP_RS232_LEN)) return false;
         *crc = snapshot_crc32(*crc, s_ssc, SNAP_SSC_LEN);
         *crc = snapshot_crc32(*crc, s_acia, SNAP_RS232_LEN);
+    }
+    if (s_version >= 4u) {
+        if (!read(ctx, s_sym12, SNAP_SYM12_LEN)) return false;
+        *crc = snapshot_crc32(*crc, s_sym12, SNAP_SYM12_LEN);
     }
     if (!read(ctx, s_media, media_len())) return false;
     if (!read(ctx, s_map, SNAP_MAP_LEN)) return false;
@@ -1068,8 +1150,11 @@ static snap_status_t compatible(const coco3_t *m) {
      * then their clocks near the state's time. */
     if ((s_ssc[0] != 0) != cart_ssc_live(&m->port)) return SNAP_OTHER_MACHINE;
     if ((s_acia[0] != 0) != (m->port.rs232_slot >= 0)) return SNAP_NOT_SNAPSHOT;
+    if ((s_sym12[0] != 0) != (m->port.sym12_slot >= 0)) return SNAP_NOT_SNAPSHOT;
     uint64_t now = s->tick0 + (s->cpu.cycles - s->cyc0) * s->tpc;
-    if (!ssc_plausible(s_ssc, now) || !acia_plausible(s_acia, now)) return SNAP_NOT_SNAPSHOT;
+    if (!ssc_plausible(s_ssc, now) || !acia_plausible(s_acia, now) ||
+        !sym12_plausible(s_sym12, now, s->tpc))
+        return SNAP_NOT_SNAPSHOT;
     return SNAP_OK;
 }
 
@@ -1146,6 +1231,10 @@ snap_status_t snapshot_load(coco3_t *m, snap_read_fn read, void *ctx) {
     if (s_acia[0]) {
         walk_t w = { s_acia, 1, false, SNAP_RS232_LEN };
         acia_walk(&w, &p->acia);
+    }
+    if (s_sym12[0]) {
+        walk_t w = { s_sym12, 1, false, SNAP_SYM12_LEN };
+        sym12_walk(&w, &p->sym12);   /* the rest is cart_restored's */
     }
     coco3_restored(m);
     return SNAP_OK;

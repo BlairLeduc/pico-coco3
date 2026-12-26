@@ -61,6 +61,20 @@ floppy images work, and so do hard disk images such as VHD files. The CoCo
 SDC replaces the disk controller, and snapshots are not available with one
 fitted. Its flash memory cannot be programmed.
 
+### Use a Symphony 12
+
+Speech Systems' Symphony 12 plays twelve voices in stereo and needs no
+ROM. In **Machine**, set the cartridge to **Symphony 12**. To load its
+software from disk, set **Cartridge Slot** to **Multi-Pak**, put the
+**Disk Controller** in slot 4 and the Symphony 12 in another slot, and
+leave **Switch** at 4. Then choose **Apply and Hard Reset**. Its pitch
+doubles at 1.79 MHz, as the real cartridge's does.
+
+In its Symphony XII program, Shift+O (the letter) ends the title tune. To
+play a song, choose **2**, press **M**, give the drive and the file's name
+and press Enter twice. Then choose **1**, press **W** and **M**. Shift+O
+stops it.
+
 ### Use a composite monitor
 
 Some games were drawn for a composite monitor or a TV, where fine
