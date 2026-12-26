@@ -92,10 +92,10 @@ static int test_plan(void) {
         l->pb = (uint8_t)rnd();
         l->sam_v = rnd() & 7u;
         l->row = rnd() & 15u;
-        l->rowmask = rnd() & 15u;
+        l->lower = rnd() & 1u;
         l->blink = rnd() & 1u;
         l->start = 185;
-        l->flash = rnd() & 1u;
+        l->y1987 = rnd() & 1u;
         l->nbytes = (uint8_t)video_line_bytes(l->init0, l->vmode, l->vres, l->pb, l->sam_v);
         for (unsigned i = 0; i < 16u; i++) l->palette[i] = rnd() & 63u;
         unsigned few = rnd();                       /* some lines of few colours */
@@ -103,8 +103,9 @@ static int test_plan(void) {
         if (!(rnd() & 7u)) {
             l->nchg = 1;
             f.nchg = 1;
-            video_pool(&f)[0] = (video_change_t){ (uint16_t)(rnd() % 900u), (uint8_t)(rnd() % VIDEO_REGS),
-                                         (uint8_t)(rnd() & 63u) };
+            video_pool(&f)[0] = (video_change_t){ .at = rnd() % 900u, .slow = rnd() & 1u,
+                                                  .reg = (uint8_t)(rnd() % VIDEO_REGS),
+                                                  .v = (uint8_t)(rnd() & 63u) };
         }
         panel_set_video(&q, t & 1u, COMPOSITE_FULL, false);
         q.top = 0;
@@ -114,7 +115,7 @@ static int test_plan(void) {
         q.top = 0;
         panel_row(&q, &f, 0, a);
         q.top = top;
-        unsigned what = rnd() % 14u;
+        unsigned what = rnd() % 16u;
         switch (what) {
         case 0:  l->blink = !l->blink; break;
         case 1: case 2: case 3: l->palette[rnd() & 15u] ^= (uint8_t)(1u << rnd() % 6u); break;
@@ -124,8 +125,10 @@ static int test_plan(void) {
         case 8:  l->vres ^= (uint8_t)(1u << (rnd() & 7u)); break;
         case 9:  l->pb ^= (uint8_t)(1u << (rnd() & 7u)); break;
         case 10: l->row = (l->row + 1u) & 15u; break;
-        case 11: l->rowmask ^= (uint8_t)(1u << (rnd() & 3u)); break;
+        case 11: l->lower = !l->lower; break;
         case 12: l->init0 ^= 0x80u; break;
+        case 13: l->y1987 = !l->y1987; break;
+        case 14: if (l->nchg) video_pool(&f)[0].slow ^= 1u; break;
         default:
             if (l->nchg) video_pool(&f)[0].v ^= 1u;
             else l->sam_v ^= 1u;

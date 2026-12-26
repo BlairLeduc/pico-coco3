@@ -159,10 +159,14 @@ the two GIMEs' differences are right here because of them
 His [gime-measurements](https://github.com/Frozenbeefpie/gime-measurements)
 (CC BY 4.0), taken from working chips of both kinds, gave the steps of
 short rows, CRES 3 and the slow 16-colour modes. `test/host/test_video.c`
-holds two lines of letters from it. The same faults are read in the logic
-by [gime-die](https://github.com/brazilofmux/gime-die) (MIT), from die
-photographs by Sean Riddle, Erik Gavriluk and Roger Taylor. No code of
-either is here.
+holds two lines of letters from it, and `test/host/test_gime_measured.c`
+figures from its version 1.7: the underline, the CoCo 1/2's modes and what
+an empty register reads. The same faults are read in the logic by
+[gime-die](https://github.com/brazilofmux/gime-die) (MIT), from die
+photographs by Sean Riddle, Erik Gavriluk and Roger Taylor. gime-die's
+model of each chip, made from its gates, was built and run outside the tree
+to compare the CoCo 1/2's modes and the palette's marks with, dot by dot.
+No code of either is here.
 
 His [GIME Twins](https://github.com/Frozenbeefpie/gime-twins) holds reports
 from the same two machines, the timer's cycle by cycle (CC BY 4.0), and a
@@ -172,7 +176,9 @@ on this project's GIME, from a checkout that
 firmware. The timer, the field's lines, the text's blink and the 1987's
 start of the screen follow what they show, and his `SPEC.md`, which says it
 in words, was read for it. None of his code is here. One figure in the test
-is Daniel Spears's, measured on a 1987 of his own.
+is Daniel Spears's, measured on a 1987 of his own; his
+[gime-data](https://github.com/coco-workshop/gime-data) (CC BY-SA 4.0) also
+gave the 1987's palette marks.
 
 ## The BSD-3-Clause licence
 
