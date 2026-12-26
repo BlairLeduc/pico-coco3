@@ -34,7 +34,9 @@ generator, 12 rows a glyph, which its text modes and its CoCo 1/2 text
 draw from (`docs/design.md` §6 M4). The table is taken **verbatim** from
 XRoar's `src/tcc1014/font-gime.c` and is byte-identical to it (checked
 against the pinned checkout, 2026-12-05, and by `test_video_oracle` on
-every run); only the comment header differs. Taken as pico-coco took the
+every run); only the comment header differs. It is also, dot for dot, the
+ROM Sean Riddle read off photographs of a 1987 GIME's die (`docs/design.md`
+§7), which was compared and not copied. Taken as pico-coco took the
 MC6847's and the MC6847T1's, as its owner chose there (2026-11-17), and
 confirmed by the owner here (2026-12-05). XRoar is Ciaran Anscomb's, Copyright
 2003-2026, under the GPL-3.0-or-later.
@@ -153,6 +155,14 @@ The writes within a line, the HBORD, VBORD and PIA interrupts, a zero
 written to the timer, the end of SYNC, the CoCo 1/2 modes' line count and
 the two GIMEs' differences are right here because of them
 (`docs/design.md` §7, `docs/milestones.md`).
+
+His [gime-measurements](https://github.com/Frozenbeefpie/gime-measurements)
+(CC BY 4.0), taken from working chips of both kinds, gave the steps of
+short rows, CRES 3 and the slow 16-colour modes. `test/host/test_video.c`
+holds two lines of letters from it. The same faults are read in the logic
+by [gime-die](https://github.com/brazilofmux/gime-die) (MIT), from die
+photographs by Sean Riddle, Erik Gavriluk and Roger Taylor. No code of
+either is here.
 
 ## The BSD-3-Clause licence
 

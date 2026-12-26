@@ -421,7 +421,7 @@ static void vid_vb(coco3_t *m) {
             m->vid_advance = true;
         }
         if (!coco && (g->reg[8] & 7u) == 7u) m->vid_advance = false;   /* XRoar's, for BOINK */
-        if (m->vid_advance) m->vid_b += m->vid_stride;
+        if (m->vid_advance) m->vid_b = video_next_row(m->vid_b, m->vid_stride, g->y1987);
     }
     m->vid_xoff = (uint16_t)((g->reg[15] & 0x7Fu) << 1);
     m->vid_stride = (uint16_t)video_stride(g->reg[0], g->reg[8], g->reg[9], g->pb,
@@ -476,8 +476,9 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
     unsigned n = 0;
     if (gime_coco(g)) {
         y = (y & 0x701FFu) | ((uint32_t)((g->sam >> 3) & 0x7Fu) << 9);
+        while (r--) y = video_next_row(y, 32u, g->y1987);
         for (unsigned c = 0; c < 32u && n + 1u < size; c++) {
-            uint8_t v = vram(m, y + r * 32u + c), ch = v & 0x3Fu;
+            uint8_t v = vram(m, y + c), ch = v & 0x3Fu;
             ch = ch < 0x20u ? (uint8_t)(ch + 0x40u) : ch;
             out[n++] = (v & 0x80u) ? '#' : (char)ch;
         }
@@ -488,7 +489,8 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
         unsigned stride = video_stride(g->reg[0], g->reg[8], g->reg[9], g->pb, sam_v, g->reg[15]);
         bool hven = (g->reg[15] & 0x80u) != 0;
         unsigned x = hven ? (unsigned)(g->reg[15] & 0x7Fu) << 1 : 0u;
-        uint32_t row = y + r * stride;
+        uint32_t row = y;
+        while (r--) row = video_next_row(row, stride, g->y1987);
         for (unsigned c = 0; c < cols && n + 1u < size; c++) {
             unsigned off = x + c * step;
             uint32_t a = hven ? (row & ~0xFFu) | ((row + off) & 0xFFu) : row + off;

@@ -4,6 +4,36 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## The GIME's row faults, CRES 3 and slow 16 colours
+
+On branch `gime-row-faults`, 2026-12-25. **Done: checked on the host, and
+by the owner on the PicoCalc with the 1987 GIME.** Asked for by the owner, after a commit to VCC's font
+led to its sources: Luc Dion's gime-measurements 1.6, taken from real
+chips, and gime-die, which reads the logic off photographs of the dies. In
+four things this core followed XRoar 1.13 and the chip does otherwise, and
+the chip is taken: the step of a row of 20 bytes, a carry wrong in rows of
+40 bytes on the 1986 and of 32 on the 1987, CRES 3, and 16 colours in rows
+of 16 or 20 bytes. `design.md` §7 has a row for each. No program is known
+here that shows any of them.
+
+- The font needed no change. It is the 1987 die's ROM dot for dot, which
+  raises its row in §7.
+- `test_video` holds the two parts to the first letters of 24 rows that
+  Luc Dion read off a real chip of each, and the rest to addresses worked
+  out by hand. Twenty-two bugs were planted one at a time: 20 are caught,
+  three of them only after cases were added, and two change only how
+  fast a CRES 3 line is drawn.
+- `test_video_oracle` and `test_composite_oracle` leave those graphics to
+  `test_video`, and draw the rows whose step differs with HVEN, which steps
+  both by 256: 152 scenes on each part, and 1,128, all the same as XRoar's.
+- The other host tests pass. GIMESCOR's three skipped, without the disk.
+- The firmware links in all three builds, `.data` 784 bytes smaller than
+  `main`'s with the UART and on UART0. Its load was not measured.
+- The owner ran the release build on the PicoCalc and reports that it works
+  on the 1987 GIME. They were given ROW32.BAS's screen to type in, whose 8th
+  row is G there and D on the 1986, and Pac-Man to try for speed; which of
+  them were run was not recorded. The 1986 was not checked on the device.
+
 ## M22: the Games Master Cartridge
 
 On branch `t3/add-gmc-support`, 2026-12-25. **Done: checked on the

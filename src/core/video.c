@@ -2,7 +2,8 @@
  *
  * Written from XRoar 1.13's tcc1014.c, read 2026-12-05, which is the
  * oracle (D2, D8): its render_scanline and update_from_gime_registers,
- * whose behaviour this follows in code of its own. The character ROM is
+ * whose behaviour this follows in code of its own, but for what was since
+ * measured on real chips (design.md §7). The character ROM is
  * XRoar's data (gime_font.c). test_video_oracle holds this file to
  * XRoar's GIME line by line.
  */
@@ -68,8 +69,9 @@ unsigned COCO3_HOT1(video_rowmask)(uint8_t init0, uint8_t vmode, uint8_t pb, uin
     return (pb & PB_AG) ? sam_v_mask[sam_v & 7u] : vsc_mask[vsc & 15u];
 }
 
-/* Bytes a row by HRES: graphics, and text's characters. */
-static const uint8_t COCO3_HOT2_DATA(bpr_gfx)[8] = { 16, 20, 32, 40, 64, 80, 128, 160 };
+/* What a row moves the address on by, by HRES: graphics, and text's
+ * characters. A row of 20 bytes moves it by 16 (design.md §7). */
+static const uint8_t COCO3_HOT2_DATA(bpr_gfx)[8] = { 16, 16, 32, 40, 64, 80, 128, 160 };
 static const uint8_t COCO3_HOT2_DATA(bpr_text)[8] = { 32, 40, 32, 40, 64, 80, 64, 80 };
 
 unsigned COCO3_HOT1(video_stride)(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v,
@@ -81,6 +83,14 @@ unsigned COCO3_HOT1(video_stride)(uint8_t init0, uint8_t vmode, uint8_t vres, ui
     return (unsigned)bpr_text[hres] << (vres & 1u);
 }
 
+uint32_t COCO3_HOT1(video_next_row)(uint32_t b, unsigned stride, bool y1987) {
+    if ((b & 0xF8u) == 0xD8u) {
+        if (stride == 40u && !y1987) b -= 256u;
+        if (stride == 32u && y1987) b += 256u;
+    }
+    return b + stride;
+}
+
 unsigned video_window_tick(const video_line_t *l) {
     return l->start - (COCO3_VIDEO_WIDTH - active_ticks(l->init0, l->vres)) / 2u;
 }
@@ -90,7 +100,7 @@ unsigned video_window_tick(const video_line_t *l) {
 typedef struct {
     uint8_t r[VIDEO_REGS];
     /* What the mode makes of them (derive). */
-    bool coco, bp, lose_odd;
+    bool coco, bp;
     unsigned res, hres, cres, ticks;   /* ticks: a byte's */
 } vstate_t;
 
@@ -101,9 +111,6 @@ static void derive(vstate_t *s) {
     s->hres = (vres >> 2) & 7u;
     s->cres = vres & 3u;
     s->bp = (vmode & 0x80u) != 0;
-    /* The 16-colour modes of 16 bytes a row lose each fetch's second
-     * byte (XRoar clears its cache). */
-    s->lose_odd = !s->coco && s->bp && s->hres == 0u && s->cres >= 2u;
     s->ticks = 32u >> s->res;
 }
 
@@ -199,9 +206,15 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
     unsigned pos = a0, at = 0, widen = 0;
     const uint8_t *pal = s.r;
 
+    /* CRES 3 is palette register 0 throughout (design.md §7). */
+    if (!n && a0 < a1 && !s.coco && s.bp && s.cres == 3u) {
+        memset(out + pos, pal[0] & 0x3Fu, a1 - pos);
+        pos = a1;
+    }
+
     /* 16 colours at two ticks a pixel, 320 or 256 wide, and no writes:
      * most games' lines, drawn straight. */
-    if (!n && a0 < a1 && !s.coco && s.bp && s.cres >= 2u && s.ticks == 4u && !s.lose_odd &&
+    if (!n && pos < a1 && !s.coco && s.bp && s.cres == 2u && s.ticks == 4u &&
         l->nbytes * 4u >= aa) {
         for (; pos < a1; pos += 4u) {
             uint8_t v = l->data[at++];
@@ -262,7 +275,6 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
             }
         } else {
             uint8_t v = at < l->nbytes ? l->data[at] : 0;
-            if (s.lose_odd && (at & 1u)) v = 0;
             at++;
             unsigned frow = (l->row + 1u) & 15u;
             if (frow > 11u) frow = 0;
@@ -316,6 +328,14 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
                     } else if (s.cres == 1u) {
                         c[0] = c[1] = pal[(g >> 6) & 3u];
                         c[2] = c[3] = pal[(g >> 4) & 3u];
+                    } else if (s.cres == 3u) {
+                        c[0] = c[1] = c[2] = c[3] = pal[0];
+                    } else if (s.res == 0u) {
+                        /* No pixel is wider than 8 ticks: the byte's two
+                         * fill half its place, and register 0 the rest
+                         * (design.md §7). */
+                        c[0] = c[1] = pal[half ? 0u : (g >> 4) & 15u];
+                        c[2] = c[3] = pal[half ? 0u : g & 15u];
                     } else {
                         c[0] = c[1] = c[2] = c[3] = pal[(g >> 4) & 15u];
                     }
