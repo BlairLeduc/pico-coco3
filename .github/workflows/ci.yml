@@ -21,6 +21,11 @@ jobs:
       - name: Fetch XRoar for the oracles
         run: tools/trace/build-xroar.sh --checkout-only
 
+      # Luc Dion's reports from real CoCo 3s, for test_gime_twins (design.md
+      # §6 M23), at their pinned commit; it skips without them too.
+      - name: Fetch GIME Twins' reports
+        run: tools/gime/fetch-gime-twins.sh
+
       - name: Configure
         run: cmake -S . -B build/host -DPICO_COCO3_HOST=ON -DCMAKE_BUILD_TYPE=Debug
 
@@ -33,6 +38,10 @@ jobs:
           ctest --test-dir build/host --output-on-failure --no-tests=error -j 4 | tee ctest.log
           if grep -qE 'test_(mc6809|hd6309|video|composite|sn76489)_oracle .*Skipped' ctest.log; then
             echo "an oracle skipped: XRoar's checkout was not found" >&2
+            exit 1
+          fi
+          if grep -qE 'test_gime_twins_oracle_.*Skipped' ctest.log; then
+            echo "an oracle skipped: GIME Twins' reports were not found" >&2
             exit 1
           fi
 

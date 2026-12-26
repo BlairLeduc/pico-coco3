@@ -16,7 +16,8 @@ which it takes its 6809, PIAs, cartridges and port layer
 **Status: M15 done, 2026-12-08; M16 and M17, the CoCo SDC, M18, the
 composite monitor, and M19, the CoCo SDC's mounts sooner, done
 2026-12-24; M20, the SDC-2, waits for its ROM; M21, the Symphony 12, and
-M22, the Games Master Cartridge, done 2026-12-25** (`docs/milestones.md` is
+M22, the Games Master Cartridge, done 2026-12-25; M23, the GIME held to
+real ones' reports, on the host only so far** (`docs/milestones.md` is
 the log, newest first; `docs/design.md` §6 the plan). Guest facts in `design.md` are from memory
 until §7 says how they were settled.
 
@@ -107,6 +108,9 @@ tools/trace/trace-coco3.sh -gmc out/m22/M22TEST.ROM -fields 400 -from 0e00
 
 # MAME's sp0256.cpp for test_sp0256's oracle; re-run cmake after it
 tools/mame/fetch-mame.sh
+
+# reports from real CoCo 3s of both GIMEs, for test_gime_twins; re-run cmake after it
+tools/gime/fetch-gime-twins.sh
 
 # a field of the picture as the panel will show it (design.md §6 M4)
 build/host/coco3-shot -type 'WIDTH 40\n' out/shot.ppm   # BASIC, the ROM in roms/

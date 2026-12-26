@@ -175,8 +175,9 @@ static int gime_modes(void) {
                           (uint8_t)((hres * 5u + lpr) & 15u),
                           part == COCO3_GIME_1986 && !cres && (hres == 1u || hres == 3u) ? 0x80 : 0,
                           0xD8, 0x00);
-    /* Blinking: the timer's flip set, by one expiry at line rate, and
-     * the timer stopped before the field is compared. */
+    /* Blinking: the timer's flip set, by one expiry at line rate in XRoar,
+     * and here by two (design.md §7), the second the zero that stops the
+     * timer before the field is compared. */
     for (unsigned hres = 0; hres < 8; hres += 5) {
         open_both(s++);
         w(0xFF90, 0x00);
@@ -192,8 +193,8 @@ static int gime_modes(void) {
         w(0xFF94, 0x00);
         w(0xFF95, 0x00);
         w(0xFF94, 0x00);
-        CHECK(m.blink, "the timer's flip set");
         compare(hres ? "text blink 80" : "text blink 32");
+        CHECK(m.blink, "the timer's flip set");
     }
     for (unsigned lpr = 0; lpr < 8; lpr++)
         gime_mode("text LPR", s++, (uint8_t)lpr, 0x15, 3, 0, 0xD8, 0x00);
@@ -203,9 +204,10 @@ static int gime_modes(void) {
     gime_mode("graphics HVEN X", s++, 0x80, 0x1E, 0, 0xB3, 0xC0, 0x00);
     gime_mode("text HVEN X", s++, 0x03, 0x15, 0, 0x91, 0xD8, 0x00);
     gime_mode("graphics Y", s++, 0x80, 0x1E, 0, 0, 0x12, 0x37);
-    /* 50 Hz, by LPF. */
-    for (unsigned lpf = 0; lpf < 4; lpf++)
-        if (lpf != 2u) gime_mode("50 Hz", s++, 0x88, (uint8_t)((lpf << 5) | 0x1A), 0, 0, 0xC0, 0x00);
+    /* 50 Hz, by LPF; LPF 1 is test_video's, 201 lines on the chip where
+     * XRoar has 199 (design.md §7). */
+    for (unsigned lpf = 0; lpf < 4; lpf += 3)
+        gime_mode("50 Hz", s++, 0x88, (uint8_t)((lpf << 5) | 0x1A), 0, 0, 0xC0, 0x00);
     return 0;
 }
 

@@ -191,6 +191,9 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
     SNAP_DIFF(a->gime_seen != b->gime_seen || a->vbord_due != b->vbord_due, "GIME seen, VBORD due");
     SNAP_DIFF(a->tmr_due != b->tmr_due, "the timer due %llu vs %llu", SNAP_U64(a->tmr_due),
               SNAP_U64(b->tmr_due));
+    SNAP_DIFF(a->tmr_at != b->tmr_at || a->tmr_count != b->tmr_count || a->tmr_pend != b->tmr_pend ||
+              a->blink_half != b->blink_half || a->vid_start != b->vid_start,
+              "the timer's count %u/%u or the screen's start", a->tmr_count, b->tmr_count);
     SNAP_DIFF(a->il1_due != b->il1_due || a->il1_level != b->il1_level || a->blink != b->blink,
               "EI1 and BLINK");
     SNAP_DIFF(a->vid_b != b->vid_b || a->vid_row != b->vid_row || a->vid_advance != b->vid_advance ||
@@ -347,6 +350,14 @@ static inline bool snap_same(const coco3_t *a, const coco3_t *b, const char *wha
                   "page $%02X", pg);
     }
     return true;
+}
+
+/* A file just saved from `from`, less what version 6 added to its state, as
+ * versions before it had it: for a test to give an older number, which it
+ * does with the CRC. `from` is brought to what such a file loads as. */
+static inline void snap_before_v6(mem_t *m, coco3_t *from) {
+    memset(m->buf + SNAP_HEADER_LEN + snapshot_state_used() - SNAP_V6_LEN, 0, SNAP_V6_LEN);
+    coco3_state_before_m23(from);
 }
 
 #endif /* PICO_COCO3_TEST_SNAP_UTIL_H */

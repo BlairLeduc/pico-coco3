@@ -4,6 +4,46 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M23: the GIME held to real ones' reports
+
+On branch `m23-gime-twins`, 2026-12-26. **Checked on the host; not yet on
+the PicoCalc.** Asked for by the owner, who found Luc Dion's GIME Twins 0.2:
+reports from a real CoCo 3 of each GIME, and a model of them. `design.md` §6
+has its shape, and §7 a row for each fact.
+
+- `test_gime_twins` replays the reports in eight parts, one a control. It was
+  written before anything was changed, and failed: the timer matched in 591
+  of 754 cases, and the borders' lines, the writes within a field, the
+  screen's start and the blink were wrong. Now it matches all but two
+  samples of 135,720, which his model misses too, and in every other report
+  but one figure, the 1987's last write to $FF9C, a cycle out there as here.
+- Fixed: the blink, twice too fast; the timer's $FF91, $FF94, $FF95 and, on
+  the 1987 with a slow CPU, its zero; 201 lines at 50 Hz, not 199; $FF98 and
+  $FF99 written within a field; the 1987's start of the screen; and FS by
+  the dots' width. The serial interrupt was thought missing and is not: with
+  nothing wired to the input the real ones never set it.
+- GIMETORT, run on the host from its own disk, names the chip in its title
+  by when the screen's start is taken. The 1987 now says GIME 1987 in green,
+  as his photograph does, where it said GIME 1986 in red; no other line of
+  its picture moved, on either part.
+- Thirty-one bugs were planted, one at a time. The first 27 left four: one
+  only moved the blink's phase, one was in a check that another made
+  needless, now removed, and two showed gaps, for which cases were added.
+  Those four again, as bugs that bite, are caught.
+- GIMESCOR V0.5, from its own disk, still gives all 2,576 points on each
+  GIME, and its control, XRoar's model, still loses some. With the disk and
+  the ROMs in `roms/`, all 63 host tests pass on the Mac and none skips.
+- The synthetic traces agree with XRoar 1.13 as before, on both parts.
+  `test_video_oracle` leaves 199 lines at 50 Hz to `test_video`.
+- Snapshots are version 6. Files of versions 1 to 5 load, made in the tests
+  from version 6's.
+- The firmware links in all three builds. The development build has 6,556
+  bytes of SRAM free, 64 fewer than before.
+
+**Not checked:** on the device, nothing: not the load, nor Pac-Man, whose
+margin of speed is thin and whose sound is the timer's. The rules taken from the die alone (§7) are not measured by
+anyone.
+
 ## Screenshots
 
 On branch `t3/save-screenshots`, 2026-12-25. **Done: checked on the
