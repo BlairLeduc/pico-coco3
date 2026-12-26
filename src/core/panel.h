@@ -104,6 +104,14 @@ unsigned panel_plan(panel_t *p, const video_frame_t *f, bool dirty[COCO3_PANEL_H
 void panel_row(panel_t *p, const video_frame_t *f, unsigned y,
                uint16_t out[COCO3_PANEL_W]);
 
+/* What panel_row draws from, for a screenshot too (shot.h): the frame's
+ * line at panel row y, NULL for a black row; its ticks into p->px, by
+ * six-bit colour, and the set they are of, PANEL_RGB and on; and a
+ * composite monitor's artefacts over `out`, from those ticks. */
+const video_line_t *panel_line(const panel_t *p, const video_frame_t *f, unsigned y);
+unsigned panel_ticks(panel_t *p, const video_frame_t *f, const video_line_t *l);
+void panel_artefacts(const panel_t *p, const video_line_t *l, uint16_t out[COCO3_PANEL_W]);
+
 /* The brightness, 0-255, that the panel gives a gun: what the views blend.
  * Not for a hot path: panel_init makes the tables with it. */
 uint8_t panel_bright(uint8_t gun);

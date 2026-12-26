@@ -166,7 +166,7 @@ static inline uint32_t line_hash(const video_frame_t *f, const video_line_t *l, 
     return h ? h : 1u;
 }
 
-static const video_line_t *row_line(const panel_t *p, const video_frame_t *f, unsigned y) {
+const video_line_t *COCO3_HOT2(panel_line)(const panel_t *p, const video_frame_t *f, unsigned y) {
     int r = p->top + (int)y;
     if (r < 0 || r >= (int)f->lines || f->line[r].kind == VIDEO_NONE) return NULL;
     return &f->line[r];
@@ -180,7 +180,7 @@ unsigned COCO3_HOT2(panel_plan)(panel_t *p, const video_frame_t *f, bool dirty[C
     }
     unsigned n = 0;
     for (unsigned y = 0; y < COCO3_PANEL_H; y++) {
-        const video_line_t *l = row_line(p, f, y);
+        const video_line_t *l = panel_line(p, f, y);
         uint32_t h = l ? line_hash(f, l, p->composite) : 0u;
         dirty[y] = !p->valid || h != p->hash[y];
         p->hash[y] = h;
@@ -239,27 +239,41 @@ static bool COCO3_HOT2(split_pairs)(const uint8_t px[COCO3_VIDEO_WIDTH]) {
     return false;
 }
 
+unsigned COCO3_HOT2(panel_ticks)(panel_t *p, const video_frame_t *f, const video_line_t *l) {
+    uint8_t *px = p->px;
+    video_render(l, video_changes(f, l), px);
+    if (!p->composite) return PANEL_RGB;
+    unsigned k = (l->vmode & COMPOSITE_MOCH) ? PANEL_CMP_MONO
+               : (l->vmode & COMPOSITE_BPI) ? PANEL_CMP_BPI : PANEL_CMP;
+    /* With MOCH the GIME's own modes put out each intensity's grey,
+     * and the rest their colours' luminance (XRoar's cmask). */
+    if (l->kind == VIDEO_ACTIVE && k == PANEL_CMP_MONO && !(l->init0 & 0x80u)) {
+        unsigned a0 = (COCO3_VIDEO_WIDTH - video_active_ticks(l)) / 2u;
+        for (unsigned i = a0; i < COCO3_VIDEO_WIDTH - a0; i++) px[i] &= 0x30u;
+    }
+    return k;
+}
+
+void COCO3_HOT2(panel_artefacts)(const panel_t *p, const video_line_t *l,
+                                 uint16_t out[COCO3_PANEL_W]) {
+    const uint8_t *px = p->px;
+    /* A 640-wide active area's neighbours are the border, outside px. */
+    bool whole = l->kind == VIDEO_ACTIVE && video_active_ticks(l) == COCO3_VIDEO_WIDTH;
+    composite_artefacts(px, l->vmode, p->artefacts, p->red,
+                        whole ? l->border & 63u : px[0],
+                        whole ? l->border & 63u : px[COCO3_VIDEO_WIDTH - 1u], out);
+}
+
 void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
                uint16_t out[COCO3_PANEL_W]) {
-    const video_line_t *l = row_line(p, f, y);
+    const video_line_t *l = panel_line(p, f, y);
     if (!l) {
         memset(out, 0, COCO3_PANEL_W * sizeof out[0]);
         return;
     }
-    uint8_t *px = p->px;
-    video_render(l, video_changes(f, l), px);
+    const uint8_t *px = p->px;
+    unsigned k = panel_ticks(p, f, l);
     bool active = l->kind == VIDEO_ACTIVE;
-    unsigned k = PANEL_RGB;
-    if (p->composite) {
-        k = (l->vmode & COMPOSITE_MOCH) ? PANEL_CMP_MONO
-          : (l->vmode & COMPOSITE_BPI) ? PANEL_CMP_BPI : PANEL_CMP;
-        /* With MOCH the GIME's own modes put out each intensity's grey,
-         * and the rest their colours' luminance (XRoar's cmask). */
-        if (active && k == PANEL_CMP_MONO && !(l->init0 & 0x80u)) {
-            unsigned a0 = (COCO3_VIDEO_WIDTH - video_active_ticks(l)) / 2u;
-            for (unsigned i = a0; i < COCO3_VIDEO_WIDTH - a0; i++) px[i] &= 0x30u;
-        }
-    }
     if (p->view != PANEL_AVERAGE && active && split_pairs(px)) {
         subpixel_row(p, k, px, out);
     } else {
@@ -276,11 +290,5 @@ void COCO3_HOT2(panel_row)(panel_t *p, const video_frame_t *f, unsigned y,
                              (g[2] + h[2] + 1u) / 2u);
         }
     }
-    if (p->composite) {
-        /* A 640-wide active area's neighbours are the border, outside px. */
-        bool whole = active && video_active_ticks(l) == COCO3_VIDEO_WIDTH;
-        composite_artefacts(px, l->vmode, p->artefacts, p->red,
-                            whole ? l->border & 63u : px[0],
-                            whole ? l->border & 63u : px[COCO3_VIDEO_WIDTH - 1u], out);
-    }
+    if (p->composite) panel_artefacts(p, l, out);
 }

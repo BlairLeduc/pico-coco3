@@ -263,6 +263,7 @@ FRESULT f_write(FIL *f, const void *from, UINT n, UINT *put) {
     *put = 0;
     FRESULT r = open_ok(f);
     if (r != FR_OK) return r;
+    if (g_card.full) return FR_OK;
     long at = ftell(f->f);
     if (f->cltbl && (FSIZE_t)at + n > f->size) return FR_OK;
     fseek(f->f, at, SEEK_SET);   /* between a read and a write */

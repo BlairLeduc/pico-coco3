@@ -715,7 +715,7 @@ owner's `docs/menus.md` (2026-12-07): the pages drawn as it draws them,
 navigated as pico-coco's are. The main page is Disks, Snapshots, Setup,
 Machine and About, then Soft Reset and Hard Reset, then Save Settings.
 The function keys are F3 Disks, F4 Setup, F5 Machine, F8 Snapshots, F9
-the screenshot (still only logged, the owner's choice) and F10 About;
+the screenshot (only logged until 2026-12-25; Screenshots, below) and F10 About;
 F6 and F7 were nothing until 2026-12-25, and are now the guest's
 SHIFT+F1 and SHIFT+F2. Disks is pico-coco's: a folder of `/coco/disks/`,
 ".." and Backspace up, Shift+Up and Shift+Down a screen, Tab along the
@@ -940,6 +940,26 @@ down.
 The owner's PicoCalc reads its flash on one wire at 25 MHz (HW §3), so that a
 miss costs 3.8 us. A build whose boot chose a faster read did not start on it,
 and the flash is left as it is found (`docs/milestones.md`).
+
+**Screenshots** (2026-12-25; record in `docs/milestones.md`). F9 parks the
+guest between two fields and core 1 writes its last whole field to
+`/coco/shots/SHOTnnnn.BMP` (`shot.c`, `shotio.c`), after pico-jupiter-ace's.
+
+- **Not the panel's picture, as the siblings' is.** Its 640-wide modes are
+  blended for the panel's curve or its stripes, which a computer's display
+  shows wrong (`panel.h`). The file has every tick of 640, and each of 240
+  lines twice: 640×480, in the monitor's colours. A composite monitor's
+  artefacts are drawn as the panel has them, at 320.
+- **8 bits a pixel, by a table**, 308,736 bytes. The guest is stopped while
+  the card takes it, and a file of that size took 938 ms (HW §7.1); 24 bits
+  would be three times as long. An RGB monitor's table is the 64 colours; a
+  composite one's its three sets of 64 and the artefacts' colours.
+- **Core 1 keeps the frame it last showed** until it takes another
+  (`pool_take`), so that the one saved cannot be the one core 0 is filling.
+  Core 0 still finds a frame at each claim, as it claims after it publishes.
+- **The number is the one after the highest there**, and the file is
+  renamed from `.NEW` once whole, so no picture is written over.
+- The keys pressed meanwhile are the guest's, and nothing of its is changed.
 
 **M20, the SDC-2** (planned 2026-12-25; **waiting for its ROM**). Darren
 Atkinson's successor to the CoCo SDC. What is known is from the

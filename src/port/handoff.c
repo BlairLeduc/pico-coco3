@@ -64,13 +64,12 @@ int pool_take(void) {
     int got = -1;
     for (unsigned i = 0; i < POOL_FRAMES && got < 0; i++)
         if (g_pool.state[i] == WAITING) got = (int)i;
-    if (got >= 0) g_pool.state[got] = SHOWING;
+    if (got >= 0) {
+        /* The last one shown is done with. */
+        for (unsigned i = 0; i < POOL_FRAMES; i++)
+            if (g_pool.state[i] == SHOWING) g_pool.state[i] = FREE;
+        g_pool.state[got] = SHOWING;
+    }
     spin_unlock(s_lock, irq);
     return got;
-}
-
-void pool_release(int i) {
-    uint32_t irq = spin_lock_blocking(s_lock);
-    g_pool.state[i] = FREE;
-    spin_unlock(s_lock, irq);
 }

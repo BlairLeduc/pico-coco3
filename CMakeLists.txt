@@ -26,6 +26,7 @@ set(PICO_COCO3_CORE_SOURCES
     src/core/keylayout.c
     src/core/composite.c
     src/core/panel.c
+    src/core/shot.c
     src/core/sha1.c
     src/core/cart.c
     src/core/smartwatch.c
@@ -288,6 +289,7 @@ else()
         src/port/settingsio.c
         src/port/menu.c
         src/port/snapio.c
+        src/port/shotio.c
         src/port/carts.c
         src/port/rtc.c
         src/port/piouart.c
