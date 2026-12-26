@@ -64,10 +64,13 @@ the Symphony 12's, on which it was then reworked.
 - The firmware links in all three builds. UART0 has 5,440 bytes of SRAM to
   spare; before M21 freed some it had 24.
 
-Not measured: what it costs core 0. Not tried on the device: a snapshot
-with the cartridge in, or it in a Multi-Pak; nor anything since the owner's
-check, which was of a build on v1.7, before the CoCo SDC's new firmware
-version and M21.
+The owner's first check was of a build on v1.7. The reworked one, the
+release build at ed1c1ee, was given to them with three things to try: a game
+with its music, a Symphony 12 song, and a snapshot saved and loaded with the
+cartridge in. They report that it all works on the PicoCalc.
+
+Not measured: what it costs core 0. Not recorded as tried on the device: the
+cartridge in a Multi-Pak.
 
 ## M21: the Symphony 12
 
