@@ -432,8 +432,8 @@ static int test_state(void) {
     build(&s_m2, s_ram2, s_banks2, NULL, 0, 0x20000u);
     put_version(4u);
     CHECK(mem_check(&s_file, &s_m2, NULL, NULL) == SNAP_NOT_SNAPSHOT, "in version 4");
-    put_version(5u);
-    CHECK(mem_check(&s_file, &s_m2, NULL, NULL) == SNAP_OK, "in version 5 again");
+    put_version(6u);
+    CHECK(mem_check(&s_file, &s_m2, NULL, NULL) == SNAP_OK, "in version 6 again");
 
     /* What no chip holds, each alone. */
 #define POISON(set, back, what) do { \

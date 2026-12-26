@@ -164,6 +164,16 @@ by [gime-die](https://github.com/brazilofmux/gime-die) (MIT), from die
 photographs by Sean Riddle, Erik Gavriluk and Roger Taylor. No code of
 either is here.
 
+His [GIME Twins](https://github.com/Frozenbeefpie/gime-twins) holds reports
+from the same two machines, the timer's cycle by cycle (CC BY 4.0), and a
+model of both chips (MIT). `test/host/test_gime_twins.c` replays the reports
+on this project's GIME, from a checkout that
+`tools/gime/fetch-gime-twins.sh` makes; they are not in the tree or the
+firmware. The timer, the field's lines, the text's blink and the 1987's
+start of the screen follow what they show, and his `SPEC.md`, which says it
+in words, was read for it. None of his code is here. One figure in the test
+is Daniel Spears's, measured on a 1987 of his own.
+
 ## The BSD-3-Clause licence
 
 The text that the notices above refer to, each holder in place of *the

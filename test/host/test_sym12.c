@@ -517,7 +517,8 @@ static int test_snapshot(void) {
     CHECK(mem_save(&snap, &g, NULL) == SNAP_OK && mem_check(&snap, &h, NULL, NULL) == SNAP_OK,
           "the control is refused");
     /* The same as version 4 had it, which lacks only the Games Master
-     * Cartridge's bytes, zero here. */
+     * Cartridge's bytes, zero here, and version 6's. */
+    snap_before_v6(&snap, &g);
     snap.buf[8] = 4;
     mem_recrc(&snap);
     CHECK(mem_load(&snap, &h) == SNAP_OK && snap_same(&g, &h, "version 4"), "a version 4 file");
@@ -532,6 +533,7 @@ static int test_snapshot(void) {
     (void)play(&g, 5, out_a);
     CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
     CHECK(mem_check(&snap, &h, NULL, NULL) == SNAP_OTHER_MACHINE, "a state without one, into one with");
+    snap_before_v6(&snap, &g);
     to_version3(&snap);
     machine(&h, ram_h, NULL, CART_NONE);
     CHECK(mem_load(&snap, &h) == SNAP_OK && snap_same(&g, &h, "version 3"), "a version 3 file");

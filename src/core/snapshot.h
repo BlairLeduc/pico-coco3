@@ -66,6 +66,11 @@
  * and its SN76489 go in the state section's reserved bytes. A version 4
  * file reads them as zero, and one whose slots name the kind is refused.
  *
+ * Version 6 (design.md §6 M23) adds the timer's count, half the blink and
+ * the 1987 GIME's start of the screen, in the reserved bytes too. An older
+ * file reads them as zero, and they are worked out as it loads
+ * (coco3_state_before_m23).
+ *
  * The media are the disks in the four drives, by name, not contents,
  * which stay on the card; and each slot's ROM image by name, "" for a
  * slot whose kind says what it is. The core carries them and never
@@ -94,9 +99,10 @@
 
 #include "coco3.h"
 
-#define SNAP_VERSION     5u
+#define SNAP_VERSION     6u
 #define SNAP_HEADER_LEN  20u
 #define SNAP_STATE_LEN   1024u
+#define SNAP_V6_LEN      16u    /* version 6's, the last of its state used */
 #define SNAP_SSC_LEN     3072u  /* version 3's: the Speech/Sound Cartridge */
 #define SNAP_RS232_LEN   640u   /* version 3's: the RS-232 pak's 6551     */
 #define SNAP_SYM12_LEN   768u   /* version 4's: the Symphony 12            */

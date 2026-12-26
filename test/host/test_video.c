@@ -237,13 +237,17 @@ int main(void) {
     for (int i = 0; i < 2; i++) coco3_run_field(&m);
     CHECK(first_active(&frame) == 19 && active_lines(&frame) == 225,
           "60 Hz LPF 3: from %u, %u", first_active(&frame), active_lines(&frame));
-    /* 50 Hz. The field it is written in has 263 lines and a top border
-     * of 46, so its active area runs on into the next, as XRoar's does. */
+    /* 50 Hz, once the field it is written in has passed. */
     bus_write(&m, 0xFF98, 0x88);
     for (int i = 0; i < 3; i++) coco3_run_field(&m);
     CHECK(frame.lines == COCO3_FIELD_LINES_50 - COCO3_SYNC_LINES, "%u lines", frame.lines);
     CHECK(first_active(&frame) == 46 && active_lines(&frame) == 225,
           "50 Hz LPF 3: from %u, %u", first_active(&frame), active_lines(&frame));
+
+    bus_write(&m, 0xFF99, 0x20);                      /* LPF 1: 201 there */
+    for (int i = 0; i < 2; i++) coco3_run_field(&m);
+    CHECK(first_active(&frame) == 59 && active_lines(&frame) == 201,
+          "50 Hz LPF 1: from %u, %u", first_active(&frame), active_lines(&frame));
 
     /* A copy keeps its own frame and leaves the original's alone. */
     static coco3_t copy;

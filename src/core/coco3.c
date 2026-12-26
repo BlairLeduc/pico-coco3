@@ -330,12 +330,15 @@ static void COCO3_HOT1(hs_catch_up)(coco3_t *m, uint64_t t) {
 
 /* ---- the line's timing points ---------------------------------------- */
 
+static inline uint32_t vb_now(const coco3_t *m) {
+    return m->xroar_clock ? gime_vb_ticks(&m->gime) : gime_fs_ticks(&m->gime);
+}
+
 /* The vertical-border point of the line beginning at tick `l`, and its
  * horizontal-border point, by the mode now, or as a write within that
  * line kept them (coco3.h). */
 static uint32_t vb_of(const coco3_t *m, uint64_t l) {
-    uint32_t vb = (m->lat_vb_set && l == m->lat_start) ? m->lat_vb : gime_vb_ticks(&m->gime);
-    return m->gime.y1987 || m->xroar_clock ? vb : vb - COCO3_FS_EARLY_1986;
+    return (m->lat_vb_set && l == m->lat_start) ? m->lat_vb : vb_now(m);
 }
 
 static uint32_t hb_of(const coco3_t *m, uint64_t l) {
@@ -350,7 +353,7 @@ static void keep_points(coco3_t *m, uint64_t w) {
     uint64_t l = w - line_tick(m, w);
     if (!m->lat_vb_set || m->lat_start != l) {
         m->lat_start = l;
-        m->lat_vb = (uint16_t)gime_vb_ticks(&m->gime);
+        m->lat_vb = (uint16_t)vb_now(m);
         m->lat_vb_set = true;
         m->lat_hb_set = false;
     }
@@ -377,10 +380,9 @@ static uint64_t line_at(const coco3_t *m, uint32_t n) {
     return m->line0 + (uint64_t)n * COCO3_LINE_TICKS;
 }
 
-/* The next line on which the vertical count does anything, from v_next
- * (XRoar's do_vb_irq, which steps on every line). */
-static uint32_t v_line(const coco3_t *m) {
-    if (m->frame) return m->v_next;   /* the picture steps every line */
+/* The next line on which XRoar's vertical count does anything (its
+ * do_vb_irq, which steps on every line). */
+static uint32_t v_line_xroar(const coco3_t *m) {
     uint32_t n = m->field_lines, c;
     if (m->v_sync) {
         c = m->v_base + (m->v_next <= m->v_base + COCO3_FS_LOW_LINES ? COCO3_FS_LOW_LINES
@@ -393,6 +395,21 @@ static uint32_t v_line(const coco3_t *m) {
     }
     if (c < n) n = c;
     return n < m->v_next ? m->v_next : n;
+}
+
+/* The next line on which the vertical count does anything, from v_next. */
+static uint32_t v_line(const coco3_t *m) {
+    uint32_t from = m->v_next;
+    if (m->frame) return from;        /* the picture steps every line */
+    if (m->xroar_clock) return v_line_xroar(m);
+    if (!m->field_lines) return from;
+    uint32_t n = gime_last_line(&m->gime, from);
+    if (m->v_sync) {
+        uint32_t rise = from > COCO3_FS_LOW_LINES ? from : COCO3_FS_LOW_LINES;
+        if (rise < n) n = rise;
+    }
+    uint32_t c = m->v_active ? gime_end_line(&m->gime) : gime_first_line(&m->gime);
+    return c >= from && c < n ? c : n;
 }
 
 /* Its tick: that line's vertical-border point. */
@@ -438,15 +455,14 @@ static void vid_vb(coco3_t *m) {
     }
 }
 
-/* The picture's first row, taken from VOFF (or the SAM's F) as the
- * active area begins: GIMETORT's header shows a write in the top border
- * takes effect that field, where XRoar takes it at the end of the
- * vertical sync (design.md §7). */
-static void vid_top(coco3_t *m) {
-    const gime_t *g = &m->gime;
+/* The screen's start, from VOFF (or the SAM's F). The 1986 part takes it
+ * as the active area begins, so that a write in the top border is that
+ * field's (GIMETORT's header); the 1987 as FS rises, and shows it from the
+ * next picture on (design.md §7). */
+static uint32_t vid_voff(const gime_t *g) {
     uint32_t y = ((uint32_t)g->reg[13] << 11) | ((uint32_t)g->reg[14] << 3);
     if (gime_coco(g)) y = (y & 0x701FFu) | ((uint32_t)((g->sam >> 3) & 0x7Fu) << 9);
-    m->vid_b = y;
+    return y;
 }
 
 /* ---- the screen as text (coco3_text_row) ------------------------------- */
@@ -472,10 +488,9 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
     const gime_t *g = &m->gime;
     if (size) out[0] = 0;
     if (size < 2u || r >= coco3_text_rows(m)) return false;
-    uint32_t y = ((uint32_t)g->reg[13] << 11) | ((uint32_t)g->reg[14] << 3);
+    uint32_t y = vid_voff(g);
     unsigned n = 0;
     if (gime_coco(g)) {
-        y = (y & 0x701FFu) | ((uint32_t)((g->sam >> 3) & 0x7Fu) << 9);
         while (r--) y = video_next_row(y, 32u, g->y1987);
         for (unsigned c = 0; c < 32u && n + 1u < size; c++) {
             uint8_t v = vram(m, y + c), ch = v & 0x3Fu;
@@ -503,9 +518,11 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
     return true;
 }
 
-/* The picture begins: the row counter from VSC, in the GIME's modes. */
+/* The picture begins: its start, and the row counter from VSC, in the
+ * GIME's modes. */
 static void vid_begin(coco3_t *m) {
     const gime_t *g = &m->gime;
+    m->vid_b = g->y1987 && !m->xroar_clock ? m->vid_start : vid_voff(g);
     m->vid_row = 0;
     if (!gime_coco(g)) {
         unsigned mask = vid_rowmask(m);
@@ -695,27 +712,40 @@ static void vid_hb(coco3_t *m) {
     }
 }
 
-/* Line n's step at tick e. Lines count from the last fall, or from RESET
- * before one, as XRoar's scanline does; at a fall line0 moves to it. */
-static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
-    gime_t *g = &m->gime;
+/* FS falls on line n, at tick e, and the next field's count begins. */
+static uint32_t v_fall(coco3_t *m, uint32_t n, uint64_t e) {
+    const gime_t *g = &m->gime;
+    c1_edge(m, 1, false, e);
+    m->field_start = e;
+    m->fields++;
+    m->field_lines = (g->reg[8] & 0x08u) ? COCO3_FIELD_LINES_50 : COCO3_FIELD_LINES;
+    unsigned a = gime_active_lines(g);
+    m->v_active_lines = a == 201u ? 199u : a;   /* XRoar's, at 50 Hz too */
+    m->v_sync = true;
+    m->v_no_border = false;
+    m->line0 = line_at(m, n);
+    m->v_base = 0;
+    m->v_next = 1;
+    m->vid_new_frame = true;
+    return 0;
+}
+
+static void v_begin(coco3_t *m) {
+    m->v_active = true;
+    m->gime.il &= (uint8_t)~GIME_INT_VBORD;
+    vid_begin(m);
+}
+
+static void v_end(coco3_t *m, uint64_t e) {
+    m->vbord_due = e;          /* VBORD, which gime_catch_up takes */
+    m->v_active = false;
+}
+
+/* XRoar's step, for xroar_clock (coco3.h). */
+static uint32_t v_step_xroar(coco3_t *m, uint32_t n, uint64_t e) {
     uint32_t lc = n - m->v_base;
-    m->v_next = n + 1u;
-    if (m->frame) vid_vb(m);
-    if (n >= m->field_lines) {
-        c1_edge(m, 1, false, e);
-        m->field_start = e;
-        m->fields++;
-        m->field_lines = (g->reg[8] & 0x08u) ? COCO3_FIELD_LINES_50 : COCO3_FIELD_LINES;
-        m->v_active_lines = gime_active_lines(g);
-        m->v_sync = true;
-        m->v_no_border = false;
-        m->line0 = line_at(m, n);
-        m->v_base = 0;
-        m->v_next = 1;
-        m->vid_new_frame = true;
-        return 0;
-    } else if (m->v_sync) {
+    if (n >= m->field_lines) return v_fall(m, n, e);
+    if (m->v_sync) {
         if (lc == COCO3_FS_LOW_LINES) {
             c1_edge(m, 1, true, e);
             m->sound_fed = true;   /* XRoar's sound updates at FS's rise */
@@ -724,19 +754,39 @@ static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
             m->v_base = n;
         }
     } else if (!m->v_active) {
-        unsigned b = m->v_no_border ? GIME_LINES_FOREVER : gime_top_border(g);
+        unsigned b = m->v_no_border ? GIME_LINES_FOREVER : gime_top_border(&m->gime);
         if (b != GIME_LINES_FOREVER && lc >= b) {
-            m->v_active = true;
+            v_begin(m);
             m->v_base = n;
-            g->il &= (uint8_t)~GIME_INT_VBORD;
-            vid_top(m);
-            vid_begin(m);
         }
     } else if (lc >= m->v_active_lines) {
-        m->vbord_due = e;          /* VBORD, which gime_catch_up takes */
-        m->v_active = false;
+        v_end(m, e);
         m->v_no_border = true;     /* XRoar's lTB of 65535 */
         m->v_base = n;
+    }
+    return n;
+}
+
+/* Line n's step at tick e. Lines count from the last fall, or from RESET
+ * before one, as XRoar's scanline does; at a fall line0 moves to it. The
+ * picture begins and ends on the lines the mode names now, wherever the
+ * last one did (design.md §7, M23). */
+static uint32_t v_step(coco3_t *m, uint32_t n, uint64_t e) {
+    const gime_t *g = &m->gime;
+    m->v_next = n + 1u;
+    if (m->frame) vid_vb(m);
+    if (m->xroar_clock) return v_step_xroar(m, n, e);
+    if (!m->field_lines || gime_last_line(g, n) == n) return v_fall(m, n, e);
+    if (m->v_sync && n >= COCO3_FS_LOW_LINES) {
+        c1_edge(m, 1, true, e);
+        m->v_sync = false;
+        m->sound_fed = true;   /* XRoar's sound updates at FS's rise */
+        m->vid_start = vid_voff(g);
+    }
+    if (!m->v_active) {
+        if (n == gime_first_line(g)) v_begin(m);
+    } else if (n == gime_end_line(g)) {
+        v_end(m, e);
     }
     return n;
 }
@@ -777,32 +827,53 @@ static void COCO3_HOT1(fs_catch_up)(coco3_t *m, uint64_t t) {
 
 /* ---- the GIME's interrupts and timer ----------------------------------- */
 
-/* The timer starts at `w` from `n` (XRoar's schedule_timer): it reaches
- * zero n + 2 counts on (the 1986 part's offset, design.md §7), counting
- * HS's falls, or with TINS the 3.58 MHz clock, 4 ticks. A zero written
- * while it runs is taken by that clock too, and interrupts as any zero
- * does: at HS's next fall, or, on the 1987 part, at once while HS is low
- * (GIMESCOR, design.md §7). XRoar's stops it there and interrupts
- * nothing. Whether BLINK flips with it was not measured: it does not, as
- * in XRoar. RESET's zero does as XRoar's. */
-static void timer_start(coco3_t *m, uint64_t w, unsigned n, bool reset) {
+/* The timer, as GIME Twins' reports from real parts have it (design.md §7,
+ * M23). Its clock is HS's fall, or with TINS the 3.58 MHz clock, 4 ticks,
+ * and is never started again. At each clock it loads its count if it is to
+ * (tmr_pend), else counts down, else, at zero, expires: the 1987 part loads
+ * at once and so has a period of n + 1, the 1986 at the next clock, n + 2.
+ * With its register zero as it expires it stops, its output held, until the
+ * register is not. Only an access or an expiry looks at it: the count is
+ * brought up to an access by timer_sync, and tmr_due worked out again. */
+
+/* The clocks after `a`, up to and at `b`, by TINS now. */
+static uint32_t timer_clocks(const coco3_t *m, uint64_t a, uint64_t b) {
+    if (b <= a) return 0;
+    if (m->gime.reg[1] & GIME_INIT1_TINS)
+        return (uint32_t)(b / COCO3_TIMER_TICKS) - (uint32_t)(a / COCO3_TIMER_TICKS);
+    if (b < m->lines_start) return 0;
+    if (a < m->lines_start) return (uint32_t)(b - m->lines_start) / COCO3_LINE_TICKS + 1u;
+    return (line_tick(m, a) + (uint32_t)(b - a)) / COCO3_LINE_TICKS;
+}
+
+/* The count as it stands at `w`, before which it has not expired. */
+static void timer_sync(coco3_t *m, uint64_t w) {
     gime_t *g = &m->gime;
-    if (!n && !g->tmr_zero && !reset && !m->xroar_clock) {
-        uint32_t in = line_tick(m, w + COCO3_GIME_EARLY_TICKS);
-        bool now = (g->reg[1] & GIME_INIT1_TINS) || (g->y1987 && in < gime_hs_low(g));
-        m->tmr_due = now ? w + 1u : w - in + COCO3_LINE_TICKS;
-        m->tmr_stop = true;
-        return;
+    if (m->tmr_due != UINT64_MAX) {
+        uint32_t k = timer_clocks(m, m->tmr_at, w);
+        if (k && m->tmr_pend) {
+            m->tmr_count = (uint16_t)gime_timer_reload(g);
+            m->tmr_pend = false;
+            g->tmr_zero = false;
+            k--;
+        }
+        m->tmr_count = (uint16_t)(k < m->tmr_count ? m->tmr_count - k : 0u);
     }
-    m->tmr_stop = false;
-    g->tmr_zero = n == 0u;
-    if (!n) {
+    m->tmr_at = w;
+}
+
+/* When it next expires, from tmr_at. */
+static void timer_schedule(coco3_t *m) {
+    const gime_t *g = &m->gime;
+    unsigned n = gime_timer_reload(g);
+    if (g->tmr_zero && (!n || m->xroar_clock)) {
         m->tmr_due = UINT64_MAX;
         return;
     }
-    uint32_t c = n + gime_timer_offset(&m->gime);
+    uint32_t c = !m->tmr_pend ? m->tmr_count + 1u : n ? n + 2u : 1u;
+    uint64_t w = m->tmr_at;
     if (g->reg[1] & GIME_INIT1_TINS) {
-        m->tmr_due = w + (uint64_t)c * COCO3_TIMER_TICKS;
+        m->tmr_due = (w / COCO3_TIMER_TICKS + c) * COCO3_TIMER_TICKS;
     } else {
         uint64_t first = w < m->lines_start ? m->lines_start
                                             : w - line_tick(m, w) + COCO3_LINE_TICKS;
@@ -810,25 +881,93 @@ static void timer_start(coco3_t *m, uint64_t w, unsigned n, bool reset) {
     }
 }
 
-/* It reached zero at tmr_due, at or before `t`: it reloads from the
- * registers as they are, every time it reaches zero (XRoar's
- * update_timer), and BLINK flips each time. */
+/* XRoar's schedule_timer: zero n + 2 clocks on, or n + 1 on the 1987 part,
+ * whatever it was doing, and a zero stops it and interrupts nothing. For
+ * xroar_clock, and for RESET, whose effect is XRoar's (design.md §7). */
+static void timer_restart(coco3_t *m, uint64_t w, unsigned n) {
+    m->tmr_at = w;
+    m->gime.tmr_zero = n == 0u;
+    m->tmr_pend = n == 0u;
+    m->tmr_count = (uint16_t)(n ? n + gime_timer_offset(&m->gime) - 1u : 0u);
+    if (n) {
+        /* The register is zero already at a RESET: not from it. */
+        uint8_t hi = m->gime.reg[4], lo = m->gime.reg[5];
+        m->gime.reg[4] = (uint8_t)(n >> 8);
+        m->gime.reg[5] = (uint8_t)n;
+        timer_schedule(m);
+        m->gime.reg[4] = hi;
+        m->gime.reg[5] = lo;
+    } else {
+        m->tmr_due = UINT64_MAX;
+    }
+}
+
+/* $FF91, $FF94 or $FF95 written at `w`, up to which timer_sync has brought
+ * the count. The clock's change and the LSB leave the count alone; the MSB
+ * copies a register that is not zero into it, and on the 1987 part starts
+ * it with that. A zero stops it at its next clock, which interrupts, and
+ * at line rate on the 1987 part at once if the CPU is slow or HS is low.
+ * That HS is seen COCO3_GIME_EARLY_TICKS early (GIMESCOR). */
+static void timer_written(coco3_t *m, uint64_t w, unsigned off) {
+    gime_t *g = &m->gime;
+    unsigned n = gime_timer_reload(g);
+    if (m->xroar_clock) {
+        if (off != 0x95u) timer_restart(m, w, n);
+        return;
+    }
+    if (off == 0x94u && n) {
+        m->tmr_count = (uint16_t)n;
+        if (g->y1987) m->tmr_pend = g->tmr_zero = false;
+    }
+    bool stop = off == 0x94u && !n && !g->tmr_zero;
+    if (stop) m->tmr_count = 0;
+    timer_schedule(m);
+    if (stop && !(g->reg[1] & GIME_INIT1_TINS)) {
+        uint32_t in = line_tick(m, w + COCO3_GIME_EARLY_TICKS);
+        bool now = g->y1987 && (!gime_fast(g) || in <= gime_hs_low(g));
+        m->tmr_due = now ? w + 1u : w - in + COCO3_LINE_TICKS;
+    }
+}
+
+/* It expired at tmr_due, at or before `t`, and every reload since: it loads
+ * from the registers as they are, and the text's blink flips at every
+ * second one. */
 static void timer_expire(coco3_t *m, uint64_t t) {
     gime_t *g = &m->gime;
     unsigned n = gime_timer_reload(g);
-    if (!m->tmr_stop) m->blink = !m->blink;
-    m->tmr_stop = false;
+    uint32_t times = 1u;
     if (!n) {
-        g->tmr_zero = true;
+        m->tmr_at = m->tmr_due;
         m->tmr_due = UINT64_MAX;
-        return;
+        m->tmr_count = 0;
+        m->tmr_pend = g->tmr_zero = true;
+    } else {
+        uint32_t per = (n + gime_timer_offset(g)) *
+                       ((g->reg[1] & GIME_INIT1_TINS) ? COCO3_TIMER_TICKS : COCO3_LINE_TICKS);
+        uint64_t d = t - m->tmr_due;
+        uint64_t k = d <= UINT32_MAX ? (uint32_t)d / per : d / per;
+        times += (uint32_t)k;
+        m->tmr_at = m->tmr_due + k * per;
+        m->tmr_due = m->tmr_at + per;
+        g->tmr_zero = false;   /* it may have started since it was seen */
+        m->tmr_pend = !g->y1987 && !m->xroar_clock;
+        m->tmr_count = (uint16_t)(m->tmr_pend ? 0u : n + gime_timer_offset(g) - 1u);
     }
-    uint32_t per = (n + gime_timer_offset(&m->gime)) *
-                   ((g->reg[1] & GIME_INIT1_TINS) ? COCO3_TIMER_TICKS : COCO3_LINE_TICKS);
-    uint64_t d = t - m->tmr_due;
-    uint64_t k = d <= UINT32_MAX ? (uint32_t)d / per : d / per;
-    if (k & 1u) m->blink = !m->blink;
-    m->tmr_due += (k + 1u) * per;
+    times += m->blink_half ? 1u : 0u;
+    m->blink_half = times & 1u;
+    if (times & 2u) m->blink = !m->blink;
+}
+
+void coco3_state_before_m23(coco3_t *m) {
+    m->blink_half = false;
+    m->tmr_at = m->gime_seen;
+    m->tmr_pend = m->gime.tmr_zero;
+    m->tmr_count = 0;
+    if (m->tmr_due != UINT64_MAX) {
+        uint32_t k = timer_clocks(m, m->tmr_at, m->tmr_due);
+        m->tmr_count = (uint16_t)(k ? k - 1u : 0u);
+    }
+    m->vid_start = vid_voff(&m->gime);
 }
 
 /* The keyboard's line, EI1, as XRoar has it: high while any row of PIA0
@@ -895,6 +1034,8 @@ static void __attribute__((noinline)) COCO3_HOT1(gime_catch_up)(coco3_t *m, uint
         v |= GIME_INT_TMR;
         timer_expire(m, t);
     }
+    /* Stopped but starting: its output falls as a clock loads it. */
+    if (g->tmr_zero && m->tmr_due != UINT64_MAX) timer_sync(m, t);
     if (m->il1_due && m->il1_due <= t) {
         if (m->il1_level && !(g->il & GIME_INT_EI1)) v |= GIME_INT_EI1;
         g->il = (uint8_t)((g->il & ~GIME_INT_EI1) | (m->il1_level ? GIME_INT_EI1 : 0u));
@@ -1326,6 +1467,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         bool fast = gime_fast(&m->gime);
         if (off == 0x90u || off == 0x98u || off == 0x99u) keep_points(m, w);
         if (off < 0xA0u) m->fs_due = 0;   /* the mode moves the points */
+        if (off == 0x91u || off == 0x94u || off == 0x95u) timer_sync(m, w);
         bool ext = ext_write(m, off, v);
         /* The registers that draw the picture, which a write can move
          * within a line (video.h). */
@@ -1351,7 +1493,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
             if (off >= 0xA0u && off < 0xB0u) map_slot(m, off & 7u);
             else map(m);
         }
-        if (r & GIME_W_TIMER) timer_start(m, w, gime_timer_reload(&m->gime), false);
+        if (r & GIME_W_TIMER) timer_written(m, w, off);
         if (r & GIME_W_BORDER) m->v_no_border = false;
         if (r & GIME_W_IRQ) update_irq(m);
         if (gime_fast(&m->gime) != fast) retime(m);
@@ -1560,7 +1702,7 @@ static void reset_lines(coco3_t *m) {
     m->vbord_due = 0;
     m->il1_due = 0;
     m->vid_hb_due = 0;
-    timer_start(m, t, lsb, true);
+    timer_restart(m, t, lsb);
     memset(m->irq_due, 0, sizeof m->irq_due);
     m->due_first = 0;
     m->hs_seen = t;
@@ -1605,8 +1747,8 @@ void coco3_power_on(coco3_t *m) {
     m->gime.il = 0;
     m->gime.pb_ddr = false;
     m->il1_level = false;
-    m->blink = false;
-    m->vid_b = 0x60400u;   /* XRoar's GIME at power-on */
+    m->blink = m->blink_half = false;
+    m->vid_b = m->vid_start = 0x60400u;   /* XRoar's GIME at power-on */
     m->vid_row = 0;
     m->vid_advance = false;
     m->vid_hb_due = 0;
@@ -1773,7 +1915,6 @@ void coco3_restored(coco3_t *m) {
     m->fs_due = 0;
     m->due_first = 0;
     memset(m->pia_edge, 0, sizeof m->pia_edge);
-    m->tmr_stop = false;
     m->cpu.io_at = 0;
     m->cpu.run_limit = 0;
     if (!m->frame) m->vid_hb_due = 0;

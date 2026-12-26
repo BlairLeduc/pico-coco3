@@ -51,12 +51,14 @@
  * field are XRoar's TCC1014 at 1.13, either part (gime.h, design.md
  * §7): HS falls as a line begins and rises 80 ticks on, or 72; FS falls at the vertical-border point of a field's first
  * line and rises there four lines later; a field is 263 lines, 314 with
- * H50 set. */
+ * H50 set, unless H50 is cleared late in one (gime_last_line). */
 #define COCO3_TICK_HZ        14318180u
 #define COCO3_LINE_TICKS          912u
 #define COCO3_FIELD_LINES         263u
 #define COCO3_FIELD_LINES_50      314u
 #define COCO3_FS_LOW_LINES          4u
+/* No field is longer: H50 cleared on its line 313 (gime_last_line). */
+#define COCO3_FIELD_LINES_MOST    319u
 #define COCO3_FIELD_TICKS         (COCO3_LINE_TICKS * COCO3_FIELD_LINES)
 /* FS's fall begins seven lines of sync and blanking before the top
  * border (XRoar's do_vb_irq). */
@@ -71,6 +73,12 @@
 /* The 1986 part's FS, and VBORD with it, before XRoar's point. Any of 3 to
  * 10 ticks fits what was measured. */
 #define COCO3_FS_EARLY_1986         4u
+/* And both parts', sooner after HS where graphics have dots 4 times as wide
+ * as 640 to the line's, and wider: half a CPU cycle and one and a half on
+ * the chip, whose HS moves, and which a program counts as these (design.md
+ * §7, M23). */
+#define COCO3_FS_EARLY_WIDE         8u
+#define COCO3_FS_EARLY_WIDER       16u
 /* A PIA's flag is not cleared by a read this soon after it sets. */
 #define COCO3_PIA_RACE_TICKS        8u
 /* The GIME's lines begin this long after RESET, out of phase with the

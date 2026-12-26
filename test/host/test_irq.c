@@ -132,6 +132,74 @@ static int test_timer(void) {
 
 static void run_to(unsigned n, unsigned off);
 
+/* What the real timers do that XRoar's does not (GIME Twins' reports,
+ * design.md §7), each beside XRoar's as the control. */
+static int test_timer_state(void) {
+    for (unsigned k = 0; k < 4u; k++) {
+        part = k & 1u ? COCO3_GIME_1987 : COCO3_GIME_1986;
+        bool xr = k >= 2u;
+        const char *who = xr ? "xroar_clock" : k ? "1987" : "1986";
+        /* The LSB alone starts a stopped timer: n + 2 lines, both parts. */
+        boot(false);
+        m.xroar_clock = xr;
+        bus_write(&m, 0xFF92, GIME_INT_TMR);
+        timer(0, false);
+        coco3_run(&m, 3u * LINE);
+        run_to(100, 400);
+        bus_write(&m, 0xFF95, 5);
+        coco3_run(&m, 2u * LINE);
+        (void)bus_read(&m, 0xFF92);
+        uint64_t t = until(GIME_INT_TMR, 20u * LINE);
+        CHECK(xr ? t == 0 : (t - m.line0) / LINE == 107u, "%s: the LSB alone, on line %u", who,
+              (unsigned)((t - m.line0) / LINE));
+        /* The clock's change does not start the count again: 100 less 40
+         * lines, then the rest at 3.58 MHz. */
+        boot(false);
+        m.xroar_clock = xr;
+        run_to(10, 400);
+        bus_write(&m, 0xFF92, GIME_INT_TMR);
+        timer(100, false);
+        coco3_run(&m, 40u * LINE);
+        (void)bus_read(&m, 0xFF92);
+        uint64_t from = coco3_ticks(&m);
+        bus_write(&m, 0xFF91, GIME_INIT1_TINS);
+        t = until(GIME_INT_TMR, 2u * LINE);
+        CHECK(t && (t - from < 64u * 4u + 64u) == !xr, "%s: after the clock's change, %u ticks", who,
+              (unsigned)(t - from));
+        /* The MSB written again while it runs: n + 1 lines on both. */
+        boot(false);
+        m.xroar_clock = xr;
+        bus_write(&m, 0xFF92, GIME_INT_TMR);
+        timer(200, false);
+        run_to(100, 400);
+        (void)bus_read(&m, 0xFF92);
+        timer(5, false);
+        coco3_run(&m, 2u * LINE);
+        (void)bus_read(&m, 0xFF92);
+        t = until(GIME_INT_TMR, 20u * LINE);
+        unsigned want = 106u + (k == 2u ? 1u : 0u);
+        CHECK((t - m.line0) / LINE == want, "%s: the MSB again, on line %u, not %u", who,
+              (unsigned)((t - m.line0) / LINE), want);
+        /* The text's blink flips at every second expiry. */
+        boot(false);
+        m.xroar_clock = xr;
+        timer(5, false);
+        unsigned flips = 0;
+        uint32_t half = 0;
+        for (unsigned i = 0; i < 7u * 6u * 20u; i++) {
+            bool b = m.blink;
+            coco3_run(&m, LINE);
+            flips += b != m.blink;
+            half += m.blink;
+        }
+        unsigned per = 2u * (k & 1u ? 6u : 7u), all = 7u * 6u * 20u;
+        CHECK(flips >= all / per - 1u && flips <= all / per + 1u, "%s: %u flips in %u lines", who, flips, all);
+        CHECK(half > all / 3u && half < 2u * all / 3u, "%s: set for %u lines of %u", who, half, all);
+    }
+    part = COCO3_GIME_1986;
+    return 0;
+}
+
 /* A zero written to a running timer interrupts, as GIMESCOR has it on a
  * real CoCo 3 (design.md §7): at line rate as HS next falls, or on the
  * 1987 part at once where HS is low already. */
@@ -141,13 +209,14 @@ static int test_timer_zero(void) {
         static const unsigned at[] = { 8u, 40u, 100u, 500u, 880u };
         for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) {
             boot(false);
+            bus_write(&m, 0xFFD9, 0);         /* 1.79 MHz */
             bus_write(&m, 0xFF92, GIME_INT_TMR);
             timer(200, false);
             run_to(100, at[i]);
             (void)bus_read(&m, 0xFF92);
             timer(0, false);
             unsigned in = (unsigned)((coco3_ticks(&m) - m.line0) % LINE);
-            bool now = k && in < 72u + 8u;   /* the write is 16 ticks back, and the GIME 8 early */
+            bool now = k && in <= 72u;   /* the write is 8 ticks back, and the GIME 8 early */
             coco3_run(&m, 32u);
             CHECK(!!(m.gime.irq & GIME_INT_TMR) == (now || in > 880u), "%s, zero at %u: $%02X soon after",
                   k ? "1987" : "1986", in, m.gime.irq);
@@ -165,16 +234,17 @@ static int test_timer_zero(void) {
         timer(0, true);
         coco3_run(&m, 32u);
         CHECK(m.gime.irq & GIME_INT_TMR, "TINS: a zero written requested nothing");
-        /* The flip that blinks is left alone; control: a count's is not. */
-        bool blink = m.blink;
-        timer(3, false);
+        /* At 0.89 MHz the 1987 part takes it at once wherever HS is
+         * (GIME Twins' reports); the 1986 waits. */
+        boot(false);
+        bus_write(&m, 0xFF92, GIME_INT_TMR);
+        timer(200, false);
+        run_to(100, 500);
         (void)bus_read(&m, 0xFF92);
-        (void)until(GIME_INT_TMR, 10u * LINE);
-        CHECK(m.blink != blink, "a count did not flip");
-        blink = m.blink;
         timer(0, false);
-        coco3_run(&m, 2u * LINE);
-        CHECK(m.blink == blink && m.gime.tmr_zero, "a zero written flipped the blink");
+        coco3_run(&m, 32u);
+        CHECK(!!(m.gime.irq & GIME_INT_TMR) == (k != 0), "%s, slow: $%02X soon after a zero",
+              k ? "1987" : "1986", m.gime.irq);
     }
     part = COCO3_GIME_1986;
     /* Control: XRoar's requests nothing. */
@@ -225,6 +295,7 @@ static int test_borders(void) {
         { 0x00, 0x00, 0x60, 7u + 19u + 225u },    /* 225 lines */
         { 0x00, 0x00, 0x20, 7u + 34u + 199u },    /* 199 lines */
         { 0x00, 0x08, 0x00, 7u + 63u + 192u },    /* 50 Hz */
+        { 0x00, 0x08, 0x20, 7u + 59u + 201u },    /* and 201 lines there */
         { 0x80, 0x00, 0x00, 7u + 36u + 192u },    /* the CoCo 1/2's modes */
         { 0x80, 0x00, 0x60, 7u + 19u + 225u },    /* and LPF in them (GIMETST1) */
     };
@@ -288,16 +359,18 @@ static int test_mid_line(void) {
     CHECK(t && at >= 221u + 16u && at <= 221u + 16u + 48u,
           "VBORD %u ticks into its line, not after 221", at);
 
-    /* A shorter top border written after the line it would have ended on
-     * takes effect from the next line: the picture begins on line 31, and
-     * ends 192 lines on, though 7 + 19 is 26 (XRoar counts every line). */
+    /* A shorter top border written after the line the picture would have
+     * begun on misses it: none this field, and the next begins on 26 and
+     * ends on 251 (design.md §7, M23). XRoar begins it on the next line. */
     boot(false);
     bus_write(&m, 0xFF92, GIME_INT_VBORD);
     run_to(30, 500);
     bus_write(&m, 0xFF99, 0x60);
-    t = until(GIME_INT_VBORD, 300u * LINE);
+    uint32_t field = m.fields;
+    t = until(GIME_INT_VBORD, 600u * LINE);
     unsigned line = (unsigned)((t - m.line0) / LINE);
-    CHECK(t && line == 31u + 192u, "the border cut short: VBORD on line %u, not 223", line);
+    CHECK(t && line == 251u && m.fields == field + 1u, "the border cut short: VBORD on line %u, %u fields on",
+          line, m.fields - field);
     /* Control: written before line 26, the picture begins there. */
     boot(false);
     bus_write(&m, 0xFF92, GIME_INT_VBORD);
@@ -305,7 +378,54 @@ static int test_mid_line(void) {
     bus_write(&m, 0xFF99, 0x60);
     t = until(GIME_INT_VBORD, 300u * LINE);
     line = (unsigned)((t - m.line0) / LINE);
-    CHECK(t && line == 26u + 192u, "the border written early: VBORD on line %u, not 218", line);
+    CHECK(t && line == 251u, "the border written early: VBORD on line %u, not 251", line);
+    /* A picture whose end is missed goes on through FS. */
+    boot(false);
+    bus_write(&m, 0xFF99, 0x60);
+    run_to(100, 500);
+    bus_write(&m, 0xFF99, 0x40);
+    field = m.fields;
+    coco3_run(&m, 300u * LINE);
+    CHECK(m.fields == field + 1u && m.v_active && !(m.gime.il & GIME_INT_VBORD), "no picture through FS");
+    bus_write(&m, 0xFF99, 0x60);
+    run_to(252, 500);
+    CHECK(!m.v_active, "the picture did not end on line 251");
+    /* Nor does a line after the end's end it, stepping every line for a
+     * frame or only those that count. */
+    for (unsigned k = 0; k < 2u; k++) {
+        static video_frame_t f;
+        boot(false);
+        coco3_set_frame(&m, k ? &f : NULL);
+        bus_write(&m, 0xFF99, 0x60);
+        coco3_run_field(&m);
+        run_to(240, 500);
+        bus_write(&m, 0xFF99, 0x00);              /* 235 has gone by */
+        run_to(260, 500);
+        CHECK(m.v_active, "%s: line 235 taken after it", k ? "a frame" : "no frame");
+        run_to(100, 0);
+        coco3_run_field(&m);
+        run_to(236, 0);
+        CHECK(!m.v_active, "%s: the next 235 missed", k ? "a frame" : "no frame");
+        coco3_set_frame(&m, NULL);
+    }
+
+    /* H50 cleared within a field of 314 lines: it ends on 263, or past it
+     * on the next line whose count less 2 has all of 261's bits. */
+    static const struct { unsigned at, lines; } h[] = {
+        { 100u, 263u }, { 261u, 263u }, { 280u, 281u }, { 313u, COCO3_FIELD_LINES_MOST },
+    };
+    for (unsigned i = 0; i < sizeof h / sizeof h[0]; i++) {
+        boot(false);
+        bus_write(&m, 0xFF98, 0x08);
+        coco3_run_field(&m);
+        coco3_run_field(&m);
+        run_to(h[i].at, 500);
+        bus_write(&m, 0xFF98, 0x00);
+        uint64_t was = m.field_start;
+        coco3_run_field(&m);
+        CHECK((m.field_start - was) / LINE == h[i].lines, "H50 cleared on line %u: a field of %u lines", h[i].at,
+              (unsigned)((m.field_start - was) / LINE));
+    }
     return 0;
 }
 
@@ -513,6 +633,7 @@ static int test_registers(void) {
     /* Control: on a running count it waits. */
     bus_write(&m, 0xFF92, 0);
     timer(50, false);
+    coco3_run(&m, 2u * LINE);                     /* a clock has loaded it */
     bus_write(&m, 0xFF92, GIME_INT_TMR);
     CHECK(!(m.gime.irq & GIME_INT_TMR), "TMR latched on a running count");
     return 0;
@@ -743,7 +864,7 @@ static int test_polling(void) {
 
 int main(void) {
     if (test_timer()) return 1;
-    if (test_timer_zero()) return 1;
+    if (test_timer_zero() || test_timer_state()) return 1;
     if (test_borders()) return 1;
     if (test_mid_line()) return 1;
     if (test_vbord_late()) return 1;

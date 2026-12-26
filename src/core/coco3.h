@@ -102,8 +102,9 @@ typedef struct coco3_s {
     /* For the trace against XRoar only (tools/trace): the slow clock
      * without the phase the chip gives it (retime), VBORD and HBORD edges,
      * not latched by a write that enables them late, a zero written to the
-     * timer that interrupts nothing, HBORD and the 1986 part's FS where
-     * XRoar has them, and the PIAs' interrupts tRS3 late (design.md §7). */
+     * timer that interrupts nothing, HBORD and FS where XRoar has them, the
+     * PIAs' interrupts tRS3 late, and XRoar's timer and vertical count
+     * (design.md §7). */
     bool     xroar_clock;
 
     /* The GIME's lines: line n begins, and its HS falls, at line0 + n x
@@ -116,14 +117,19 @@ typedef struct coco3_s {
     uint64_t hs_change;        /* HS's next change of level after it, or
                                 * 0 to work it out; not state            */
 
-    /* The field, XRoar's vertical counting, which steps at each line's
-     * vertical-border point: v_next the next line to step; FS's fall
-     * when the line count from the last fall reaches field_lines (XRoar's
-     * lF, latched at the fall, 0 at power-on); then four lines to FS's
-     * rise and seven of sync, the top border's lines (by the mode as each
-     * line steps, or none after VBORD until the mode is written), and
-     * v_active lines of picture, latched at the fall, to VBORD. v_base is
-     * the line where the present stage began. */
+    /* The field, counted at each line's vertical-border point: v_next the
+     * next line to step, from FS's last fall; v_sync while FS is low, four
+     * lines; v_active from the line the picture begins on to the one it
+     * ends on, by the mode as each comes (gime_first_line), so that a line
+     * passed over leaves it as it was, through FS too. field_lines is what
+     * the field had to come as FS fell, 0 at power-on, whose line 1 ends
+     * one (XRoar's).
+     *
+     * XRoar's count, for xroar_clock alone: field_lines is its lF, latched
+     * at the fall; seven lines of sync, v_sync; the top border's (none
+     * after VBORD until the mode is written, v_no_border); and
+     * v_active_lines of picture, latched at the fall. v_base is the line
+     * where the present stage began. */
     uint32_t v_next, v_base, v_active_lines;
     bool     v_sync, v_active, v_no_border;
     uint32_t field_lines;
@@ -141,18 +147,22 @@ typedef struct coco3_s {
     bool     lat_vb_set, lat_hb_set;
 
     /* The GIME's interrupts are accounted up to gime_seen. VBORD's tick
-     * waits in vbord_due until then (0 for none); the timer next reaches
-     * zero at tmr_due (UINT64_MAX for never), and again a reload later; the
+     * waits in vbord_due until then (0 for none); the timer next expires
+     * at tmr_due (UINT64_MAX for never), and again a reload later; the
      * keyboard's line, EI1, takes il1_level at il1_due (0 for none). */
     uint64_t gime_seen;
     uint64_t vbord_due;
     uint64_t tmr_due;
     uint64_t il1_due;
     bool     il1_level;
-    bool     blink;            /* the timer's half-rate flip             */
-    bool     tmr_stop;         /* tmr_due is a zero written, not a count
-                                * run out: no flip (timer_start). For a
-                                * line at most, and not state            */
+    bool     blink;            /* flips at every second expiry           */
+    bool     blink_half;       /* one expiry of the two has been         */
+    /* The timer (design.md §7, M23): its count as it stood at tmr_at, and
+     * whether its next clock loads it instead of counting. Stopped is the
+     * GIME's tmr_zero. */
+    uint64_t tmr_at;
+    uint16_t tmr_count;
+    bool     tmr_pend;
 
     /* The picture (video.h), kept only while a frame is given: then the
      * field steps at every line, and each line is caught at its
@@ -163,6 +173,8 @@ typedef struct coco3_s {
      * where; and a new field's first line, which starts the frame. */
     video_frame_t *frame;
     uint32_t vid_b;
+    uint32_t vid_start;        /* the screen's start as the 1987 part took
+                                * it, when FS rose                       */
     uint8_t  vid_row;
     bool     vid_advance;
     uint16_t vid_stride;
@@ -338,6 +350,10 @@ uint32_t coco3_run_field(coco3_t *m);
 
 /* The time now, in ticks. */
 uint64_t coco3_ticks(const coco3_t *m);
+
+/* For a state from before M23 (snapshot.c), which has only when the timer
+ * next expires: its count, and the screen's start, worked out. */
+void coco3_state_before_m23(coco3_t *m);
 
 /* Where a CPU address below $FF00 is in RAM through the MMU and the
  * extension as they are now, as an offset into `ram`, or -1 where it is

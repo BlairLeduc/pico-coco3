@@ -164,6 +164,11 @@ static inline unsigned gime_timer_reload(const gime_t *g) {
  * moment FS changes, by the mode as the line begins (XRoar's tHS_VB). */
 unsigned gime_vb_ticks(const gime_t *g);
 
+/* The same as real CoCo 3s have it, for FS, VBORD and the vertical count:
+ * the 1986 part's sooner, and both parts' where dots are wide (config.h,
+ * design.md §7). */
+unsigned gime_fs_ticks(const gime_t *g);
+
 /* The horizontal-border point, where HBORD happens: the end of the active
  * area, by the mode at the line's vertical-border point (XRoar's
  * tHS_RB). */
@@ -172,10 +177,20 @@ unsigned gime_hb_ticks(const gime_t *g);
 /* Where the active area starts, 512 or 640 ticks before that. */
 unsigned gime_aa_ticks(const gime_t *g);
 
-/* The field's vertical shape by the mode now: the top border's lines,
- * GIME_LINES_FOREVER where LPF chooses none, and the active area's
- * (XRoar's lTB and lAA, which it measured). */
+/* The field's vertical shape by the mode now. The chip compares its line
+ * count, from FS's fall, with these on every line: the picture begins on
+ * the one and ends on the other, and one passed over is missed (design.md
+ * §7, M23). GIME_LINES_FOREVER where LPF chooses none. */
 #define GIME_LINES_FOREVER 65535u
+unsigned gime_first_line(const gime_t *g);
+unsigned gime_end_line(const gime_t *g);
+
+/* The first line from `n` on which the field ends, by H50 now: 263 or 314
+ * after FS's fall, and past it, with H50 cleared late, the next whose
+ * count has all of 261's bits, as gime-die reads the 1986's. */
+unsigned gime_last_line(const gime_t *g, unsigned n);
+
+/* The lines of the top border after the sync, and of the active area. */
 unsigned gime_top_border(const gime_t *g);
 unsigned gime_active_lines(const gime_t *g);
 

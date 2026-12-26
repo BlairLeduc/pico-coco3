@@ -139,6 +139,12 @@ typedef struct {
      * without one (cart.h, sn76489.h). */
     uint8_t   gmc_bank;
     sn76489_t psg;
+
+    /* Version 6's: the timer's count, and the start of the screen. */
+    uint64_t tmr_at;
+    uint16_t tmr_count;
+    bool     tmr_pend, blink_half;
+    uint32_t vid_start;
 } st_t;
 
 typedef struct {
@@ -292,6 +298,10 @@ static void st_walk(walk_t *w, st_t *s) {
     w_u8(w, &psg->sel); w_u8(w, &psg->out); w_bool(w, &psg->pre); w_u16(w, &psg->lfsr);
     for (unsigned i = 0; i < 4u; i++) w_u16(w, &psg->left[i]);
     w_u64(w, &psg->at); w_u32(w, &psg->frac); w_u64(w, &psg->ready);
+
+    /* Version 6: what version 5 left reserved, zero there. */
+    w_u64(w, &s->tmr_at); w_u16(w, &s->tmr_count); w_bool(w, &s->tmr_pend);
+    w_bool(w, &s->blink_half); w_u32(w, &s->vid_start);
 }
 
 unsigned snapshot_state_used(void) {
@@ -363,6 +373,8 @@ static void st_from(const coco3_t *m, st_t *s) {
     s->vid_stride = m->vid_stride; s->vid_xoff = m->vid_xoff; s->vid_border = m->vid_border;
     s->vid_hb_due = m->vid_hb_due; s->vid_hb_line = m->vid_hb_line;
     s->vid_new_frame = m->vid_new_frame;
+    s->tmr_at = m->tmr_at; s->tmr_count = m->tmr_count; s->tmr_pend = m->tmr_pend;
+    s->blink_half = m->blink_half; s->vid_start = m->vid_start;
     memcpy(s->irq_due, m->irq_due, sizeof s->irq_due);
     s->sound_level = m->sound_level; s->sound_edges = m->sound_edges; s->sound_fed = m->sound_fed;
     s->ext_mmuen = m->ext.mmuen; s->ext_mc3 = m->ext.mc3; s->ext_task = m->ext.task;
@@ -427,6 +439,9 @@ static void st_to(const st_t *s, coco3_t *m) {
     m->vid_stride = s->vid_stride; m->vid_xoff = s->vid_xoff; m->vid_border = s->vid_border;
     m->vid_hb_due = s->vid_hb_due; m->vid_hb_line = s->vid_hb_line;
     m->vid_new_frame = s->vid_new_frame;
+    m->tmr_at = s->tmr_at; m->tmr_count = s->tmr_count; m->tmr_pend = s->tmr_pend;
+    m->blink_half = s->blink_half; m->vid_start = s->vid_start;
+    if (s_version < 6u) coco3_state_before_m23(m);
     m->vid_log_n = 0; m->vid_last_ok = false;
     memcpy(m->irq_due, s->irq_due, sizeof m->irq_due);
     m->sound_level = s->sound_level; m->sound_edges = s->sound_edges; m->sound_fed = s->sound_fed;
@@ -584,7 +599,7 @@ static int64_t dist(uint64_t a, uint64_t b) {
  * rate, with room to spare. A field is a long way from it. */
 #define SLACK_TICKS 4096
 /* The longest field, 50 Hz's, with a line before and after. */
-#define FIELD_SPAN  ((int64_t)(COCO3_FIELD_LINES_50 + 2u) * COCO3_LINE_TICKS)
+#define FIELD_SPAN  ((int64_t)(COCO3_FIELD_LINES_MOST + 2u) * COCO3_LINE_TICKS)
 
 static bool near(uint64_t t, uint64_t now, int64_t before, int64_t after) {
     int64_t d = dist(t, now);
@@ -728,8 +743,8 @@ static bool plausible(const st_t *s) {
     if (s->field_lines != 0u && s->field_lines != COCO3_FIELD_LINES &&
         s->field_lines != COCO3_FIELD_LINES_50)
         return false;
-    if (s->v_next > COCO3_FIELD_LINES_50 + 1u || s->v_base > s->v_next) return false;
-    if (s->vid_hb_line > COCO3_FIELD_LINES_50 + 1u || s->vid_row > 15u) return false;
+    if (s->v_next > COCO3_FIELD_LINES_MOST + 1u || s->v_base > s->v_next) return false;
+    if (s->vid_hb_line > COCO3_FIELD_LINES_MOST + 1u || s->vid_row > 15u) return false;
     if (s->lat_vb >= COCO3_LINE_TICKS || s->lat_hb >= COCO3_LINE_TICKS) return false;
     if (!near(s->field_start, now, FIELD_SPAN + SLACK_TICKS, 0)) return false;
     if (!near(s->line0, now, FIELD_SPAN + SLACK_TICKS, COCO3_RESET_PHASE + COCO3_LINE_TICKS)) return false;
@@ -745,6 +760,15 @@ static bool plausible(const st_t *s) {
         !near(s->tmr_due, now, FIELD_SPAN,
               (int64_t)(0xFFFu + s->timer_offset + 1u) * COCO3_LINE_TICKS))
         return false;
+    /* Its count, no older than its next expiry's longest, nor past it. */
+    if (s_version < 6u) {
+        if (s->tmr_at || s->tmr_count || s->tmr_pend || s->blink_half || s->vid_start) return false;
+    } else {
+        if (s->tmr_count > 0xFFFu + 1u || s->vid_start >= COCO3_RAM_GIME) return false;
+        if (s->tmr_due != UINT64_MAX &&
+            s->tmr_due - s->tmr_at > (uint64_t)(0xFFFu + 2u) * COCO3_LINE_TICKS)
+            return false;   /* past it wraps, and is refused too */
+    }
     for (unsigned i = 0; i < COCO3_PIA_PORTS; i++)
         if (s->irq_due[i] && !near(s->irq_due[i], now, FIELD_SPAN, SLACK_TICKS)) return false;
 

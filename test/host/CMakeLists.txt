@@ -337,6 +337,30 @@ foreach(g 1987 1986 xroar)
     set_tests_properties(test_gimescor_${g} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 
+# The GIME against Luc Dion's reports from real CoCo 3s of both parts
+# (design.md §6 M23), read from the pinned checkout
+# tools/gime/fetch-gime-twins.sh makes, and never copied into the tree.
+set(PICO_COCO3_GIME_TWINS_DIR ${PROJECT_SOURCE_DIR}/reference/gime-twins
+    CACHE PATH "GIME Twins at the pinned commit (tools/gime/fetch-gime-twins.sh)")
+if (EXISTS ${PICO_COCO3_GIME_TWINS_DIR}/tests/cases/timer_V0.5.txt)
+    add_executable(test_gime_twins test_gime_twins.c)
+    target_link_libraries(test_gime_twins PRIVATE pico_coco3_core m)
+    target_compile_definitions(test_gime_twins PRIVATE
+        PICO_COCO3_GIME_TWINS_DIR="${PICO_COCO3_GIME_TWINS_DIR}")
+else()
+    message(STATUS "pico-coco3: no GIME Twins at ${PICO_COCO3_GIME_TWINS_DIR}; its oracle will skip "
+                   "(tools/gime/fetch-gime-twins.sh)")
+    add_executable(test_gime_twins test_skip.c)
+    target_compile_definitions(test_gime_twins PRIVATE
+        SKIP_REASON="no GIME Twins at ${PICO_COCO3_GIME_TWINS_DIR}: run tools/gime/fetch-gime-twins.sh")
+endif()
+target_include_directories(test_gime_twins PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_gime_twins PRIVATE ${PICO_COCO3_WARNINGS})
+foreach(t timer frame borders midframe latch blink others control)
+    add_test(NAME test_gime_twins_oracle_${t} COMMAND test_gime_twins ${t})
+    set_tests_properties(test_gime_twins_oracle_${t} PROPERTIES SKIP_RETURN_CODE 77 LABELS oracle)
+endforeach()
+
 # The Speech/Sound Cartridge's chips (design.md §6 M14), pico-coco's
 # tests: the TMS7040 and the SP0256, their oracles where the ROMs are in
 # roms/ and MAME's trace and files are fetched (tools/mame/).

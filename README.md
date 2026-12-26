@@ -173,7 +173,8 @@ ctest --test-dir build/host --output-on-failure -j 4
 
 For CPU and video comparisons, run
 `tools/trace/build-xroar.sh --checkout-only` **before configuring**
-to fetch the pinned XRoar source. For ROM-dependent tests, place your
+to fetch the pinned XRoar source, and for the GIME against reports from
+real machines, `tools/gime/fetch-gime-twins.sh`. For ROM-dependent tests, place your
 images in [roms/](roms/README.md) or set `PICO_COCO3_ROMS` to their
 directory. Check CTest's skipped tests to see which checks did not run.
 

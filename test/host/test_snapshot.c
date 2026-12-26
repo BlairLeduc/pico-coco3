@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bus.h"
 #include "coco3.h"
 #include "snap_util.h"
 #include "test_util.h"
@@ -493,6 +494,13 @@ static int test_refusals(void) {
                   "the GIME seen long ago");
     uint64_t td = g.tmr_due;
     REFUSE_POISON(g.tmr_due = coco3_ticks(&g) + 10000000u, g.tmr_due = td, "the timer far ahead");
+    uint64_t ta = g.tmr_at;
+    REFUSE_POISON((g.tmr_at = 1u, g.tmr_due = coco3_ticks(&g) + 4000u * COCO3_LINE_TICKS),
+                  (g.tmr_at = ta, g.tmr_due = td), "the timer's count from long ago");
+    uint16_t tc = g.tmr_count;
+    REFUSE_POISON(g.tmr_count = 0x1001u, g.tmr_count = tc, "a count of 13 bits");
+    uint32_t vs = g.vid_start;
+    REFUSE_POISON(g.vid_start = COCO3_RAM_GIME, g.vid_start = vs, "a screen past 512 KB");
     REFUSE_POISON(g.irq_due[2] = coco3_ticks(&g) + 100000u, g.irq_due[2] = 0, "a rise due far ahead");
     REFUSE_POISON(g.il1_due = coco3_ticks(&g) + 100000u, g.il1_due = 0, "EI1 due far ahead");
     uint8_t vr = g.vid_row;
@@ -798,9 +806,10 @@ static void set_version(mem_t *m, unsigned v) {
 }
 
 /* A version 2 file, as M13 wrote it: without the Speech/Sound Cartridge's,
- * the RS-232 pak's and the Symphony 12's sections, made from a version 5 file
+ * the RS-232 pak's and the Symphony 12's sections, made from a version 6 file
  * (snapshot.h). Its Orchestra-90 bytes in the state were reserved. */
 static size_t to_version2(mem_t *m) {
+    snap_before_v6(m, &g);
     const size_t at = SNAP_HEADER_LEN + SNAP_STATE_LEN, cut = SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_SYM12_LEN;
     memmove(m->buf + at, m->buf + at + cut, m->len - at - cut);
     m->len -= cut;
@@ -852,6 +861,30 @@ static int test_version1(void) {
         fields_sound(&g, 150, NULL, NULL);
         fields_sound(&h, 150, NULL, NULL);
         CHECK(snap_same(&g, &h, "version 1, 150 fields on"), "-");
+    }
+    /* Version 5's, with the timer running, stopped and on each clock: it
+     * expires when it would have, and one with version 6's bytes is not
+     * version 5's. */
+    for (unsigned i = 0; i < 4; i++) {
+        machine(&g, ram_g, 512u, COCO3_CPU_6809, CART_NONE, &frame_g);
+        g.cfg.gime = i & 1u ? COCO3_GIME_1987 : COCO3_GIME_1986;
+        coco3_power_on(&g);
+        fields_sound(&g, 12, NULL, NULL);
+        bus_write(&g, 0xFF91, i & 2u ? GIME_INIT1_TINS : 0u);
+        bus_write(&g, 0xFF95, 200u);
+        bus_write(&g, 0xFF94, 0x03);
+        coco3_run(&g, 3333u);
+        CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
+        set_version(&snap, 5u);
+        if (check_refused(SNAP_NOT_SNAPSHOT, "version 6's bytes in version 5")) return 1;
+        snap_before_v6(&snap, &g);
+        set_version(&snap, 5u);
+        machine(&h, ram_h, 512u, COCO3_CPU_6809, CART_NONE, &frame_h);
+        CHECK(mem_load(&snap, &h) == SNAP_OK, "version 5, %u", i);
+        CHECK(h.tmr_count > 0u && snap_same(&g, &h, "version 5, loaded"), "-");
+        fields_sound(&g, 60, NULL, NULL);
+        fields_sound(&h, 60, NULL, NULL);
+        CHECK(snap_same(&g, &h, "version 5, 60 fields on"), "-");
     }
     /* A Multi-Pak's state made version 1: not one. */
     machine_mpi(&g, ram_g, &frame_g, true);

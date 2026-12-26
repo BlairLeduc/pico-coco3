@@ -460,10 +460,30 @@ int main(void) {
     bus_write(&m, 0xFF9F, 0x00);
     memset(ram + 0x68000, 0x33, 0x8000);
     (void)coco3_run_field(&m);
-    while (m.v_sync || m.v_active || m.v_no_border) (void)coco3_run(&m, COCO3_LINE_TICKS);
+    while (m.v_sync || m.v_active) (void)coco3_run(&m, COCO3_LINE_TICKS);
     bus_write(&m, 0xFF9D, 0xD0);
     while (!m.v_active) (void)coco3_run(&m, COCO3_LINE_TICKS);
     CHECK((m.vid_b & 0x78000u) == 0x68000u, "the picture from $%05X", m.vid_b);
+    /* On the 1987 part it is the next field's: that takes it as FS rises,
+     * and a write before then is this field's (design.md §7). */
+    part = COCO3_GIME_1987;
+    for (unsigned k = 0; k < 2u; k++) {
+        boot(0x00, hoff, sizeof hoff);
+        bus_write(&m, 0xFF9F, 0x00);
+        (void)coco3_run_field(&m);
+        (void)coco3_run_field(&m);              /* FS has just fallen */
+        coco3_run(&m, (k ? 6u : 1u) * COCO3_LINE_TICKS);
+        CHECK(m.v_sync == !k, "FS, %u lines after its fall", k ? 6u : 1u);
+        uint32_t was = m.vid_b;
+        bus_write(&m, 0xFF9D, 0xD0);
+        coco3_run(&m, 60u * COCO3_LINE_TICKS);
+        CHECK(m.v_active && ((m.vid_b & 0x78000u) == 0x68000u) == !k, "1987, %u: the picture from $%05X, before $%05X",
+              k, m.vid_b, was);
+        (void)coco3_run_field(&m);
+        coco3_run(&m, 60u * COCO3_LINE_TICKS);
+        CHECK((m.vid_b & 0x78000u) == 0x68000u, "1987, %u: the next from $%05X", k, m.vid_b);
+    }
+    part = COCO3_GIME_1986;
 
     /* The slow clock keeps RESET's phase: from any fast cycle, a slow one
      * ends 16n ticks from it; and some of these had to wait. */

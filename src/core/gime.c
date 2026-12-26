@@ -9,6 +9,7 @@
 
 #include <string.h>
 
+#include "config.h"
 #include "hot.h"
 
 void gime_reset(gime_t *g) {
@@ -69,8 +70,7 @@ unsigned COCO3_HOT1(gime_write)(gime_t *g, uint16_t a, uint8_t v) {
         case 3u:
             g->firq = enable(g, g->firq, was, v);
             return GIME_W_IRQ;
-        case 4u:
-            /* The MSB starts the timer again; the LSB waits for it. */
+        case 4u: case 5u:
             return GIME_W_TIMER;
         case 8u: case 9u: case 10u: case 12u: case 15u:
             return GIME_W_BORDER;
@@ -141,6 +141,24 @@ static inline unsigned by_mode(const gime_t *g, const uint8_t t[2][2][2][2]) {
 
 unsigned COCO3_HOT1(gime_vb_ticks)(const gime_t *g) { return by_mode(g, vb_ticks); }
 
+unsigned COCO3_HOT1(gime_fs_ticks)(const gime_t *g) {
+    unsigned t;
+    if (gime_coco(g) || !(g->reg[8] & 0x80u)) {
+        t = gime_vb_ticks(g);
+    } else {
+        /* XRoar has graphics of low resolution 4 or 6 ticks sooner than the
+         * rest; on the chip it is the dots' width that counts, 2^w of 640
+         * to the line's, CRES 3 as 16 colours, and more than 640 to a line
+         * as the widest. */
+        unsigned cres = g->reg[9] & 3u;
+        int w = 2 - (int)((g->reg[9] >> 3) & 3u) + (int)(cres == 3u ? 2u : cres);
+        t = vb_ticks[g->y1987][1][(g->reg[9] >> 2) & 1u][1];
+        if (w == 2) t -= COCO3_FS_EARLY_WIDE;
+        else if (w > 2 || w < 0) t -= COCO3_FS_EARLY_WIDER;
+    }
+    return g->y1987 ? t : t - COCO3_FS_EARLY_1986;
+}
+
 unsigned COCO3_HOT1(gime_aa_ticks)(const gime_t *g) { return by_mode(g, aa_start); }
 
 /* The active area is 640 ticks in the 40-byte modes, or 512. */
@@ -148,20 +166,38 @@ unsigned COCO3_HOT1(gime_hb_ticks)(const gime_t *g) {
     return gime_aa_ticks(g) + (!gime_coco(g) && (g->reg[9] & 0x04u) ? 640u : 512u);
 }
 
-/* By LPF, VRES bits 5-6: 192, 199, none or 225 lines; XRoar's measured
- * borders, at 60 and 50 Hz. LPF counts in the CoCo 1/2's modes too, where
- * XRoar has 192 lines whatever it says (GIMETST1, design.md §7). */
-static const uint16_t top_border[2][4] = {
-    { 36, 34, GIME_LINES_FOREVER, 19 },
-    { 63, 59, GIME_LINES_FOREVER, 46 },
+/* By LPF, VRES bits 5-6: 192, 199, none or 225 lines, but 201 where 199
+ * would be at 50 Hz (design.md §7, M23). LPF counts in the CoCo 1/2's modes
+ * too, where XRoar has 192 lines whatever it says (GIMETST1). */
+static const uint16_t first_line[2][4] = {
+    { 43, 41, GIME_LINES_FOREVER, 26 },
+    { 70, 66, GIME_LINES_FOREVER, 53 },
 };
-static const uint16_t active_lines[4] = { 192, 199, GIME_LINES_FOREVER, 225 };
+static const uint16_t end_line[2][4] = {
+    { 235, 240, GIME_LINES_FOREVER, 251 },
+    { 262, 267, GIME_LINES_FOREVER, 278 },
+};
+
+static inline unsigned h50(const gime_t *g) { return (g->reg[8] >> 3) & 1u; }
+
+unsigned COCO3_HOT1(gime_first_line)(const gime_t *g) { return first_line[h50(g)][(g->reg[9] >> 5) & 3u]; }
+
+unsigned COCO3_HOT1(gime_end_line)(const gime_t *g) { return end_line[h50(g)][(g->reg[9] >> 5) & 3u]; }
+
+unsigned COCO3_HOT1(gime_last_line)(const gime_t *g, unsigned n) {
+    unsigned bits = h50(g) ? COCO3_FIELD_LINES_50 - 2u : COCO3_FIELD_LINES - 2u;
+    if (n <= bits + 2u) return bits + 2u;
+    unsigned c = n - 2u;                       /* the chip's count is 2 behind */
+    while ((c & bits) != bits) c++;
+    return c + 2u;
+}
 
 unsigned gime_top_border(const gime_t *g) {
-    unsigned h50 = (g->reg[8] & 0x08u) ? 1u : 0u;
-    return top_border[h50][(g->reg[9] >> 5) & 3u];
+    unsigned l = gime_first_line(g);
+    return l == GIME_LINES_FOREVER ? l : l - COCO3_SYNC_LINES;
 }
 
 unsigned gime_active_lines(const gime_t *g) {
-    return active_lines[(g->reg[9] >> 5) & 3u];
+    unsigned l = gime_end_line(g);
+    return l == GIME_LINES_FOREVER ? l : l - gime_first_line(g);
 }
