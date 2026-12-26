@@ -375,10 +375,9 @@ from RAM then. The address and row counter follow XRoar's: the address
 reloads from VOFF at the end of the sync (in the CoCo 1/2's modes with
 the SAM's F in bits 9-15), the row counter starts from VSC in the GIME's
 modes when the active area begins, steps at each HBORD point, and a row
-whose count is done moves the address on by its stride (256 with HVEN)
-at the next vertical-border point; each fetch is 16 bits from the
-address plus the X offset, which wraps within 256 bytes, and the
-16-colour modes of 16 bytes a row lose each fetch's second byte. A frame
+whose count is done moves the address on by its stride (256 with HVEN;
+the chip's faults in it are in §7) at the next vertical-border point;
+each fetch is 16 bits from the address plus the X offset, which wraps within 256 bytes. A frame
 holds all a 50 Hz field's 307 lines, which fit the panel's 320 rows.
 `src/core/video.c` draws a line as the pixel clock has it, a tick a
 pixel, over 640 ticks centred on the active area (a 512-wide area has
@@ -397,8 +396,9 @@ in the middle of a line drew the whole line here until 2026-12-21, and
 since then shows where the chip shows it (§7); the composite monitor's
 colours and MOCH's greys, until M18; the 1987 part's timings. Held by
 `test_video_oracle`, which runs XRoar 1.13's GIME by itself beside this
-core over 162 still scenes and compares every line of a field tick for
-tick, and by `test_video`.
+core over 152 still scenes of each part and compares every line of a
+field tick for tick, and by `test_video`, which has what real chips do otherwise than
+XRoar (§7).
 
 **M5, Super Extended BASIC on the board** (item 6, with M4's presenting,
 2026-12-05; record in `docs/milestones.md`). The port layer comes from
@@ -1028,7 +1028,7 @@ the host harness) before it becomes a constant:
 | HBORD at 759 or 825 ticks; VBORD after seven lines of sync, the top border and the active area, the borders 36, 34, 19 lines (63, 59, 46 at 50 Hz) by LPF | XRoar 1.13's tables, which it says it measured; followed (M3). As a register access sees it HBORD's interrupt is 8 ticks sooner (below). GIMETST1 on a real CoCo 3 counts VBORD at line 251 with LPF 3, which is 7 + 19 + 225 | High at 192 and 225 lines and 60 Hz, else Medium |
 | The GIME's register accesses fall at the start of their cycle, before its events and before its lines reach the CPU; EI edges are sampled there | XRoar's order of `tcc1014_mem_cycle` then `cpu_cycle`; the stand-in's trace diverged by a line of the timer until it was followed (M3, 2026-12-05) | Medium |
 | The six-bit colour on the RGB monitor: bits 5-3 the guns' high bits (R, G, B), bits 2-0 their low, at 0, 0.29, 0.69 and 1 of the swing | Tandy's Service Manual: the bits from p. 17; the levels off the scan of waveforms 3 to 5 (pp. 64, 65) by eye, the three guns within 0.02 of each other, 2026-12-24. Until then they were 0, 0.5, 0.8 and 1, from XRoar 1.13's coco3.c, which cites 0, 1, 1.6 and 2 V as measured. The manual (p. 25) has black at 0.8 V and full at 2.0 V, so its levels are at 0.8, 1.14, 1.6 and 2.0 V, and XRoar's look like the same with black taken as 0. MAME and VCC have even thirds. What a CM-8 makes of the voltages was not looked at | High |
-| The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4); XRoar's source for it not checked | Medium |
+| The GIME's character ROM is XRoar's font-gime.c | XRoar's table, taken verbatim (M4). All 128 characters are the same, dot for dot, as Sean Riddle's reading of the ROM off photographs of a 1987 die (gime-die's `rom/gimecharset.bin`), compared 2026-12-25. gime-die's findings say the 1986's ROM is the same; the readings of it published there have some tens of bits different, so that was not confirmed here | High; the 1986's Medium |
 | A line's bytes are fetched at its HBORD point | XRoar renders the active area up to each register write and at HBORD; this core reads the whole line's at HBORD (M4), so a write to the picture's memory in mid-line is seen whole or not at all | Medium |
 | A write in mid-line shows in the picture a fixed distance before the point its cycle begins at, by XRoar's place for the active area, since the picture leaves the chip later than that: a palette register's 19 ticks before, the mode's at the first byte from 21 before, BRDR's 8 before | Luc Dion's GIMETORT 0.3 on a real CoCo 3, from a photograph of its RGB monitor posted online (whose machine is not known), 2026-12-21, flattened by the test's own red marks (1.5 of its pixels RMS): 30 edges of the palette and CPU speed bands are within a tick. BRDR's, outside the marks, is within 4; XRoar takes BRDR only at the VB point. The 512-wide modes' palette is the same 19, from GIMETST1's captures on a 1987 part (below) | High; BRDR Medium |
 | On the 1986 part, while a palette register is written the picture is that register's colour for 8 ticks, whatever it should be: 2 of the old value, 6 of the new | The same photograph: the eight writes that fall on black lines or the last each show it, one over a red mark of another register's too, and the last though it writes the value the register has (row 227, ticks 248 to 255 of the picture). The 1987 part shows none: GIMETST1's captures have white letters whole across all five column edges. There the register written is always 0, so another's is not seen | High; the 1987's Medium |
@@ -1094,3 +1094,7 @@ the host harness) before it becomes a constant:
 | Its SN76489AN has a 15-bit noise register, tapped at bits 0 and 1 | XRoar 1.13's `sn76489.c`, followed (M22), `test_sn76489_oracle`. MAME has 17 bits and other taps for the SN76489A. White noise from the two would be hard to tell apart by ear; the periodic noise's pitch would differ | Medium |
 | The chip takes no byte for 32 of its clocks after the last, 8 us, and one sent sooner is lost | The datasheet's READY, and XRoar 1.13, followed (M22). MAME takes them all. The cartridge does not wire READY to the CPU, so a program must wait. `LDA #` and `STA $FF41` straight after another store is 7 cycles, 7.8 us at 0.89 MHz, and is lost by 0.2 us: a real one may be more forgiving. The couple of games the owner played had their music; one with notes missing is the sign to look here | Medium |
 | It powers on with tone 1 at period 1, the others at 1,024 and every attenuation at 4, so it sounds until a program quiets it, and RESET does not reach it | XRoar 1.13, followed (M22); the SN76489AN has no reset pin. The state a real one powers on in is not known | Low |
+| A row of 20 bytes shows 20 and moves the address on by 16, on both parts | Luc Dion's gime-measurements 1.6 (section 8), real chips of both, read 2026-12-25; gime-die reads the same in the 1986's adder. XRoar 1.13 has 20 | High |
+| Where bits 3-7 of a row's address are 11011, the 1986 part moves on by 256 too little after a row of 40 bytes, and the 1987 by 256 too much after one of 32 | The same (sections 6 and 8), each on a real chip and absent from the other, and in both dies. `test_video` holds the first letters of 24 rows he read off each running gime-die's ROW32.BAS. XRoar has neither. BASIC's screens show neither: `WIDTH 40` has rows of 80 bytes, and rows of 32 meet it only from a start 24 bytes past a multiple of 32 | High; in the CoCo 1/2's modes, by the gates alone, Medium |
+| Graphics with CRES 3 are palette register 0 throughout | The same (section 6), and the 1986 die. XRoar draws 16 colours | High |
+| 16 colours in rows of 16 or 20 bytes: each byte's two pixels are 8 ticks wide, then 16 ticks of palette register 0, and no byte is lost | The same (section 8), which has the right half dark; that dark is register 0 is from the 1986 die, by way of VCC's commit 003d5af. XRoar stretches the pixels to 16 ticks, and in rows of 16 loses every other byte | High; register 0 Medium |

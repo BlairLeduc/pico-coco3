@@ -121,9 +121,15 @@ unsigned video_line_bytes(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb
 unsigned video_rowmask(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, uint8_t vsc);
 
 /* The address a row of the picture moves on by: 256 with HVEN, else the
- * row's bytes. */
+ * row's bytes, but 16 for a row of 20 (design.md §7). */
 unsigned video_stride(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v,
                       uint8_t hoff);
+
+/* The address of the row after the one at `b`, by that stride. Where bits
+ * 3-7 of `b` are 11011 the adder's carry into bit 8 is wrong: missed by
+ * the 1986 GIME in rows of 40 bytes, and made by the 1987, which mends
+ * that, in rows of 32 (design.md §7). */
+uint32_t video_next_row(uint32_t b, unsigned stride, bool y1987);
 
 /* Where a line's COCO3_VIDEO_WIDTH ticks begin, from its HS fall: they
  * are centred on its active area. */

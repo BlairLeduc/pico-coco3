@@ -11,6 +11,9 @@
  * and the CoCo 1/2's text, semigraphics and graphics by the VDG's bits,
  * CSS, the SAM's V and F. The scenes are still: a register written in
  * the middle of a line is not split here (XRoar's is; design.md §6 M4).
+ * What real chips do otherwise than XRoar (design.md §7) is test_video's:
+ * CRES 3, 16 colours in rows of 16 or 20 bytes, and the steps of rows of
+ * 20 bytes and, on the 1986, of 40, which are drawn here with HVEN.
  * Skips without XRoar's checkout. ORACLE_VERBOSE=1 prints each scene's
  * lines and how much of its picture changes, to show it is not empty.
  */
@@ -158,15 +161,20 @@ static int gime_modes(void) {
     for (unsigned hres = 0; hres < 8; hres++)
         for (unsigned cres = 0; cres < 4; cres++) {
             unsigned lpf = (hres + cres) % 4u == 2u ? 0u : (hres + cres) % 4u;
-            gime_mode("graphics", s++, (uint8_t)(0x80u | ((hres + cres) & 7u)),
-                      (uint8_t)((lpf << 5) | (hres << 2) | cres), 0, 0, 0xC0, 0x00);
+            unsigned sd = s++;
+            if (cres == 3u || (cres == 2u && hres < 2u)) continue;
+            bool step = hres == 1u || (hres == 3u && part == COCO3_GIME_1986);
+            gime_mode("graphics", sd, (uint8_t)(0x80u | ((hres + cres) & 7u)),
+                      (uint8_t)((lpf << 5) | (hres << 2) | cres), 0, step ? 0x80 : 0, 0xC0, 0x00);
         }
     /* Text: every HRES, with and without attributes, by LPR and VSC. */
     for (unsigned hres = 0; hres < 8; hres++)
         for (unsigned cres = 0; cres < 2; cres++)
             for (unsigned lpr = 0; lpr < 8; lpr += 3)
                 gime_mode("text", s++, (uint8_t)lpr, (uint8_t)((hres << 2) | cres),
-                          (uint8_t)((hres * 5u + lpr) & 15u), 0, 0xD8, 0x00);
+                          (uint8_t)((hres * 5u + lpr) & 15u),
+                          part == COCO3_GIME_1986 && !cres && (hres == 1u || hres == 3u) ? 0x80 : 0,
+                          0xD8, 0x00);
     /* Blinking: the timer's flip set, by one expiry at line rate, and
      * the timer stopped before the field is compared. */
     for (unsigned hres = 0; hres < 8; hres += 5) {

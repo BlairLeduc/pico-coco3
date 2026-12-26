@@ -121,6 +121,9 @@ static void gime_mode(unsigned s, uint8_t vmode, uint8_t vres, uint8_t flags) {
     w(0xFF90, 0x00);
     w(0xFF98, vmode | flags);
     w(0xFF99, vres);
+    /* A row of 20 bytes steps by 16 here, as the chip's does (design.md
+     * §7), and XRoar's by 20: HVEN steps both by 256. */
+    w(0xFF9F, (vmode & 0x80u) && (vres & 0x1Cu) == 0x04u ? 0x80 : 0x00);
     w(0xFF9A, shade());
     w(0xFF9D, 0xC0);
     w(0xFF9E, 0x00);
@@ -168,8 +171,11 @@ int main(void) {
     unsigned s = 1;
     for (unsigned f = 0; f < 4; f++) {
         for (unsigned hres = 0; hres < 8; hres++) {
-            for (unsigned cres = 0; cres < 3; cres++)
-                gime_mode(s++, 0x80, (uint8_t)(hres << 2 | cres), flags[f]);
+            for (unsigned cres = 0; cres < 3; cres++, s++)
+                /* 16 colours in 16 or 20 bytes differ from XRoar's too,
+                 * and are test_video's. */
+                if (cres < 2u || hres > 1u)
+                    gime_mode(s, 0x80, (uint8_t)(hres << 2 | cres), flags[f]);
             gime_mode(s++, 0x03, (uint8_t)(hres << 2 | (hres >> 1 & 1u)), flags[f]);
         }
         for (unsigned gm = 0; gm < 16; gm++)          /* GM2-GM0, then CSS */
