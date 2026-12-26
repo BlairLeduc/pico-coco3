@@ -4,16 +4,35 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## v1.9: the GIME's row faults
+
+On `main` at 23c19cb, 2026-12-25. **Done: released as v1.9, and the owner
+reports that it works on the PicoCalc.** It has the entry below, and
+nothing else since v1.8.
+
+- The owner ran Pac-Man on it, with the 1987 GIME. Its margin of speed is
+  thin (below), so it is the program to show a slower picture.
+- 51 of the 54 host tests pass on the Mac, the synthetic traces among them.
+  The three GIMESCOR tests skipped, without the disk. CI passes, where those
+  that need a ROM skip. The release firmware links, with the options of the
+  build the owner tried before the merge.
+- The release's file was built from the tag, so that it reports `v1.9`,
+  and the one downloaded from GitHub is the same byte for byte.
+
+Not checked on the device: the 1986 GIME's changes, which the release's
+notes say, and the load, which that build does not report. Pac-Man is not
+known to use any of the modes that changed.
+
 ## The GIME's row faults, CRES 3 and slow 16 colours
 
 On branch `gime-row-faults`, 2026-12-25. **Done: checked on the host, and
-by the owner on the PicoCalc with the 1987 GIME.** Asked for by the owner, after a commit to VCC's font
-led to its sources: Luc Dion's gime-measurements 1.6, taken from real
-chips, and gime-die, which reads the logic off photographs of the dies. In
-four things this core followed XRoar 1.13 and the chip does otherwise, and
-the chip is taken: the step of a row of 20 bytes, a carry wrong in rows of
-40 bytes on the 1986 and of 32 on the 1987, CRES 3, and 16 colours in rows
-of 16 or 20 bytes. `design.md` §7 has a row for each. No program is known
+by the owner on the PicoCalc with the 1987 GIME.** Asked for by the owner,
+after a commit to VCC's font led to its sources: Luc Dion's
+gime-measurements 1.6, taken from real chips, and gime-die, which reads the
+logic off photographs of the dies. In four things this core followed XRoar
+1.13 and the chip does otherwise, and the chip is taken: the step of a row
+of 20 bytes, a carry wrong in rows of 40 bytes on the 1986 and of 32 on the
+1987, CRES 3, and 16 colours in rows of 16 or 20 bytes. `design.md` §7 has a row for each. No program is known
 here that shows any of them.
 
 - The font needed no change. It is the 1987 die's ROM dot for dot, which
