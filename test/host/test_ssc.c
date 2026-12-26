@@ -329,7 +329,7 @@ static int test_skip(void) {
     const ssc_t *a = &g.m.port.ssc, *b = &e.m.port.ssc;
     /* Left behind at a field's end while it is quiet, and then to the same. */
     CHECK(coco3_ticks(&g.m) == coco3_ticks(&e.m), "the two machines' clocks parted");
-    cart_ssc_run(&g.m, coco3_ticks(&g.m));
+    cart_voices_run(&g.m, coco3_ticks(&g.m));
     /* Left behind only up to the timer's next interrupt, and not at all
      * once a byte is written. */
     unsigned quiet = 0, lagged = 0;
@@ -371,7 +371,7 @@ static int test_skip(void) {
     static const uint8_t tone[][2] = { { 0, 200 }, { 1, 1 }, { 7, 0x3E }, { 8, 15 } };
     twin(&w, &g);
     w.m.port.ssc.exact = true;
-    cart_ssc_run(&q.m, coco3_ticks(&q.m));
+    cart_voices_run(&q.m, coco3_ticks(&q.m));
     twin(&q, &w);
     q.m.port.ssc.exact = false;
     uint32_t heard[2] = { 0, 0 }, loud = 0;
@@ -379,7 +379,7 @@ static int test_skip(void) {
         coco3_t *m = pass ? &w.m : &q.m;
         for (int f = 0; f < 40; f++) coco3_run_field(m);
         ssc_t *s = &m->port.ssc;
-        cart_ssc_run(m, coco3_ticks(m));
+        cart_voices_run(m, coco3_ticks(m));
         uint64_t at = (coco3_ticks(m) - s->cycle0) / SSC_TICKS_PER_AY;
         for (unsigned i = 0; i < 4u; i++) {
             ay8912_bus(&s->ay, AY_BUS_LATCH, tone[i][0], at);

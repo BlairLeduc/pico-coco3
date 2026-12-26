@@ -134,6 +134,11 @@ typedef struct {
     /* Version 3's: each Orchestra-90's DACs, zero in any other slot
      * (CoCo §12.10). */
     uint8_t  orch_l[SNAP_SLOTS], orch_r[SNAP_SLOTS];
+
+    /* Version 5's: the Games Master Cartridge's bank and its chip, zero
+     * without one (cart.h, sn76489.h). */
+    uint8_t   gmc_bank;
+    sn76489_t psg;
 } st_t;
 
 typedef struct {
@@ -279,6 +284,14 @@ static void st_walk(walk_t *w, st_t *s) {
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         w_u8(w, &s->orch_l[i]); w_u8(w, &s->orch_r[i]);
     }
+
+    /* Version 5: what version 4 left reserved, zero there. */
+    sn76489_t *psg = &s->psg;
+    w_u8(w, &s->gmc_bank);
+    for (unsigned i = 0; i < 8u; i++) w_u16(w, &psg->reg[i]);
+    w_u8(w, &psg->sel); w_u8(w, &psg->out); w_bool(w, &psg->pre); w_u16(w, &psg->lfsr);
+    for (unsigned i = 0; i < 4u; i++) w_u16(w, &psg->left[i]);
+    w_u64(w, &psg->at); w_u32(w, &psg->frac); w_u64(w, &psg->ready);
 }
 
 unsigned snapshot_state_used(void) {
@@ -297,8 +310,9 @@ unsigned snapshot_state_used(void) {
  * pool holds. */
 static void cart_hash(const coco3_t *m, const cart_t *c, uint8_t out[SHA1_DIGEST_LEN]) {
     memset(out, 0, SHA1_DIGEST_LEN);
-    if (c->rom && c->rom_room && c->rom_at <= COCO3_CART_POOL - c->rom_room)
-        sha1(&m->cart[c->rom_at], c->rom_room, out);
+    if (c->rom && c->rom_room &&
+        (c->kind == CART_GMC || c->rom_at <= COCO3_CART_POOL - c->rom_room))
+        sha1(cart_rom_bytes(m, c), c->rom_room, out);
 }
 
 /* What a power-on chooses, the hashes and the field's shape. */
@@ -366,6 +380,10 @@ static void st_from(const coco3_t *m, st_t *s) {
         if (c->kind != CART_SMARTWATCH) continue;
         s->sw_offset[i] = (uint64_t)c->u.clock.offset;
         s->sw_sets[i] = c->u.clock.sets;
+    }
+    if (m->port.gmc_slot >= 0) {
+        s->gmc_bank = m->port.bank;
+        s->psg = m->port.psg;
     }
     if (m->port.rsdos_slot >= 0) {
         const rsdos_t *d = &m->port.dk;
@@ -435,6 +453,14 @@ static void st_to(const st_t *s, coco3_t *m) {
         c->u.clock.host = host;
         c->u.clock.offset = (int64_t)s->sw_offset[i];
         c->u.clock.sets = s->sw_sets[i];
+    }
+    if (p->gmc_slot >= 0) {
+        /* The averaging and the wiring are the machine's own. */
+        uint16_t avg = p->psg.avg;
+        p->bank = s->gmc_bank;
+        p->psg = s->psg;
+        p->psg.avg = avg;
+        p->psg.attached = true;
     }
     if (p->rsdos_slot >= 0) {
         rsdos_t *d = &m->port.dk;
@@ -574,6 +600,26 @@ static bool has_rsdos(const st_t *s) {
     return false;
 }
 
+/* The Games Master Cartridge's bank and chip as sn76489.c keeps them, its
+ * next step within one of the state's time, or all zero without one. */
+static bool gmc_plausible(const st_t *s, bool fitted) {
+    const sn76489_t *c = &s->psg;
+    if (!fitted) {
+        static const sn76489_t none;
+        return !s->gmc_bank && !memcmp(c->reg, none.reg, sizeof c->reg) && !c->sel && !c->out && !c->pre &&
+               !c->lfsr && !memcmp(c->left, none.left, sizeof c->left) && !c->at && !c->frac && !c->ready;
+    }
+    if (s->gmc_bank >= COCO3_BANKED_MAX / COCO3_BANK_ROM || c->sel > 7u || c->out > 15u) return false;
+    for (unsigned i = 0; i < 8u; i++)
+        if (c->reg[i] > ((i & 1u) ? 0x0Fu : 0x3FFu)) return false;
+    for (unsigned i = 0; i < 4u; i++)
+        if (!c->left[i] || c->left[i] > PSG_PERIOD_MAX) return false;
+    if (!c->lfsr || c->lfsr > 0x7FFFu || c->frac >= PSG_STEP_DEN) return false;
+    uint64_t now = s->tick0 + (s->cpu.cycles - s->cyc0) * s->tpc;
+    return near(c->at, now, 0, PSG_STEP_NUM / PSG_STEP_DEN + 1u) &&
+           (c->ready <= now || near(c->ready, now, 0, PSG_READY_TICKS));
+}
+
 /* The port as cart.c keeps it: each slot a kind it can hold, a ROM where
  * the kind takes one, a hash just where there is a ROM, one controller
  * at most, a SmartWatch's set only in a SmartWatch's slot and no further
@@ -582,29 +628,35 @@ static bool has_rsdos(const st_t *s) {
 static bool port_plausible(const st_t *s) {
     if (s->mpi_switch > 3u || s->cts > 3u || s->scs > 3u) return false;
     if (!s->mpi && (s->mpi_switch | s->cts | s->scs)) return false;
-    unsigned controllers = 0, sscs = 0, paks = 0, syms = 0;
+    unsigned controllers = 0, sscs = 0, paks = 0, syms = 0, gmcs = 0;
     const int64_t reach = SMARTWATCH_LAST - SMARTWATCH_FIRST;
     for (unsigned i = 0; i < SNAP_SLOTS; i++) {
         uint8_t k = s->slot_kind[i];
         bool rom = s->slot_rom[i];
         if (k >= CART_KINDS || k == CART_MPI || k == CART_SDC) return false;
         if (!s->mpi && i > 0 && k != CART_NONE) return false;
-        /* A ROM pak has its image; the controller, an Orchestra-90 and the
-         * RS-232 pak may have theirs or not (cart.h); the rest have none,
+        /* A ROM pak has its image; the controller, an Orchestra-90, the
+         * RS-232 pak and the Games Master Cartridge may have theirs or not (cart.h); the rest have none,
          * the SSC's ROMs being off CTS. */
-        bool may = k == CART_ROM || k == CART_RSDOS || k == CART_ORCH90 || k == CART_RS232;
+        bool may = k == CART_ROM || k == CART_RSDOS || k == CART_ORCH90 || k == CART_RS232 ||
+                   k == CART_GMC;
         if ((k == CART_ROM && !rom) || (rom && !may)) return false;
         if (rom == zero(s->slot_hash[i], SHA1_DIGEST_LEN)) return false;
         controllers += k == CART_RSDOS;
         sscs += k == CART_SSC;
         paks += k == CART_RS232;
         syms += k == CART_SYM12;
+        gmcs += k == CART_GMC;
         int64_t off = (int64_t)s->sw_offset[i];
         if (k != CART_SMARTWATCH && (off || s->sw_sets[i])) return false;
         if (off < -reach || off > reach) return false;
         if (k != CART_ORCH90 && (s->orch_l[i] | s->orch_r[i])) return false;
     }
-    if (controllers > 1u || sscs > 1u || paks > 1u || syms > 1u) return false;
+    if (controllers > 1u || sscs > 1u || paks > 1u || syms > 1u || gmcs > 1u) return false;
+    if (!gmc_plausible(s, gmcs != 0)) return false;
+    /* Version 4 knew the kinds before the Games Master Cartridge's, and
+     * version 3 those before the Symphony 12's. */
+    if (s_version < 5u && gmcs) return false;
     if (s_version < 4u && syms) return false;
     /* Version 2 knew the kinds before the Orchestra-90's (cart.h). */
     if (s_version < 3u) {
@@ -992,10 +1044,10 @@ snap_status_t snapshot_save(const coco3_t *m, const snap_media_t *media, snap_wr
      * hand: neither is state (rsdos.h). */
     if (coco3_disk_busy(m)) return SNAP_BUSY;
 
-    /* The Speech/Sound Cartridge and the Symphony 12 may have been left
-     * behind (ssc.h, sym12.h), which changes nothing but where their
-     * clocks stand. */
-    cart_ssc_run((coco3_t *)m, coco3_ticks(m));
+    /* A cartridge with a voice and the Symphony 12 may have been left
+     * behind (ssc.h, sn76489.h, sym12.h), which changes nothing but where
+     * their clocks stand. */
+    cart_voices_run((coco3_t *)m, coco3_ticks(m));
     if (m->port.sym12_slot >= 0) sym12_settle(&((coco3_t *)m)->port.sym12, coco3_ticks(m));
     st_from(m, &s_state);
     memset(s_st, 0, sizeof s_st);
@@ -1145,6 +1197,11 @@ static snap_status_t compatible(const coco3_t *m) {
         memcmp(s->slot_rom, s_mine.slot_rom, sizeof s->slot_rom) != 0 ||
         memcmp(s->slot_hash, s_mine.slot_hash, sizeof s->slot_hash) != 0)
         return SNAP_OTHER_MACHINE;
+    /* The bank within the ROM, which is the machine's too. */
+    for (unsigned i = 0; i < SNAP_SLOTS; i++)
+        if (s->slot_kind[i] == CART_GMC && s->gmc_bank &&
+            s->gmc_bank >= m->port.slot[i].rom_room / COCO3_BANK_ROM)
+            return SNAP_NOT_SNAPSHOT;
     /* The Speech/Sound Cartridge, live in both or in neither, and the
      * pak's 6551, fitted in both or neither (its kind says so already);
      * then their clocks near the state's time. */

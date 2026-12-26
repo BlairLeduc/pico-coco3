@@ -353,7 +353,7 @@ static int test_control(void) {
     return 0;
 }
 
-/* Where version 4's media begin: after the state and the SSC's, the
+/* Where version 5's media begin, as version 4's: after the state and the SSC's, the
  * pak's and the Symphony 12's sections (snapshot.h). */
 #define MEDIA_AT (SNAP_HEADER_LEN + SNAP_STATE_LEN + SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_SYM12_LEN)
 
@@ -798,7 +798,7 @@ static void set_version(mem_t *m, unsigned v) {
 }
 
 /* A version 2 file, as M13 wrote it: without the Speech/Sound Cartridge's,
- * the RS-232 pak's and the Symphony 12's sections, made from a version 4 file
+ * the RS-232 pak's and the Symphony 12's sections, made from a version 5 file
  * (snapshot.h). Its Orchestra-90 bytes in the state were reserved. */
 static size_t to_version2(mem_t *m) {
     const size_t at = SNAP_HEADER_LEN + SNAP_STATE_LEN, cut = SNAP_SSC_LEN + SNAP_RS232_LEN + SNAP_SYM12_LEN;

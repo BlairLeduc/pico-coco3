@@ -33,7 +33,19 @@ cart_kind_t carts_kind(const char *name) {
     if (strcasecmp(name, CARTS_SDC) == 0) return CART_SDC;
     if (strcasecmp(name, CARTS_SYM12) == 0) return CART_SYM12;
     if (strcasecmp(name, CARTS_MPI) == 0) return CART_MPI;
+    if (strncasecmp(name, CARTS_GMC, sizeof CARTS_GMC - 1u) == 0) return CART_GMC;
     return CART_ROM;
+}
+
+const char *carts_image(const char *name) {
+    return carts_kind(name) == CART_GMC ? name + sizeof CARTS_GMC - 1u : name;
+}
+
+/* Whether a slot's ROM is in g_cart_banks: by its name, or by its length
+ * once it is read. */
+static bool banked(const slot_media_t *sm) {
+    cart_kind_t k = carts_kind(sm->name);
+    return sm->len && (k == CART_GMC || (k == CART_ROM && cart_banked_len(sm->len)));
 }
 
 static void name_slot(slot_media_t *sm, const char *name) {
@@ -57,16 +69,23 @@ void carts_from_settings(port_media_t *pm, const settings_t *st) {
 }
 
 /* An image from /coco/carts/ (a bare name) or a path into dst, at most
- * max bytes and the window's: NULL, or why not. */
-static const char *read_image(const char *name, uint8_t *dst, uint32_t max, uint32_t *len) {
+ * max bytes and the window's; or, for a Games Master Cartridge (gmc), or
+ * where it is larger than the window, into g_cart_banks, unless one is
+ * there already (taken): NULL, or why not. */
+static const char *read_image(const char *name, uint8_t *dst, uint32_t max, bool gmc, bool taken,
+                              uint32_t *len) {
     if (name[0] == '/') snprintf(s_path, sizeof s_path, "%s", name);
     else snprintf(s_path, sizeof s_path, "%s/%s", CARTS_DIR, name);
     if (f_open(&s_f, s_path, FA_READ) != FR_OK) return "NOT ON THE CARD";
     FSIZE_t size = f_size(&s_f);
     const char *why = NULL;
     if (size == 0) why = "EMPTY";
-    else if (size > COCO3_CART_SIZE) why = "OVER 32K";
-    else if (cart_room((size_t)size) > max) why = CARTS_NO_ROOM;
+    else if (size > COCO3_BANKED_MAX) why = "OVER 256K";
+    else if (gmc || cart_banked_len((size_t)size)) {
+        if (taken) why = "ONE GAMES MASTER";   /* cart.h */
+        else if (!g_cart_banks) why = "NO PSRAM";
+        dst = g_cart_banks;
+    } else if (cart_room((size_t)size) > max) why = CARTS_NO_ROOM;
     UINT got = 0;
     if (!why && (f_read(&s_f, dst, (UINT)size, &got) != FR_OK || got != size)) why = "NOT READABLE";
     f_close(&s_f);
@@ -102,13 +121,13 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
     uint32_t at = 0;
     pm->sdc_bank1 = false;
     bool sdc = false;
-    bool rsdos = false, ssc = false, rs232 = false, sym12 = false;
+    bool rsdos = false, ssc = false, rs232 = false, sym12 = false, gmc = false;
     for (unsigned s = 0; s < COCO3_MPI_SLOTS; s++) {
         slot_media_t *sm = &pm->slot[s];
         sm->at = sm->len = 0;
         cart_kind_t k = carts_kind(sm->name);
         if (k != CART_ROM && k != CART_RSDOS && k != CART_SSC && k != CART_ORCH90 && k != CART_RS232 &&
-            k != CART_SDC && k != CART_SYM12)
+            k != CART_SDC && k != CART_SYM12 && k != CART_GMC)
             continue;
         const char *err;
         uint32_t len = 0, max = COCO3_CART_POOL - at;
@@ -152,7 +171,7 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
             len = cart_images[CART_IMG_RS232].size;
             rs232 = err == NULL;
         } else {
-            err = read_image(sm->name, g_cart_pool + at, max, &len);
+            err = read_image(carts_image(sm->name), g_cart_pool + at, max, k == CART_GMC, gmc, &len);
         }
         if (err) len = 0;
         uint32_t room = err ? 0 : k == CART_SSC ? CARTS_SSC_BYTES : cart_room(len);
@@ -168,9 +187,16 @@ const char *carts_load(port_media_t *pm, const roms_report_t *r) {
             name_slot(sm, "");
             continue;
         }
-        if (k != CART_SSC) cart_pool_finish(g_cart_pool + at, len);
         sm->at = at;
         sm->len = len;
+        if (banked(sm)) {
+            /* None of the pool's. */
+            gmc = true;
+            sm->at = 0;
+            cart_banked_finish(g_cart_banks, len);
+            continue;
+        }
+        if (k != CART_SSC) cart_pool_finish(g_cart_pool + at, len);
         at += room;
     }
     /* The CoCo SDC's bank 1, last, so that it takes no cartridge's room;
@@ -200,7 +226,7 @@ bool carts_list(dirlist_t *l) {
     FRESULT fr;
     while ((fr = f_readdir(&dir, &fi)) == FR_OK && fi.fname[0]) {
         if (fi.fname[0] == '.' || (fi.fattrib & (AM_HID | AM_SYS | AM_DIR))) continue;
-        if (fi.fsize == 0 || fi.fsize > COCO3_CART_SIZE) continue;
+        if (fi.fsize == 0 || fi.fsize > COCO3_BANKED_MAX) continue;
         (void)dirlist_add(l, fi.fname, 0u, (uint32_t)fi.fsize);
     }
     f_closedir(&dir);
@@ -234,8 +260,9 @@ bool carts_drop_rsdos(port_media_t *pm) {
 static cart_kind_t loaded(const slot_media_t *sm) {
     cart_kind_t k = carts_kind(sm->name);
     bool needs = k == CART_ROM || k == CART_RSDOS || k == CART_SSC || k == CART_ORCH90 ||
-                 k == CART_SDC;
-    return needs && !sm->len ? CART_NONE : k;
+                 k == CART_SDC || k == CART_GMC;
+    if (needs && !sm->len) return CART_NONE;
+    return banked(sm) ? CART_GMC : k;
 }
 
 void carts_config(const port_media_t *pm, coco3_config_t *cfg) {
@@ -256,6 +283,8 @@ bool carts_place(const port_media_t *pm, coco3_t *m) {
         if (!sm->len) continue;
         if (carts_kind(sm->name) == CART_SSC)
             ok &= coco3_ssc_roms_placed(m, sm->at, sm->at + TMS7000_ROM_SIZE);
+        else if (banked(sm))
+            ok &= coco3_banked_placed(m, s, sm->len);
         else
             ok &= coco3_slot_rom_placed(m, s, sm->at, sm->len);
     }
@@ -279,7 +308,7 @@ const char *carts_label(const char *name) {
     case CART_SDC:        return "CoCo SDC";
     case CART_SYM12:      return "Symphony 12";
     case CART_MPI:        return "Multi-Pak";
-    default:              return base_of(name);
+    default:              return base_of(carts_image(name));
     }
 }
 

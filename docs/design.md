@@ -870,6 +870,34 @@ once (`dskio_sdc_need`).
 The disks of an RS-DOS controller, which the menu and the boot put in, are
 read whole as before.
 
+**M22, the Games Master Cartridge** (2026-12-25; record in
+`docs/milestones.md`). John Linville's: a banked ROM and an SN76489AN,
+asked for by the owner. XRoar 1.13's `gmc.c` and `sn76489.c` are followed
+where MAME's differ (§7).
+
+- **The port has one at most**, a kind of its own (`CART_GMC`, `cart.h`).
+  An even address in its SCS chooses the 16 KB bank and an odd one writes
+  the chip; RESET chooses bank 0 and does not reach the chip. It starts as
+  a ROM pak does.
+- **Its ROM is not in the pool.** Up to 256 KB does not fit the SRAM, so
+  the caller gives the memory (`cfg.banks`): on the board the last 256 KB
+  of the PSRAM, read through the XIP cache as the guest's RAM is. A write
+  to the bank remaps only the slots the cartridge is in.
+- **The chip runs from event to event** (`sn76489.c`), brought up to a
+  tick when it is written and before anything else moves the sound bus, as
+  the AY-3-8912 is (M14). A tone too fast for the samples is its mean, so
+  its attenuator can still be used as a DAC.
+- **An image is known by its size or its name.** Over 32 KB it can be
+  nothing else; at or under, the settings write `gmc:` before the file's
+  name, which the menu's Games Master kind does.
+- **Two voices in a Multi-Pak**, with a Speech/Sound Cartridge as well:
+  the CTS slot's is heard if it is the Games Master Cartridge, else the
+  Speech/Sound Cartridge. A simplification; XRoar gives the first slot
+  that has sound.
+- **Snapshots are version 5**: the bank and the chip in what version 4
+  kept reserved. Versions 1 to 4 still load. The ROM is known by its
+  SHA-1, as the others are.
+
 **A bank register's write remaps its own 8 KB** (2026-12-24; record in
 `docs/milestones.md`). Until then any write that moved the map rebuilt all
 255 pages of it, from flash. Pac-Man (Nickolas Marentes, 1997) plays its
@@ -1061,3 +1089,8 @@ the host harness) before it becomes a constant:
 | HBORD is asserted outside the active area, so enabling it there latches it at once | GIMESCOR enables it across the line on both parts. XRoar 1.13 has an edge (`xroar_clock`) | High |
 | A zero written to the running timer interrupts: at line rate as HS next falls, on the 1987 part at once if HS is low already, and with TINS at once | GIMESCOR, 38 points on the 1987 and 43 on the 1986. XRoar 1.13 stops the timer and interrupts nothing (`xroar_clock`). Whether the blink flips with it was not measured: it does not here, as in XRoar | High; the blink Low |
 | The 1986 part's FS and VBORD come 4 ticks before XRoar's vertical-border point | GIMESCOR: any of 3 to 10 ticks fits the 1986's results, and none loses points; 4 is a choice within that. The picture's use of the point is not moved | High that it is sooner, Low for the 4 |
+| The Games Master Cartridge decodes its SCS by A0 alone: even addresses the bank, odd the SN76489 | XRoar 1.13's `gmc.c`, followed (M22). MAME's `coco_gmc.cpp` has $FF40 and $FF41 only. The two differ only at $FF42-$FF5F, which no software here was seen to write. Not checked on a real one | Medium |
+| Its ROM is in 16 KB banks, the number masked to the ROM's size, bank 0 after RESET | XRoar 1.13 and MAME agree; followed (M22), and held to XRoar by a trace of `tools/make-test-gmc.py`'s pak, 2026-12-25. The owner played a couple of games on the PicoCalc, the same day | High |
+| Its SN76489AN has a 15-bit noise register, tapped at bits 0 and 1 | XRoar 1.13's `sn76489.c`, followed (M22), `test_sn76489_oracle`. MAME has 17 bits and other taps for the SN76489A. White noise from the two would be hard to tell apart by ear; the periodic noise's pitch would differ | Medium |
+| The chip takes no byte for 32 of its clocks after the last, 8 us, and one sent sooner is lost | The datasheet's READY, and XRoar 1.13, followed (M22). MAME takes them all. The cartridge does not wire READY to the CPU, so a program must wait. `LDA #` and `STA $FF41` straight after another store is 7 cycles, 7.8 us at 0.89 MHz, and is lost by 0.2 us: a real one may be more forgiving. The couple of games the owner played had their music; one with notes missing is the sign to look here | Medium |
+| It powers on with tone 1 at period 1, the others at 1,024 and every attenuation at 4, so it sounds until a program quiets it, and RESET does not reach it | XRoar 1.13, followed (M22); the SN76489AN has no reset pin. The state a real one powers on in is not known | Low |

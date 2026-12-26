@@ -14,10 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # XRoar's checkout at the pinned release, for the CPU and picture
-      # oracles; without it test_mc6809_oracle, test_hd6309_oracle,
-      # test_video_oracle and test_composite_oracle skip, and a skip is not a pass (CoCo §15.1,
-      # §15.2). The test step below fails on that skip.
+      # XRoar's checkout at the pinned release, for the CPU, picture and
+      # SN76489 oracles; without it test_mc6809_oracle, test_hd6309_oracle,
+      # test_video_oracle, test_composite_oracle and test_sn76489_oracle
+      # skip, and a skip is not a pass (CoCo §15.1, §15.2). The test step below fails on that skip.
       - name: Fetch XRoar for the oracles
         run: tools/trace/build-xroar.sh --checkout-only
 
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -o pipefail
           ctest --test-dir build/host --output-on-failure --no-tests=error -j 4 | tee ctest.log
-          if grep -qE 'test_(mc6809|hd6309|video|composite)_oracle .*Skipped' ctest.log; then
+          if grep -qE 'test_(mc6809|hd6309|video|composite|sn76489)_oracle .*Skipped' ctest.log; then
             echo "an oracle skipped: XRoar's checkout was not found" >&2
             exit 1
           fi

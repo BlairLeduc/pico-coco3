@@ -4,6 +4,74 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M22: the Games Master Cartridge
+
+On branch `t3/add-gmc-support`, 2026-12-25. **Done: checked on the
+host, and by the owner on the PicoCalc, but not timed there.** The test
+pak shows its eight banks right and its scale and noise are heard, and
+the owner played a couple of games and heard their music; which ones was
+not recorded. Asked for by the owner. `design.md` §6 has its shape and §7
+what is not certain. It is M22, as M20 is planned as the SDC-2 and M21 is
+the Symphony 12's, on which it was then reworked.
+
+- `src/core/sn76489.c` is new; `cart.c`, `coco3.c` and `snapshot.c` have
+  the cartridge, and `carts.c` and the Machine page read it in and choose
+  it.
+- `test_sn76489_oracle` holds the chip to XRoar 1.13's: 200 programs of
+  400 random bytes, 4,751,293 levels compared, the 10,121 bytes sent too
+  soon ignored by both. Its control, every byte taken, differs. The two
+  have amplitudes rounded differently, so up to 8.5 parts of 65,536 are
+  allowed; the smallest wrong output would be 652.
+- `test_gmc` holds the banks, the sound through the multiplexer with two
+  controls, the Multi-Pak, the snapshot and the ROMs off the card.
+- `tools/make-test-gmc.py` writes a pak of this project's own: it shows
+  each bank's digit, then plays a scale with a note from each. From its
+  first instruction it agrees with XRoar (`trace-coco3.sh -gmc FILE -from
+  0e00`): 1,293,335 instructions alone, as many in a Multi-Pak with the
+  disk controller, and 1,293,336 on the HD6309 and the 1986 GIME. A byte
+  changed in bank 3 of ours alone was found.
+- **The pak's first version played no notes**, which the owner found on the
+  PicoCalc: the message and the noise, and no scale. It sent each note's
+  attenuator 7 cycles after its period, 112 ticks where the chip wants
+  115, so the byte was lost and the tone stayed off. XRoar loses it too,
+  so the traces agreed: they compare instructions, and cannot hear. The
+  pak now waits, and `test_gmc_pak` measures its eight notes and the
+  noise; it fails on the first version. The emulator did not change.
+- `-from` is there because the two take the interrupts pending at a pak's
+  autostart in another order. A plain ROM pak does the same on `main`.
+- Twenty-eight bugs were planted one at a time. All were caught but one,
+  which changes nothing: placing the ROM sets the kind it left out. Two
+  were missed at first, the chip at another odd address and the
+  multiplexer's unused input, and are tested now.
+- `test_snapshot` found the new pointer in the configuration left unset by
+  `coco3_config_default`, before it could reach a board.
+- **Reworked onto M21**, which had taken snapshot version 4 and the next
+  kind's number. This is version 5, and versions 1 to 4 still load. A file
+  saved by the build the owner first tried, a version 4 of this branch's
+  own, does not.
+- With a Symphony 12 beside it the two must reach the PCM in time order.
+  `test_gmc` holds 40 fields of both, with the CPU's speed changing, to the
+  sum of each alone: 5 of 32,768 apart, by rounding. The same with a
+  Speech/Sound Cartridge heard and this one sounding unheard: 1. Five
+  faults of order were planted, and each is out by 2,700 or more. One was on
+  `main` already: a change of the CPU's speed ran the Symphony 12 ahead
+  of a Speech/Sound Cartridge, whose sound since its last catch-up was
+  then lost. It is mended here.
+- On `main` at bcb61e6, 52 of the 54 host tests pass on the Mac, GIMESCOR's
+  three and `test_os9` among them. The two synthetic traces skipped, for want
+  of a headless XRoar in this checkout; all four of theirs, and the test
+  pak's three, were run by hand with another checkout's, and agree.
+- The firmware links in all three builds. UART0 has 5,440 bytes of SRAM to
+  spare; before M21 freed some it had 24.
+
+The owner's first check was of a build on v1.7. The reworked one, the
+release build at ed1c1ee, was given to them with three things to try: a game
+with its music, a Symphony 12 song, and a snapshot saved and loaded with the
+cartridge in. They report that it all works on the PicoCalc.
+
+Not measured: what it costs core 0. Not recorded as tried on the device: the
+cartridge in a Multi-Pak.
+
 ## M21: the Symphony 12
 
 On branch `t3/symphony-12-cartridge-support`, 2026-12-25. **Done:

@@ -207,6 +207,12 @@
  * doubled the pool (design.md §6 M13). */
 #define COCO3_CART_SIZE      0x8000u
 #define COCO3_CART_POOL      0x8000u
+/* The Games Master Cartridge's ROM (cart.h, design.md §6 M22): banks of
+ * 16 KB, up to 16 of them, as XRoar's; RoboCop, the largest known, has 8.
+ * Not in the pool, for which SRAM has no room, but in the caller's memory
+ * (coco3_config_t), the PSRAM on the board. */
+#define COCO3_BANK_ROM       0x4000u
+#define COCO3_BANKED_MAX     0x40000u
 /* The Deluxe RS-232 Program Pak's two rings, to the line and from it
  * (acia6551.h): a power of two, and more than a field's characters at
  * the 6551's 19,200 baud, 32, which the port moves a field at a time

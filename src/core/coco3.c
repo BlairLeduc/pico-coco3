@@ -22,6 +22,7 @@ void coco3_config_default(coco3_config_t *cfg) {
     cfg->cart = CART_NONE;
     for (unsigned i = 0; i < COCO3_MPI_SLOTS; i++) cfg->slot[i] = CART_NONE;
     cfg->mpi_switch = COCO3_MPI_SLOTS - 1u;   /* slot 4, as Tandy's own */
+    cfg->banks = NULL;
 }
 
 /* ---- the RAM and the memory extension (design.md §6 M11) -------------- */
@@ -150,6 +151,8 @@ uint64_t COCO3_HOT1(coco3_ticks)(const coco3_t *m) {
     return m->tick0 + (m->cpu.cycles - m->cyc0) * m->tpc;
 }
 
+static inline bool cart_heard(const coco3_t *m);
+
 /* The ticks a cycle takes: 16, or 8 with R1 set. The GIME's rate does
  * not depend on the address, unlike the SAM's (XRoar's
  * tcc1014_mem_cycle). */
@@ -170,9 +173,12 @@ static void retime(coco3_t *m) {
      * XRoar has no such wait). */
     if (m->tpc > was && !m->xroar_clock)
         m->tick0 += (m->line0 - COCO3_RESET_PHASE - m->tick0) & 15u;
-    /* The Symphony 12's PSGs run on E (sym12.h). */
-    if (m->port.sym12_slot >= 0)
+    /* The Symphony 12's PSGs run on E (sym12.h), and are brought up to the
+     * change: a voice the bus hears beside them first, for the pcm's order. */
+    if (m->port.sym12_slot >= 0) {
+        if (cart_heard(m)) cart_voices_before(m, at);
         sym12_retime(&m->port.sym12, at, m->tick0, m->tpc, m->pcm.num, m->pcm.den);
+    }
     /* The slice was sized in cycles at the old rate: end it after this
      * instruction, so the run recomputes it in ticks (coco3_run). */
     mc6809_stop(&m->cpu);
@@ -1035,7 +1041,8 @@ static const uint16_t sbs_offset[2] = { 0u, 390u };
 /* The level the bus takes from the pins now, to COCO3_SOUND_LEVEL_MAX;
  * with nothing driving it, it holds what it had. Each source's input in
  * 126ths: the DAC's six bits doubled, the idle tape at its middle, the
- * Speech/Sound Cartridge's level where one is fitted, else nothing. */
+ * Speech/Sound or Games Master Cartridge's level where one is fitted, else
+ * nothing. */
 static uint32_t COCO3_HOT1(sound_level_now)(const coco3_t *m) {
     const mc6821_port_t *pb = &m->pia1.b;
     bool sbs = (pb->ddr & 0x02u) != 0;
@@ -1046,10 +1053,9 @@ static uint32_t COCO3_HOT1(sound_level_now)(const coco3_t *m) {
         unsigned in = 0;
         if (src == SOURCE_DAC) in = ((unsigned)mc6821_out(&m->pia1.a) >> 2) * 2u;
         else if (src == SOURCE_TAPE) in = 63u;
-        else if (src == SOURCE_CART && cart_ssc_live(&m->port)) {
-            /* The Speech/Sound Cartridge's level, finer than the 126ths
-             * (ssc.h). */
-            return (uint32_t)((uint64_t)sound_gain[src][s] * 126u * m->port.ssc.level / SSC_LEVEL_MAX) +
+        else if (src == SOURCE_CART && cart_voiced(&m->port)) {
+            /* The cartridge's level, finer than the 126ths (cart_voice). */
+            return (uint32_t)((uint64_t)sound_gain[src][s] * 126u * cart_voice(&m->port) / SSC_LEVEL_MAX) +
                    (uint32_t)sound_offset[src][s] * 126u;
         }
         return (uint32_t)sound_gain[src][s] * in + (uint32_t)sound_offset[src][s] * 126u;
@@ -1126,22 +1132,32 @@ static void COCO3_HOT1(update_sound)(coco3_t *m) {
 }
 
 /* Whether the bus hears the cartridge now: the multiplexer enabled and
- * set to it. Only then must the Speech/Sound Cartridge be brought up to
+ * set to it. Only then must a cartridge with a voice be brought up to
  * a tick before something else moves the bus; otherwise its levels move
  * nothing, and it runs on in long stretches, cheaply (ssc.c). */
 static inline bool cart_heard(const coco3_t *m) {
-    return cart_ssc_live(&m->port) && cb2_level(&m->pia1.b) && cb2_level(&m->pia0.b) &&
+    return cart_voiced(&m->port) && cb2_level(&m->pia1.b) && cb2_level(&m->pia0.b) &&
            !ca2_level(&m->pia0.a);
+}
+
+/* The level of a cartridge the multiplexer can choose moved at tick `at`.
+ * One that is not heard moves nothing, and leaves the Symphony 12 where it
+ * is: of two such, one is run to a tick before the other, whose levels
+ * must still find the pcm behind them. */
+static void voice_moved(coco3_t *m, uint64_t at) {
+    uint32_t level = sound_level_now(m);
+    if (level == m->sound_level) return;
+    cart_sym12_run(&m->port, at);
+    sound_stamp(m, (uint32_t)at, level);
 }
 
 /* The Speech/Sound Cartridge's level moved at tick `at` (ssc.h): the bus
  * from there, if the multiplexer has it. The cartridge is brought up to
- * a tick before anything else moves the bus (cart_ssc_run), so `at` is
+ * a tick before anything else moves the bus (cart_voices_run), so `at` is
  * never behind the pcm. */
 void ssc_level_changed(ssc_t *s, uint64_t at) {
     coco3_t *m = (coco3_t *)((char *)s - offsetof(cart_port_t, ssc) - offsetof(coco3_t, port));
-    cart_sym12_run(&m->port, at);
-    sound_stamp(m, (uint32_t)at, sound_level_now(m));
+    voice_moved(m, at);
 }
 
 /* The Symphony 12's levels moved at tick `at` (sym12.h), the bus as it
@@ -1151,6 +1167,12 @@ void COCO3_HOT1(sym12_level_changed)(sym12_t *s, uint64_t at) {
     sound_stamp(m, (uint32_t)at, m->sound_level);
 }
 
+/* The same for the Games Master Cartridge's chip (sn76489.h). */
+void sn76489_level_changed(sn76489_t *s, uint64_t at) {
+    coco3_t *m = (coco3_t *)((char *)s - offsetof(cart_port_t, psg) - offsetof(coco3_t, port));
+    voice_moved(m, at);
+}
+
 void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
     uint32_t now = (uint32_t)coco3_ticks(m);
     cart_sym12_run(&m->port, coco3_ticks(m));
@@ -1158,9 +1180,8 @@ void coco3_audio_set_rate(coco3_t *m, uint32_t rate_num, uint32_t rate_den) {
     /* What is waiting and the DC blocker stay as they are, so the change
      * makes no step. */
     pcm_set_rate(&m->pcm, now, COCO3_SOUND_LEVEL_MAX, COCO3_TICK_HZ, rate_num, rate_den);
-    cart_ssc_run(m, coco3_ticks(m));
-    if (cart_ssc_live(&m->port))
-        ay8912_set_average(&m->port.ssc.ay, m->pcm.num, m->pcm.den * SSC_TICKS_PER_AY);
+    cart_voices_run(m, coco3_ticks(m));
+    cart_voices_rate(m);
     if (m->port.sym12_slot >= 0)
         sym12_retime(&m->port.sym12, coco3_ticks(m), coco3_ticks(m), m->tpc, m->pcm.num, m->pcm.den);
 }
@@ -1216,10 +1237,10 @@ static uint8_t pia_read(coco3_t *m, unsigned base, unsigned reg) {
 }
 
 /* Before an access to the Symphony 12, which brings its levels up to it:
- * the Speech/Sound Cartridge's first, if the bus hears one beside it, so
- * that the pcm has both in order. */
-static inline void sym12_after_ssc(coco3_t *m, uint16_t a) {
-    if (cart_sym12_at(&m->port, a) && cart_heard(m)) cart_ssc_before(m, access_tick(m));
+ * the voice's the bus hears beside it first, if any, so that the pcm has
+ * both in order. */
+static inline void sym12_after_voices(coco3_t *m, uint16_t a) {
+    if (cart_sym12_at(&m->port, a) && cart_heard(m)) cart_voices_before(m, access_tick(m));
 }
 
 static uint8_t io_read(coco3_t *m, uint16_t a) {
@@ -1235,7 +1256,7 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
             if (reg == 2u) m->pia0.b.in = pia0b_pins(m);
             v = pia_read(m, 0u, reg);
         } else {
-            if (reg == 2u && cart_heard(m)) cart_ssc_before(m, access_tick(m));   /* PB1 */
+            if (reg == 2u && cart_heard(m)) cart_voices_before(m, access_tick(m));   /* PB1 */
             if (reg == 2u) m->pia1.b.in = pia1b_pins(m);
             m->pia1.a.in = 0xFEu;   /* PA0, the cassette's comparator: no tape */
             v = pia_read(m, 2u, reg);
@@ -1257,7 +1278,7 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
     /* SCS, and the rest of the page to $FF8F, the cartridges' (cart.h):
      * the bus unless one answers. */
     if (off >= 0x40u && off < 0x90u) {
-        sym12_after_ssc(m, a);
+        sym12_after_voices(m, a);
         return cart_io_read(m, a, cart_scs(m->gime.reg[0], a), open_bus(m), access_tick(m));
     }
     return open_bus(m);   /* the unused */
@@ -1268,15 +1289,15 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
     unsigned reg = a & 3u;
     if (off < 0x40u && !(off & 0x10u)) {
         before_io(m);
-        /* The Speech/Sound Cartridge brought up to the write where it
+        /* A cartridge with a voice brought up to the write where it
          * can move the bus: PIA0's CA2 and CB2 choose the multiplexer's
          * source and PIA1's CB2 enables it, so a control register's
          * write, or anything of PIA1's while the bus hears it. A data
          * write to PIA0, the keyboard's strobe, cannot, and the
          * Orchestra-90's menu, which leaves the multiplexer on the
          * cartridge, strobes on every pass (CoCo §12.9). */
-        if (cart_ssc_live(&m->port) && ((reg & 1u) || ((off & 0x20u) && cart_heard(m))))
-            cart_ssc_before(m, access_tick(m));
+        if (cart_voiced(&m->port) && ((reg & 1u) || ((off & 0x20u) && cart_heard(m))))
+            cart_voices_before(m, access_tick(m));
         unsigned pins0 = 0;
         bool data0 = !(off & 0x21u);
         if (data0) pins0 = (unsigned)mc6821_out(&m->pia0.a) << 8 | mc6821_out(&m->pia0.b);
@@ -1338,7 +1359,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         return;
     }
     if (off >= 0x40u && off < 0x90u) {
-        sym12_after_ssc(m, a);
+        sym12_after_voices(m, a);
         if (cart_io_write(m, a, cart_scs(m->gime.reg[0], a), v, access_tick(m))) update_sound(m);
     }
 }
@@ -1399,6 +1420,7 @@ void coco3_set_port(coco3_t *m, const coco3_config_t *cfg) {
     m->cfg.cart = cfg->cart;
     memcpy(m->cfg.slot, cfg->slot, sizeof m->cfg.slot);
     m->cfg.mpi_switch = cfg->mpi_switch;
+    m->cfg.banks = cfg->banks;
     cart_init(m);
     map(m);
 }
@@ -1415,6 +1437,12 @@ bool coco3_load_slot_rom(coco3_t *m, unsigned s, const uint8_t *data, size_t len
 
 bool coco3_slot_rom_placed(coco3_t *m, unsigned s, uint32_t at, size_t len) {
     if (!cart_rom_placed(m, s, at, len)) return false;
+    map(m);
+    return true;
+}
+
+bool coco3_banked_placed(coco3_t *m, unsigned s, size_t len) {
+    if (!cart_banked_placed(m, s, len)) return false;
     map(m);
     return true;
 }
@@ -1466,6 +1494,14 @@ void coco3_cart_selected(coco3_t *m) {
         update_irq(m);
     }
     coco3_cart_line(m, coco3_ticks(m));
+}
+
+/* A game may change banks many times a field: only the slots of the map
+ * the cartridge is in. */
+void coco3_cart_banked(coco3_t *m) {
+    unsigned bank;
+    for (unsigned s = 0; s < 8u; s++)
+        if (gime_select(&m->gime, (uint16_t)(s << 13), &bank) == GIME_SEL_CART) map_slot(m, s);
 }
 
 /* A 6551's /IRQ on the CART line (cart.h): CB1 follows it, so its
@@ -1557,6 +1593,7 @@ void coco3_power_on(coco3_t *m) {
         c->x = c->y = c->u = c->s = c->w = c->v = 0xFFFFu;
     }
     m->tick0 = m->cyc0 = 0;
+    cart_power_on(m);
     m->field_start = 0;
     m->fields = 0;
     m->field_lines = 0;
@@ -1646,10 +1683,11 @@ uint32_t COCO3_HOT2(coco3_run_field)(coco3_t *m) {
         uint64_t e = v_tick(m);
         (void)coco3_run(m, e > now ? (uint32_t)(e - now) : 1u);
     }
-    /* The Speech/Sound Cartridge up to here, once a field unless the bus
-     * hears it sooner (ssc.h), or left behind while it is quiet; then the field's samples, for the port to
-     * drain (design.md §6 M8). */
-    if (cart_ssc_live(&m->port)) cart_ssc_before(m, coco3_ticks(m));
+    /* The cartridges' voices up to here, once a field unless the bus hears
+     * them sooner, the Speech/Sound Cartridge left behind while it is quiet
+     * (ssc.h); then the field's samples, for the port to drain (design.md
+     * §6 M8). */
+    if (cart_voiced(&m->port)) cart_voices_before(m, coco3_ticks(m));
     cart_sym12_run(&m->port, coco3_ticks(m));
     if (m->port.sdc_slot >= 0) sdc_poll(m);
     pcm_advance(&m->pcm, (uint32_t)coco3_ticks(m));

@@ -62,6 +62,10 @@
  * those, its PIA and four PSGs and their clock, zero without. A version 3
  * file has no such section, and names none.
  *
+ * Version 5 (design.md §6 M22) adds the Games Master Cartridge: its bank
+ * and its SN76489 go in the state section's reserved bytes. A version 4
+ * file reads them as zero, and one whose slots name the kind is refused.
+ *
  * The media are the disks in the four drives, by name, not contents,
  * which stay on the card; and each slot's ROM image by name, "" for a
  * slot whose kind says what it is. The core carries them and never
@@ -90,7 +94,7 @@
 
 #include "coco3.h"
 
-#define SNAP_VERSION     4u
+#define SNAP_VERSION     5u
 #define SNAP_HEADER_LEN  20u
 #define SNAP_STATE_LEN   1024u
 #define SNAP_SSC_LEN     3072u  /* version 3's: the Speech/Sound Cartridge */

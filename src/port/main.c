@@ -24,6 +24,7 @@
 #include "audio.h"
 #endif
 #include "board.h"
+#include "carts.h"
 #include "coco3.h"
 #include "core0.h"
 #include "core1.h"
@@ -48,6 +49,8 @@ static coco3_t     g_coco;
 static keymatrix_t g_keys;
 /* The cartridges' ROMs, read straight in by core 1 (carts.h). */
 uint8_t *const g_cart_pool = g_coco.cart;
+/* A Games Master Cartridge's, in the PSRAM, set before core 1 starts. */
+uint8_t *g_cart_banks;
 static board_info_t g_board;
 
 int main(void) {
@@ -73,6 +76,8 @@ int main(void) {
     /* The disks' images after the guest's RAM (dskio.h, design.md §6
      * M10). */
     bool disks_ok = dskio_init(ps.ok, ps.bytes);
+    if (ps.ok && ps.bytes >= CARTS_BANKS_AT + COCO3_BANKED_MAX)
+        g_cart_banks = (uint8_t *)(BOARD_PSRAM_BASE + CARTS_BANKS_AT);
     printf("  psram        : %s, %lu bytes, %lu bad words, %lu us%s%s\n",
            ps.ok ? "ok" : "FAILED", (unsigned long)ps.bytes, (unsigned long)ps.bad,
            (unsigned long)ps.us, ", the guest's RAM",
@@ -126,6 +131,7 @@ int main(void) {
     cfg.ram_k = coco3_ram_k(g_ui.set.ram_k);
     cfg.cpu = g_ui.set.cpu;
     cfg.gime = g_ui.set.gime;
+    cfg.banks = g_cart_banks;
     /* The port is the settings', which core 1 read into the pool, which
      * coco3_init leaves; core0_power_on fits it (carts.h). */
     coco3_init(&g_coco, &cfg, ram);

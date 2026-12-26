@@ -15,9 +15,9 @@ which it takes its 6809, PIAs, cartridges and port layer
 
 **Status: M15 done, 2026-12-08; M16 and M17, the CoCo SDC, M18, the
 composite monitor, and M19, the CoCo SDC's mounts sooner, done
-2026-12-24; M20, the SDC-2, waits for its ROM; M21, the Symphony 12, done
-2026-12-25** (`docs/milestones.md` is the log, newest first;
-`docs/design.md` §6 the plan). Guest facts in `design.md` are from memory
+2026-12-24; M20, the SDC-2, waits for its ROM; M21, the Symphony 12, and
+M22, the Games Master Cartridge, done 2026-12-25** (`docs/milestones.md` is
+the log, newest first; `docs/design.md` §6 the plan). Guest facts in `design.md` are from memory
 until §7 says how they were settled.
 
 ## The documents
@@ -89,7 +89,7 @@ cmake -S . -B build/host -DPICO_COCO3_HOST=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/host -j
 ctest --test-dir build/host --output-on-failure
 
-# the CPU and picture oracles need XRoar's checkout; re-run cmake after it
+# the CPU, picture and SN76489 oracles need XRoar's checkout; re-run cmake after it
 # (XROAR_UPSTREAM=https://github.com/stahta01/xroar.git where a proxy
 # refuses XRoar's own server: the commit is pinned and checked)
 tools/trace/build-xroar.sh --checkout-only
@@ -102,6 +102,8 @@ tools/trace/trace-coco3.sh -fields 600            # -ram 128|512|1024|2048 (512)
 tools/trace/trace-coco3.sh -synth -fields 600
 tools/trace/trace-coco3.sh -mpi 3 -mpi-rsdos 3 -fields 600   # a Multi-Pak, the controller in slot 3
 tools/trace/trace-coco3.sh -cart orch90 -fields 600           # the Orchestra-90 (roms/orch90.rom)
+tools/make-test-gmc.py out/m22/M22TEST.ROM                    # a Games Master pak of our own, traced from $0E00
+tools/trace/trace-coco3.sh -gmc out/m22/M22TEST.ROM -fields 400 -from 0e00
 
 # MAME's sp0256.cpp for test_sp0256's oracle; re-run cmake after it
 tools/mame/fetch-mame.sh

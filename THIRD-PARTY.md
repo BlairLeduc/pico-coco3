@@ -120,7 +120,8 @@ through `test/host/xroar_gime.c`, which runs XRoar's GIME by itself as
 the picture's oracle (M4). `test_composite_oracle` has the same and
 XRoar's renderer, `src/vo_render.c` with `ntsc.c`, `filter.c`,
 `colourspace.c`, `messenger.c`, `ui.c` and portalib's `xmalloc.c`,
-`intfuncs.c` and `slist.c`, through `test/host/xroar_render.c` (M18).
+`intfuncs.c` and `slist.c`, through `test/host/xroar_render.c` (M18). `test_sn76489_oracle` alone
+has its `src/sn76489.c` and `src/filter.c`, through `test/host/xroar_psg.c` (M22).
 Built headless in the gitignored `out/xroar`, the whole of
 XRoar runs beside `tools/trace/coco3-trace.c` for the trace diff
 (`tools/trace/trace-coco3.sh`, M2), as a separate program. XRoar is

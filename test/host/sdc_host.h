@@ -23,6 +23,7 @@ boot_report_t g_boot;
 static coco3_t s_m;
 #endif
 uint8_t *const g_cart_pool = s_m.cart;
+uint8_t       *g_cart_banks;   /* a test's that has a Games Master's ROM */
 
 /* A core 1 turn, and time for a disk's changes to be due. */
 static inline void core1_turn(void) {
@@ -39,6 +40,7 @@ static inline void core1_turn(void) {
 /* The port powered on as core0_power_on does (core0.c). */
 static inline void port_power_on(uint8_t *ram, const coco3_config_t *base) {
     coco3_config_t cfg = *base;
+    cfg.banks = g_cart_banks;
     sdcio_detach();
     carts_config(&g_boot.port, &cfg);
     if (!s_m.ram) coco3_init(&s_m, &cfg, ram);
