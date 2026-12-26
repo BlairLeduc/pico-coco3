@@ -17,9 +17,11 @@ which it takes its 6809, PIAs, cartridges and port layer
 composite monitor, and M19, the CoCo SDC's mounts sooner, done
 2026-12-24; M20, the SDC-2, waits for its ROM; M21, the Symphony 12, and
 M22, the Games Master Cartridge, done 2026-12-25; M23, the GIME held to
-real ones' reports, done 2026-12-26** (`docs/milestones.md` is
-the log, newest first; `docs/design.md` §6 the plan). Guest facts in `design.md` are from memory
-until §7 says how they were settled.
+real ones' reports, and M24, the GIME as its die and its measurers have
+it, done 2026-12-26**
+(`docs/milestones.md` is the log, newest first; `docs/design.md` §6 the
+plan). Guest facts in `design.md` are from memory until §7 says how they
+were settled.
 
 ## The documents
 

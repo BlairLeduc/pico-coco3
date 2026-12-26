@@ -110,8 +110,9 @@ static int test_many(void) {
 
 /* The 1987 part, as GIMETST1's captures show it (design.md §7): the same
  * delay from an active area that starts 8 ticks sooner here (177, not
- * 185), 6 in a 512-wide mode (241, not 247), and no flash of the register
- * written. */
+ * 185), 6 in a 512-wide mode (241, not 247). The register written shows
+ * for three quarters of a cycle, a quarter of it its old value
+ * (gime-measurements 1.7, section 12). */
 static int test_1987(void) {
     static const uint8_t pal8[] = {
         0x86, 0x01, 0xB7, 0xFF, 0xB8, 0x8E, 0x00, 0x15, 0x30, 0x1F, 0x26, 0xFC,
@@ -139,7 +140,9 @@ static int test_1987(void) {
         unsigned lit = 0;
         video_render(l, c, out);
         for (unsigned i = 0; i < COCO3_VIDEO_WIDTH; i++) lit += out[i] != 0;
-        CHECK(lit == 0u, "1987: a flash of %u ticks", lit);
+        unsigned x = c->at - 177u - 19u;
+        CHECK(lit == 6u && out[x - 2u] == l->palette[8] && out[x - 1u] == l->palette[8] &&
+              out[x] == c->v && out[x + 3u] == c->v, "1987: a mark of %u ticks", lit);
     }
     part = COCO3_GIME_1986;
     return 0;
@@ -193,7 +196,7 @@ static int test_border_hash(void) {
     l->start = 175;
     l->nchg = 1;
     frame.nchg = 1;
-    video_pool(&frame)[0] = (video_change_t){ 406, VIDEO_R_BORDER, 15 };
+    video_pool(&frame)[0] = (video_change_t){ .at = 406, .reg = VIDEO_R_BORDER, .v = 15 };
     uint8_t was[COCO3_VIDEO_WIDTH];
     video_render(l, video_changes(&frame, l), was);
     (void)panel_plan(&panel, &frame, dirty);
@@ -377,23 +380,45 @@ int main(void) {
     }
     CHECK(frame.nchg < COCO3_VIDEO_CHANGES, "%u writes kept", frame.nchg);
 
-    /* The value it has already, written again: the 1986 part shows the
-     * write all the same (GIMETORT's last), and the 1987 nothing. */
+    /* The value it has already, written again, and one only read: both
+     * parts show the access all the same (GIMETORT's last write;
+     * gime-measurements 1.7, section 12). At 0.89 MHz a mark is twice as
+     * long, and the new colour 4 ticks later in its cycle. */
     static const uint8_t same[] = {
         0x86, 0x08, 0xB7, 0xFF, 0xB8,       /* LDA #8   STA $FFB8 */
         0x8E, 0x00, 0x15, 0x30, 0x1F, 0x26, 0xFC,
         0x20, 0xF2,
     };
-    for (unsigned y1987 = 0; y1987 < 2; y1987++) {
+    static const uint8_t read[] = {
+        0x12, 0x12, 0xB6, 0xFF, 0xB8,       /* NOP NOP  LDA $FFB8 */
+        0x8E, 0x00, 0x15, 0x30, 0x1F, 0x26, 0xFC,
+        0x20, 0xF2,
+    };
+    for (unsigned k = 0; k < 12u; k++) {
+        bool y1987 = k & 1u, slow = k & 2u;
+        unsigned how = k >> 2;              /* new values, the same, a read */
         part = y1987 ? COCO3_GIME_1987 : COCO3_GIME_1986;
-        boot(0x00, same, sizeof same);
+        if (how == 0u)      boot(0x00, pal8, sizeof pal8);
+        else if (how == 1u) boot(0x00, same, sizeof same);
+        else                boot(0x00, read, sizeof read);
+        if (slow) bus_write(&m, 0xFFD8, 0);
+        for (unsigned i = 0; i < 2; i++) (void)coco3_run_field(&m);
         l = find(8, 400, 600, &c);
-        CHECK((l != NULL) == !y1987, "part %u: the same value written again", y1987);
+        CHECK(l != NULL, "part %u, slow %u, access %u: none kept", y1987, slow, how);
         if (!l) continue;
-        unsigned lit = 0, x = c->at - 204u;
+        CHECK(c->slow == slow && ((c->at - (slow ? 4u : 0u) + COCO3_RESET_PHASE) & (slow ? 15u : 7u)) == 0u,
+              "slow %u: an access at %u", slow, (unsigned)c->at);
+        unsigned lit = 0, x = c->at - (y1987 ? 177u : 185u) - 19u;
+        unsigned before = !slow ? 2u : y1987 ? 4u : 6u, len = (y1987 ? 6u : 8u) << slow;
         video_render(l, c, out);
-        for (unsigned i = 0; i < COCO3_VIDEO_WIDTH; i++) lit += out[i] == 8u;
-        CHECK(lit == 8u && out[x - 2u] == 8u && out[x + 5u] == 8u, "the same value: a flash of %u", lit);
+        for (unsigned i = 0; i < COCO3_VIDEO_WIDTH; i++) lit += out[i] != 0u;
+        CHECK(lit == len, "part %u, slow %u, access %u: a mark of %u, not %u", y1987, slow, how, lit, len);
+        for (unsigned i = 0; i < len; i++)
+            CHECK(out[x - before + i] == (i < before ? l->palette[8] : c->v),
+                  "part %u, slow %u, access %u: tick %u of the mark is %u", y1987, slow, how, i,
+                  out[x - before + i]);
+        CHECK(how ? c->v == l->palette[8] : c->v != l->palette[8], "access %u wrote %u over %u", how, c->v,
+              l->palette[8]);
     }
     part = COCO3_GIME_1986;
 
@@ -407,7 +432,7 @@ int main(void) {
     b.border = 7;
     b.start = 247;
     b.nchg = 1;
-    video_change_t bc = { (uint16_t)(video_window_tick(&b) + 30u), VIDEO_R_BORDER, 9 };
+    video_change_t bc = { .at = (uint16_t)(video_window_tick(&b) + 30u) & 0x7FFFu, .reg = VIDEO_R_BORDER, .v = 9 };
     video_render(&b, &bc, out);
     CHECK(out[21] == 7 && out[22] == 9 && out[63] == 9 && out[64] == 0 && out[576] == 9,
           "border %u %u %u %u %u", out[21], out[22], out[63], out[64], out[576]);
@@ -424,7 +449,7 @@ int main(void) {
     for (unsigned i = 0; i < w.nbytes; i++) w.data[i] = (uint8_t)((i & 15u) * 0x11u);
     w.start = 185;
     w.nchg = 1;
-    video_change_t wc = { (uint16_t)(185u + 21u + 320u), VIDEO_R_VRES, 0x16 };   /* byte 80 */
+    video_change_t wc = { .at = 185u + 21u + 320u, .reg = VIDEO_R_VRES, .v = 0x16 };   /* byte 80 */
     video_render(&w, &wc, out);
     CHECK(out[319] == 15 && out[320] == 0 && out[327] == 0 && out[328] == 2 && out[331] == 2 &&
           out[332] == 3 && out[339] == 3 && out[340] == 4,

@@ -35,10 +35,14 @@ enum {
 static inline bool coco_mode(uint8_t init0) { return (init0 & 0x80u) != 0; }
 
 /* The pixels a byte's four bits make, by resolution: 32, 16, 8 or 4
- * ticks a byte (XRoar's resolution 0-3). */
+ * ticks a byte (XRoar's resolution 0-3). VRES bit 4 counts in the CoCo
+ * 1/2's modes too, four times as many bytes (design.md §7, M24). */
 static unsigned resolution(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb, uint8_t sam_v) {
     unsigned hres = (vres >> 2) & 7u;
-    if (coco_mode(init0)) return (!(pb & PB_AG) || !(sam_v & 1u)) ? 1u : 0u;
+    if (coco_mode(init0)) {
+        if (!(pb & PB_AG)) return (hres & 4u) ? 2u : 1u;
+        return ((hres & 4u) ? 2u : 0u) + ((sam_v & 1u) ? 0u : 1u);
+    }
     if (vmode & 0x80u) return hres >> 1;
     return (hres & 4u) ? 2u : 1u;
 }
@@ -58,16 +62,20 @@ unsigned COCO3_HOT1(video_line_bytes)(uint8_t init0, uint8_t vmode, uint8_t vres
     return n;
 }
 
-/* Rows of 1, 2, 3, 8, 9, 10, 11 lines and none by LPR; 12, 3, 2 by the
- * SAM's V in the VDG's graphics; 12 down to 1 by VSC in its text. */
+/* Rows of 1, 1, 2, 8, 9, 10, 11 lines and none by LPR; and from VSC $0F,
+ * as BASIC has it, of 3, 2 or 1 by the SAM's V in the VDG's graphics, and
+ * of 12 in its text. */
 static const uint8_t COCO3_HOT2_DATA(lpr_mask)[8] = { 0, 1, 2, 8, 9, 10, 11, 16 };
-static const uint8_t COCO3_HOT2_DATA(sam_v_mask)[8] = { 3, 3, 3, 2, 2, 1, 1, 1 };
-static const uint8_t COCO3_HOT2_DATA(vsc_mask)[16] = { 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 4, 3, 2, 1, 12 };
+static const uint8_t COCO3_HOT2_DATA(sam_v_mask)[8] = { 2, 2, 2, 1, 1, 0, 0, 0 };
 
-unsigned COCO3_HOT1(video_rowmask)(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, uint8_t vsc) {
+unsigned COCO3_HOT1(video_rowmask)(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v) {
     if (!coco_mode(init0)) return lpr_mask[vmode & 7u];
-    return (pb & PB_AG) ? sam_v_mask[sam_v & 7u] : vsc_mask[vsc & 15u];
+    return (pb & PB_AG) ? sam_v_mask[sam_v & 7u] : 11u;
 }
+
+/* The line of a row an underline is on, by LPR; 16 for none (design.md §7,
+ * M24). */
+static const uint8_t COCO3_HOT2_DATA(underline)[8] = { 16, 16, 16, 7, 8, 8, 9, 9 };
 
 /* What a row moves the address on by, by HRES: graphics, and text's
  * characters. A row of 20 bytes moves it by 16 (design.md §7). */
@@ -78,7 +86,7 @@ unsigned COCO3_HOT1(video_stride)(uint8_t init0, uint8_t vmode, uint8_t vres, ui
                       uint8_t hoff) {
     if (hoff & 0x80u) return 256u;
     unsigned hres = (vres >> 2) & 7u;
-    if (coco_mode(init0)) return (!(pb & PB_AG) || !(sam_v & 1u)) ? 32u : 16u;
+    if (coco_mode(init0)) return 16u << resolution(init0, vmode, vres, pb, sam_v);
     if (vmode & 0x80u) return bpr_gfx[hres];
     return (unsigned)bpr_text[hres] << (vres & 1u);
 }
@@ -141,27 +149,29 @@ static int remode(vstate_t *s, const video_change_t *chg, unsigned n, unsigned *
 
 /* A line with writes in it: the active area, drawn as palette registers,
  * into colours, and the border, each by the writes to it. While a
- * palette register is written the 1986 GIME shows that register, whatever
- * the picture asks for: its old colour, then its new. */
+ * palette register is read or written the GIME shows that register,
+ * whatever the picture asks for, its old colour and then its new: for the
+ * whole CPU cycle on the 1986 part, three quarters of it on the 1987
+ * (design.md §7, M24). By part and slow: the ticks before the new colour,
+ * and in all. */
+static const uint8_t COCO3_HOT2_DATA(marks)[2][2][2] = {
+    { { 2, 8 }, { 6, 16 } },
+    { { 2, 6 }, { 4, 12 } },
+};
 static void COCO3_HOT2(colour)(const video_line_t *l, const video_change_t *chg, unsigned win,
                                unsigned a0, unsigned a1, uint8_t out[COCO3_VIDEO_WIDTH]) {
     uint8_t pal[16];
     memcpy(pal, l->palette, sizeof pal);
-    const int flash = COCO3_VIDEO_LAG_MODE - COCO3_VIDEO_LAG_PALETTE;
     unsigned x = a0;
     for (unsigned i = 0; i < l->nchg; i++) {
         const video_change_t *c = &chg[i];
         if (c->reg >= VIDEO_R_INIT0) continue;
         int at = shows(c, win);
-        if (!l->flash) {
-            for (; x < a1 && (int)x < at; x++) out[x] = pal[out[x] & 15u] & 0x3Fu;
-            pal[c->reg] = c->v;
-            continue;
-        }
-        for (; x < a1 && (int)x < at - flash; x++) out[x] = pal[out[x] & 15u] & 0x3Fu;
+        const uint8_t *k = marks[l->y1987][c->slow];
+        for (; x < a1 && (int)x < at - k[0]; x++) out[x] = pal[out[x] & 15u] & 0x3Fu;
         for (; x < a1 && (int)x < at; x++) out[x] = pal[c->reg] & 0x3Fu;
         pal[c->reg] = c->v;
-        for (; x < a1 && (int)x < at - flash + COCO3_VIDEO_FLASH_TICKS; x++)
+        for (; x < a1 && (int)x < at - k[0] + k[1]; x++)
             out[x] = c->v & 0x3Fu;
     }
     for (; x < a1; x++) out[x] = pal[out[x] & 15u] & 0x3Fu;
@@ -231,30 +241,41 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
              * the next byte, the first half of the one two on, then
              * those after it: GIMETORT's width band, the one change of
              * width seen (design.md §7). */
-            widen = s.bp && was == 4u && s.ticks == 8u ? 2u : 0u;
+            widen = !s.coco && s.bp && was == 4u && s.ticks == 8u ? 2u : 0u;
         }
         uint8_t tmp[32];
         bool clip = pos + s.ticks > COCO3_VIDEO_WIDTH;
         uint8_t *px = clip ? tmp : out + pos;
         unsigned g, fg = 0, bg = 0, cg = 0;
-        enum { SG, CG, RG, RG2, C3 } how = RG;
+        enum { SG, CG, CG1, RG, RG2, C3 } how = RG;
         uint8_t pb = s.r[VIDEO_R_PB];
         if (s.coco) {
             uint8_t v = at < l->nbytes ? l->data[at] : 0;
             at++;
-            unsigned frow = l->row & 15u;
+            unsigned frow = (l->row + 1u) & 15u;
+            if (frow > 11u) frow = 0;
             if (pb & PB_AG) {
+                /* Two bits a dot or one by the SAM's V, but for GM 0 and 7,
+                 * whatever $FF22 says of the colours (design.md §7, M24). */
+                unsigned gm = (pb >> 4) & 7u;
+                bool pairs = gm == 0u || (gm != 7u && !(s.r[VIDEO_R_SAM_V] & 1u));
                 g = v;
                 fg = (pb & PB_CSS) ? PAL_RG1_1 : PAL_RG0_1;
                 bg = (pb & PB_CSS) ? PAL_RG1_0 : PAL_RG0_0;
                 cg = (pb & PB_CSS) ? PAL_WHITE : PAL_GREEN;
-                if (pb & PB_GM0)
-                    how = (s.res || (pb & 0x70u) == 0x70u) ? RG : RG2;
-                else
-                    how = CG;
+                if (pb & PB_GM0) how = pairs ? RG2 : RG;
+                else             how = pairs ? CG : CG1;
+                if (s.res == 3u && !pairs) {
+                    /* PMODE 4 with VRES bit 4: a dot outlasts its byte, and
+                     * the first of each two bytes shows, its bit 7. */
+                    unsigned i = (at - 1u) & ~1u;
+                    g = i < l->nbytes && (l->data[i] & 0x80u) ? 0xFFu : 0u;
+                }
             } else if (v & 0x80u) {
                 /* Semigraphics: four blocks, the colour in bits 4-6. */
-                g = frow < 6u ? (unsigned)v >> 2 : v;
+                g = l->lower ? v : (unsigned)v >> 2;
+                /* VRES bit 4 shows the left half twice. */
+                if (s.res == 2u) g = (g & 2u) | (g >> 1 & 1u);
                 fg = (v >> 4) & 7u;
                 bg = PAL_RG0_0;
                 how = SG;
@@ -289,7 +310,7 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
                     fg = 8u | ((attr >> 3) & 7u);
                     bg = attr & 7u;
                     if ((attr & 0x80u) && l->blink) fg = bg;
-                    if ((attr & 0x40u) && (frow & l->rowmask) == l->rowmask) g = 0xFFu;
+                    if ((attr & 0x40u) && (l->row & 15u) == underline[s.r[VIDEO_R_VMODE] & 7u]) g = 0xFFu;
                 } else {
                     fg = 1;
                     bg = 0;
@@ -309,6 +330,13 @@ void COCO3_HOT2(video_render)(const video_line_t *l, const video_change_t *chg,
             case CG:
                 c[0] = c[1] = pal[cg + ((g >> 6) & 3u)];
                 c[2] = c[3] = pal[cg + ((g >> 4) & 3u)];
+                g <<= 4;
+                break;
+            case CG1:
+                /* A dot's colour is its bit and the next, that one the
+                 * higher, 0 after the byte's last. */
+                for (int i = 0; i < 4; i++)
+                    c[i] = pal[cg + ((g >> (7 - i)) & 1u) + ((g >> (6 - i)) & 1u) * 2u];
                 g <<= 4;
                 break;
             case RG:

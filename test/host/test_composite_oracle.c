@@ -138,6 +138,7 @@ static void coco_mode(unsigned s, uint8_t pb, unsigned v, uint8_t flags) {
     w(0xFF90, 0x80);
     w(0xFF98, flags);
     w(0xFF99, 0x00);
+    w(0xFF9C, 0x0F);                                  /* as BASIC: the rest is not XRoar's (M24) */
     w(0xFF9D, 0x00);
     w(0xFF9E, 0x00);
     w(0xFF23, 0x00);
@@ -178,8 +179,13 @@ int main(void) {
                     gime_mode(s, 0x80, (uint8_t)(hres << 2 | cres), flags[f]);
             gime_mode(s++, 0x03, (uint8_t)(hres << 2 | (hres >> 1 & 1u)), flags[f]);
         }
-        for (unsigned gm = 0; gm < 16; gm++)          /* GM2-GM0, then CSS */
-            coco_mode(s++, (uint8_t)(0x80u | gm << 3), (gm >> 2) + 1u, flags[f]);
+        /* GM2-GM0, then CSS, on V 6 or, for GM 0 and 7, 7 as well: XRoar's
+         * odd GMs, and even ones on an odd V, are not the chip's (M24). */
+        for (unsigned gm = 0; gm < 16; gm++) {
+            if ((gm >> 1) != 7u && (gm >> 1 & 1u)) continue;
+            coco_mode(s++, (uint8_t)(0x80u | gm << 3), 6, flags[f]);
+            if ((gm >> 1) % 7u == 0u) coco_mode(s++, (uint8_t)(0x80u | gm << 3), 7, flags[f]);
+        }
         coco_mode(s++, 0x00, 0, flags[f]);
     }
     printf("%u scenes, %u of %u pixels coloured by the artefacts\n", scenes, coloured, pixels);

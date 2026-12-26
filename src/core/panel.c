@@ -150,8 +150,8 @@ static inline uint32_t line_hash(const video_frame_t *f, const video_line_t *l, 
                    (uint32_t)l->vmode << 24);
         h = mix(h, l->vres | (uint32_t)l->pb << 8 | (uint32_t)l->sam_v << 16 | (uint32_t)l->row << 24);
         /* nc: nchg as the writes found count it */
-        h = mix(h, l->rowmask | (uint32_t)(blinks && l->blink) << 8 | (uint32_t)l->nbytes << 16 | nc << 24);
-        h = mix(h, l->start | (uint32_t)l->flash << 8);
+        h = mix(h, (uint32_t)l->lower | (uint32_t)(blinks && l->blink) << 8 | (uint32_t)l->nbytes << 16 | nc << 24);
+        h = mix(h, l->start | (uint32_t)l->y1987 << 8);
         unsigned used = nc ? 0xFFFFu : colours_used(l);
         for (unsigned i = 0; i < 16u; i++)
             if (used & (1u << i)) h = mix(h, i << 8 | l->palette[i]);
@@ -162,7 +162,7 @@ static inline uint32_t line_hash(const video_frame_t *f, const video_line_t *l, 
         }
     }
     for (unsigned i = 0; i < nc; i++)
-        h = mix(h, c[i].at | (uint32_t)c[i].reg << 16 | (uint32_t)c[i].v << 24);
+        h = mix(h, c[i].at | (uint32_t)c[i].slow << 15 | (uint32_t)c[i].reg << 16 | (uint32_t)c[i].v << 24);
     return h ? h : 1u;
 }
 

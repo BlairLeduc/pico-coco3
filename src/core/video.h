@@ -34,7 +34,9 @@
  * are the palette's sixteen and the mode's, as the line keeps them. When
  * each reaches the picture is config.h's COCO3_VIDEO_LAG_*, from a
  * photograph of the chip (design.md §7): XRoar, the oracle elsewhere,
- * draws a write at once and the border's only at the VB point. */
+ * draws a write at once and the border's only at the VB point. A palette
+ * register read is kept too, with the value it has, for the mark that
+ * leaves (M24). */
 #define VIDEO_R_PALETTE  0u    /* 0-15                                    */
 #define VIDEO_R_INIT0   16u
 #define VIDEO_R_VMODE   17u
@@ -45,7 +47,10 @@
 #define VIDEO_REGS      22u
 
 typedef struct {
-    uint16_t at;
+    uint16_t at : 15;
+    uint16_t slow : 1;          /* the CPU at 0.89 MHz: `at` has
+                                 * COCO3_VIDEO_SLOW_TICKS added, and a
+                                 * palette register's mark is longer      */
     uint8_t  reg, v;
 } video_change_t;
 
@@ -56,14 +61,15 @@ typedef struct {
      * GIME snooped from $FF22, and the SAM's V. */
     uint8_t init0, vmode, vres, pb, sam_v;
     uint8_t row;                /* the character row counter, 0-15        */
-    uint8_t rowmask;            /* the row count's mask, for underline    */
+    bool    lower;              /* the lower half of the CoCo 1/2's
+                                 * semigraphics blocks (coco3.c)          */
     bool    blink;              /* the timer's flip, for blinking text    */
     uint8_t nbytes;             /* the bytes fetched, in fetch order      */
     uint8_t nchg;               /* the writes within it, in time order    */
     /* The part's (gime.h): where the active area starts, in ticks from the
-     * line's HS fall, and whether a palette register written shows. */
+     * line's HS fall, and which it is, for a palette register's mark. */
     uint8_t start;
-    bool    flash;
+    bool    y1987;
     uint8_t palette[16];
     uint8_t data[COCO3_VIDEO_LINE_BYTES];
     /* Where its writes are in the frame's chg; last, so that a line's
@@ -116,9 +122,10 @@ unsigned video_line_bytes(uint8_t init0, uint8_t vmode, uint8_t vres, uint8_t pb
                           uint8_t sam_v);
 
 /* The character row counter's mask: a row ends when the counter's
- * masked bits are all set (XRoar's rowmask; LPR's in the GIME's modes,
- * the SAM's V or VSC's in the CoCo 1/2's). */
-unsigned video_rowmask(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v, uint8_t vsc);
+ * masked bits are all set: by LPR in the GIME's modes, and in the CoCo
+ * 1/2's by the SAM's V in graphics, the same always in text. The next row
+ * counts from 0 in the first, from VSC in the second (design.md §7, M24). */
+unsigned video_rowmask(uint8_t init0, uint8_t vmode, uint8_t pb, uint8_t sam_v);
 
 /* The address a row of the picture moves on by: 256 with HVEN, else the
  * row's bytes, but 16 for a row of 20 (design.md §7). */

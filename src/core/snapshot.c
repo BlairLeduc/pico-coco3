@@ -92,7 +92,7 @@ typedef struct {
     bool     il1_level, blink;
     uint32_t vid_b;
     uint8_t  vid_row;
-    bool     vid_advance;
+    bool     vid_advance, vid_lower;
     uint16_t vid_stride, vid_xoff;
     uint8_t  vid_border;
     uint64_t vid_hb_due;
@@ -302,6 +302,9 @@ static void st_walk(walk_t *w, st_t *s) {
     /* Version 6: what version 5 left reserved, zero there. */
     w_u64(w, &s->tmr_at); w_u16(w, &s->tmr_count); w_bool(w, &s->tmr_pend);
     w_bool(w, &s->blink_half); w_u32(w, &s->vid_start);
+
+    /* Version 7: what version 6 left reserved, zero there. */
+    w_bool(w, &s->vid_lower);
 }
 
 unsigned snapshot_state_used(void) {
@@ -370,6 +373,7 @@ static void st_from(const coco3_t *m, st_t *s) {
     s->gime_seen = m->gime_seen; s->vbord_due = m->vbord_due; s->tmr_due = m->tmr_due;
     s->il1_due = m->il1_due; s->il1_level = m->il1_level; s->blink = m->blink;
     s->vid_b = m->vid_b; s->vid_row = m->vid_row; s->vid_advance = m->vid_advance;
+    s->vid_lower = m->vid_lower;
     s->vid_stride = m->vid_stride; s->vid_xoff = m->vid_xoff; s->vid_border = m->vid_border;
     s->vid_hb_due = m->vid_hb_due; s->vid_hb_line = m->vid_hb_line;
     s->vid_new_frame = m->vid_new_frame;
@@ -436,6 +440,7 @@ static void st_to(const st_t *s, coco3_t *m) {
     m->gime_seen = s->gime_seen; m->vbord_due = s->vbord_due; m->tmr_due = s->tmr_due;
     m->il1_due = s->il1_due; m->il1_level = s->il1_level; m->blink = s->blink;
     m->vid_b = s->vid_b; m->vid_row = s->vid_row; m->vid_advance = s->vid_advance;
+    m->vid_lower = s->vid_lower;
     m->vid_stride = s->vid_stride; m->vid_xoff = s->vid_xoff; m->vid_border = s->vid_border;
     m->vid_hb_due = s->vid_hb_due; m->vid_hb_line = s->vid_hb_line;
     m->vid_new_frame = s->vid_new_frame;
@@ -760,6 +765,7 @@ static bool plausible(const st_t *s) {
         !near(s->tmr_due, now, FIELD_SPAN,
               (int64_t)(0xFFFu + s->timer_offset + 1u) * COCO3_LINE_TICKS))
         return false;
+    if (s_version < 7u && s->vid_lower) return false;
     /* Its count, no older than its next expiry's longest, nor past it. */
     if (s_version < 6u) {
         if (s->tmr_at || s->tmr_count || s->tmr_pend || s->blink_half || s->vid_start) return false;

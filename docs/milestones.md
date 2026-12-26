@@ -4,6 +4,43 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## M24: the GIME as its die and its measurers have it
+
+On branch `m24-gime-measured`, 2026-12-26. **Done: checked on the host,
+and by the owner on the PicoCalc.** Asked for by the owner, who found the notes on the 1986 GIME's die. `design.md` §6 has its shape, and §7
+a row for each fact. Overscan is left out, by the owner's decision.
+
+- **BASIC's `PMODE 0` and `PMODE 2` were wrong, and had been since M4**: four
+  dots a byte, twice as wide, where the chip has eight. XRoar 1.13 has the
+  same, so the oracle agreed. Circles and lines drawn in both by the real ROM
+  were looked at, and are right.
+- Also followed: the underline's line by LPR, rows by VSC in the CoCo 1/2's
+  modes, their semigraphics' halves, $FF99 bit 4 in them, the marks of
+  palette reads and writes on both parts, and what $FF80-$FFDF read where
+  nothing drives them.
+- gime-die's model of each chip was built outside the tree and run on 180
+  scenes of the CoCo 1/2's modes, every dot compared. 122 differed before,
+  none after. The model is a reading of the gates, not a chip.
+- `test_gime_measured` holds the figures, on both parts. All six of its
+  parts fail on main's core.
+- Forty-eight bugs were planted, one at a time. 45 were caught; the other
+  three showed gaps, for which cases were added, and are caught now.
+- `test_video_oracle` and `test_composite_oracle` leave out the scenes where
+  the chip differs from XRoar 1.13: an underline but at LPR 3 and 4, VSC but
+  $0F, and the CoCo 1/2's graphics whose dots differ.
+- All 64 host tests pass on the Mac and none skips, GIMESCOR's and GIME
+  Twins' reports among them. The traces agree with XRoar: the real ROM's
+  over 600 fields, and the stand-in's over 300 on both parts.
+- Snapshots are version 7. Files of versions 1 to 6 load.
+- The firmware links in all three builds. The development build has 4,476
+  bytes of SRAM free, 2,080 fewer than before: 1.8 KB is code that runs
+  from SRAM, most of it `video_render`, and the rest alignment.
+- The owner ran the release build, `v1.11-1-g1faa6a6-dirty`, on the PicoCalc
+  and reports that it works.
+
+Not measured on the device: the load, with a larger `video_render` on core 1
+and a little more work for each line on core 0. No probe was attached.
+
 ## v1.11: the GIME held to real ones' reports
 
 On `main` at d15b577, 2026-12-26. **Done: released as v1.11, and the owner

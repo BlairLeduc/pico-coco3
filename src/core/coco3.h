@@ -176,6 +176,7 @@ typedef struct coco3_s {
     uint32_t vid_start;        /* the screen's start as the 1987 part took
                                 * it, when FS rose                       */
     uint8_t  vid_row;
+    bool     vid_lower;        /* the half of a semigraphics block (coco3.c) */
     bool     vid_advance;
     uint16_t vid_stride;
     uint16_t vid_xoff;

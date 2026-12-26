@@ -3,7 +3,7 @@
  * active area, the frame's lines by field rate and LPF, a blinking and an
  * underlined attribute, and a copied machine keeping its own frame; and
  * where real chips differ from XRoar (design.md §7), the row's step by
- * part and the slow and CRES 3 graphics. Each beside a control that must
+ * part and the slow and CRES 3 graphics (test_gime_measured has the rest). Each beside a control that must
  * fail. test_video_oracle holds every other mode to XRoar's GIME.
  */
 
@@ -134,7 +134,7 @@ static int test_slow(void) {
     for (unsigned i = 0; i < 16; i++) l.palette[i] = (uint8_t)(0x10u + i);
     for (unsigned i = 0; i < sizeof l.data; i++) l.data[i] = (uint8_t)(i * 37u + 0x5Bu);
     /* A write that moves nothing, to draw by the other way as well. */
-    const video_change_t same = { 300, 5, 0x15 };
+    const video_change_t same = { .at = 300, .reg = VIDEO_R_PB, .v = 0 };
     for (unsigned w = 0; w < 2; w++)
         for (unsigned hres = 0; hres < 8; hres++)
             for (unsigned cres = 2; cres < 4; cres++) {
@@ -202,7 +202,6 @@ int main(void) {
     l.kind = VIDEO_ACTIVE;
     l.vmode = 0x03;                                   /* LPR 3: 8 lines */
     l.vres = 0x01;                                    /* 32 columns, attributes */
-    l.rowmask = 8;
     for (unsigned i = 0; i < 16; i++) l.palette[i] = (uint8_t)(0x10u + i);
     l.nbytes = (uint8_t)video_line_bytes(0, l.vmode, l.vres, 0, 0);
     CHECK(l.nbytes == 64, "%u bytes", l.nbytes);

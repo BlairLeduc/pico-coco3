@@ -806,7 +806,7 @@ static void set_version(mem_t *m, unsigned v) {
 }
 
 /* A version 2 file, as M13 wrote it: without the Speech/Sound Cartridge's,
- * the RS-232 pak's and the Symphony 12's sections, made from a version 6 file
+ * the RS-232 pak's and the Symphony 12's sections, made from a version 7 file
  * (snapshot.h). Its Orchestra-90 bytes in the state were reserved. */
 static size_t to_version2(mem_t *m) {
     snap_before_v6(m, &g);
@@ -886,6 +886,31 @@ static int test_version1(void) {
         fields_sound(&h, 60, NULL, NULL);
         CHECK(snap_same(&g, &h, "version 5, 60 fields on"), "-");
     }
+    /* Version 6's, in the CoCo 1/2's text and part way down a block: the
+     * half it is in, which version 6 did not keep, comes right as the next
+     * row does. */
+    machine(&g, ram_g, 512u, COCO3_CPU_6809, CART_NONE, &frame_g);
+    bus_write(&g, 0xFF90, 0x80);
+    bus_write(&g, 0xFF9C, 0x0F);
+    (void)coco3_run_field(&g);
+    for (unsigned i = 0; i < 400u && !g.vid_lower; i++) {   /* whatever the guest writes */
+        bus_write(&g, 0xFF90, 0x80);
+        bus_write(&g, 0xFF9C, 0x0F);
+        g.gime.pb = 0;
+        coco3_run(&g, COCO3_LINE_TICKS);
+    }
+    CHECK(g.vid_lower && g.v_active, "not in a lower half");
+    CHECK(mem_save(&snap, &g, NULL) == SNAP_OK, "-");
+    machine(&h, ram_h, 512u, COCO3_CPU_6809, CART_NONE, &frame_h);
+    CHECK(mem_load(&snap, &h) == SNAP_OK && h.vid_lower && snap_same(&g, &h, "version 7, loaded"), "-");
+    set_version(&snap, 6u);
+    if (check_refused(SNAP_NOT_SNAPSHOT, "version 7's byte in version 6")) return 1;
+    snap.buf[SNAP_HEADER_LEN + snapshot_state_used() - SNAP_V7_LEN] = 0;
+    set_version(&snap, 6u);
+    CHECK(mem_load(&snap, &h) == SNAP_OK && !h.vid_lower, "version 6");
+    coco3_run(&g, 14u * COCO3_LINE_TICKS);
+    coco3_run(&h, 14u * COCO3_LINE_TICKS);
+    CHECK(snap_same(&g, &h, "version 6, a row on"), "-");
     /* A Multi-Pak's state made version 1: not one. */
     machine_mpi(&g, ram_g, &frame_g, true);
     machine_mpi(&h, ram_h, &frame_h, true);

@@ -422,7 +422,18 @@ static uint64_t v_tick(const coco3_t *m) {
 
 static unsigned vid_rowmask(const coco3_t *m) {
     const gime_t *g = &m->gime;
-    return video_rowmask(g->reg[0], g->reg[8], g->pb, (uint8_t)(g->sam & 7u), g->reg[12]);
+    return video_rowmask(g->reg[0], g->reg[8], g->pb, (uint8_t)(g->sam & 7u));
+}
+
+/* The row counter at `row`. With it goes the half a semigraphics block is
+ * in, a latch: count 5 sets the lower, and only count 15 the upper again,
+ * so with VSC under 11 every line is of the lower (design.md §7, M24). It
+ * works in the CoCo 1/2's text and at LPR 6. */
+static void vid_count(coco3_t *m, unsigned row) {
+    const gime_t *g = &m->gime;
+    bool on = gime_coco(g) ? !(g->pb & 0x80u) : (g->reg[8] & 7u) == 6u;
+    m->vid_row = (uint8_t)(row & 15u);
+    m->vid_lower = on && m->vid_row != 15u && ((m->vid_row & 5u) == 5u || m->vid_lower);
 }
 
 /* At a line's VB point, before the field counts it (XRoar's do_vb_irq):
@@ -434,7 +445,7 @@ static void vid_vb(coco3_t *m) {
     if (m->v_active) {
         unsigned mask = vid_rowmask(m);
         if ((m->vid_row & mask) == mask) {
-            m->vid_row = 0;
+            vid_count(m, coco ? g->reg[12] : 0u);
             m->vid_advance = true;
         }
         if (!coco && (g->reg[8] & 7u) == 7u) m->vid_advance = false;   /* XRoar's, for BOINK */
@@ -491,8 +502,9 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
     uint32_t y = vid_voff(g);
     unsigned n = 0;
     if (gime_coco(g)) {
-        while (r--) y = video_next_row(y, 32u, g->y1987);
-        for (unsigned c = 0; c < 32u && n + 1u < size; c++) {
+        unsigned cols = (g->reg[9] & 0x10u) ? 64u : 32u;
+        while (r--) y = video_next_row(y, cols, g->y1987);
+        for (unsigned c = 0; c < cols && n + 1u < size; c++) {
             uint8_t v = vram(m, y + c), ch = v & 0x3Fu;
             ch = ch < 0x20u ? (uint8_t)(ch + 0x40u) : ch;
             out[n++] = (v & 0x80u) ? '#' : (char)ch;
@@ -518,17 +530,16 @@ bool coco3_text_row(const coco3_t *m, unsigned r, char *out, unsigned size) {
     return true;
 }
 
-/* The picture begins: its start, and the row counter from VSC, in the
- * GIME's modes. */
+/* The picture begins: its start, and the row counter from VSC. */
 static void vid_begin(coco3_t *m) {
     const gime_t *g = &m->gime;
     m->vid_b = g->y1987 && !m->xroar_clock ? m->vid_start : vid_voff(g);
-    m->vid_row = 0;
+    unsigned row = g->reg[12] & 15u;
     if (!gime_coco(g)) {
         unsigned mask = vid_rowmask(m);
-        m->vid_row = g->reg[12] & 15u;
-        if ((m->vid_row & mask) == mask) m->vid_row = 0;
+        if ((row & mask) == mask) row = 0;
     }
+    vid_count(m, row);
 }
 
 /* The registers a line is drawn by, as video.h numbers them: the
@@ -550,16 +561,17 @@ static bool field_tall(const coco3_t *m) { return m->field_lines > COCO3_FIELD_L
 /* A write at `w` that took the registers from `was` to what they are
  * now: each that moved is kept for its line (video.h), holding the value
  * it replaced until the line is caught, or, in the right border of the
- * line caught last, what it now is. `flash` is a palette register to keep
- * though it did not move, since the 1986 part shows the write itself
+ * line caught last, what it now is. `mark` is the palette register read or
+ * written, kept though it did not move, since the access itself shows
  * (design.md §7), or VIDEO_REGS for none. */
-static void COCO3_HOT1(vid_log)(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS], unsigned flash) {
+static void COCO3_HOT1(vid_log)(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_REGS], unsigned mark) {
     video_frame_t *f = m->frame;
     if (w < m->lines_start) return;
     uint8_t now[VIDEO_REGS];
     vid_regs(m, now);
     uint64_t l = w - line_tick(m, w);
-    unsigned pos = (unsigned)(w - l);
+    bool slow = !gime_fast(&m->gime);
+    unsigned pos = (unsigned)(w - l) + (slow ? COCO3_VIDEO_SLOW_TICKS : 0u);
     if (m->vid_log_n && (m->vid_log_line != l || m->vid_log0 + m->vid_log_n != f->nchg)) {
         /* Those of a line never caught. */
         if (m->vid_log0 + m->vid_log_n == f->nchg) f->nchg = m->vid_log0;
@@ -567,7 +579,7 @@ static void COCO3_HOT1(vid_log)(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_
     }
     bool caught = m->vid_last_ok && l == m->vid_last_line;
     for (unsigned i = 0; i < VIDEO_REGS; i++) {
-        if (was[i] == now[i] && i != flash) continue;
+        if (was[i] == now[i] && i != mark) continue;
         if (f->nchg >= video_pool_size(f)) return;
         if (caught) {
             video_line_t *cl = &f->line[m->vid_last_r];
@@ -575,7 +587,7 @@ static void COCO3_HOT1(vid_log)(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_
                            COCO3_VIDEO_LAG_MODE ||
                 cl->nchg == 255u || cl->chg0 + cl->nchg != f->nchg)
                 return;
-            video_pool(f)[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, now[i] };
+            video_pool(f)[f->nchg++] = (video_change_t){ .at = (uint16_t)(pos & 0x7FFFu), .slow = slow, .reg = (uint8_t)i, .v = now[i] };
             cl->nchg++;
             continue;
         }
@@ -586,7 +598,7 @@ static void COCO3_HOT1(vid_log)(coco3_t *m, uint64_t w, const uint8_t was[VIDEO_
             m->vid_log0 = f->nchg;
         }
         if (m->vid_log_n == 255u) return;
-        video_pool(f)[f->nchg++] = (video_change_t){ (uint16_t)pos, (uint8_t)i, was[i] };
+        video_pool(f)[f->nchg++] = (video_change_t){ .at = (uint16_t)(pos & 0x7FFFu), .slow = slow, .reg = (uint8_t)i, .v = was[i] };
         m->vid_log_n++;
     }
 }
@@ -662,9 +674,9 @@ static void vid_hb(coco3_t *m) {
         l->pb = st[VIDEO_R_PB];
         l->sam_v = st[VIDEO_R_SAM_V];
         l->row = m->vid_row;
-        l->rowmask = (uint8_t)vid_rowmask(m);
+        l->lower = m->vid_lower;
         l->blink = m->blink;
-        l->flash = !m->gime.y1987;
+        l->y1987 = m->gime.y1987;
         l->start = (uint8_t)(hb_tick - (hb_tick >= 800u ? 640u : 512u));
         memcpy(l->palette, st, sizeof l->palette);
         l->nbytes = 0;
@@ -707,7 +719,7 @@ static void vid_hb(coco3_t *m) {
     m->vid_advance = false;
     if (m->v_active) {
         unsigned mask = vid_rowmask(m);
-        m->vid_row = (uint8_t)((m->vid_row + 1u) & 15u);
+        vid_count(m, m->vid_row + 1u);
         if ((m->vid_row & mask) == mask) m->vid_advance = true;
     }
 }
@@ -1360,6 +1372,29 @@ static uint8_t open_bus(const coco3_t *m) {
     return m->rom_present ? m->rom[COCO3_ROM_SIZE - 1u] : 0xFFu;
 }
 
+/* What the GIME puts on the bus for the bits no register of its $FF80-$FFDF
+ * drives: whatever its own wires hold, which is the byte of the cycle
+ * before (design.md §7, M24). That is the dead cycle's, but for an indexed
+ * read with no offset, whose cycle before reads the byte after the
+ * instruction: PEEK's, a $7E in RAM. The 1986 part keeps only what came
+ * through it, from RAM, and else reads 0. */
+static uint8_t peek(const coco3_t *m, uint16_t a) {
+    const uint8_t *p = m->page[a >> 8].read;
+    return p ? p[a & 0xFFu] : 0xFFu;
+}
+
+static uint8_t gime_bus(const coco3_t *m) {
+    if (m->xroar_clock) return open_bus(m);
+    uint16_t pc = m->cpu.pc;
+    uint8_t op = peek(m, (uint16_t)(pc - 2u)) >> 4;
+    if ((peek(m, (uint16_t)(pc - 1u)) & 0x9Fu) == 0x84u && (op == 0x6u || op == 0xAu || op == 0xEu)) {
+        unsigned bank;
+        if (!m->gime.y1987 && gime_select(&m->gime, pc, &bank) != GIME_SEL_RAM) return 0;
+        return peek(m, pc);
+    }
+    return m->gime.y1987 ? open_bus(m) : 0u;
+}
+
 /* Register `reg` of the PIA whose A side is port `base`. A read of a data
  * register as its C1 flag sets does not clear it, so the interrupt is
  * still taken: on a real CoCo 3 at 1.79 MHz none is lost to such a read
@@ -1410,19 +1445,28 @@ static uint8_t io_read(coco3_t *m, uint16_t a) {
     }
     if (off == 0x92u || off == 0x93u) {
         (void)before_gime(m);
-        uint8_t v = gime_read(&m->gime, a, open_bus(m));
+        uint8_t v = gime_read(&m->gime, a, gime_bus(m));
         if (cart_on_q(&m->port)) gime_interrupt(&m->gime, GIME_INT_EI0);   /* cart_q */
         update_irq(m);
         return v;
     }
-    if (off >= 0x90u && off < 0xE0u) return gime_read(&m->gime, a, open_bus(m));
+    if (off >= 0x90u && off < 0xE0u) {
+        if (m->frame && off >= 0xB0u && off < 0xC0u) {   /* a palette register shows (video.h) */
+            uint64_t w = before_gime(m);
+            uint8_t was[VIDEO_REGS];
+            vid_regs(m, was);
+            vid_log(m, w, was, off & 15u);
+        }
+        return gime_read(&m->gime, a, gime_bus(m));
+    }
     if (off >= 0xE0u)   /* the vectors, from the ROM whatever the map */
         return m->rom_present ? m->rom[a & (COCO3_ROM_SIZE - 1u)] : open_bus(m);
     /* SCS, and the rest of the page to $FF8F, the cartridges' (cart.h):
      * the bus unless one answers. */
     if (off >= 0x40u && off < 0x90u) {
         sym12_after_voices(m, a);
-        return cart_io_read(m, a, cart_scs(m->gime.reg[0], a), open_bus(m), access_tick(m));
+        return cart_io_read(m, a, cart_scs(m->gime.reg[0], a),
+                            off < 0x80u ? open_bus(m) : gime_bus(m), access_tick(m));
     }
     return open_bus(m);   /* the unused */
 }
@@ -1477,8 +1521,7 @@ static void io_write(coco3_t *m, uint16_t a, uint8_t v) {
         if (vid) vid_regs(m, was);
         unsigned r = (off == 0x92u || off == 0x93u) ? enable_write(m, w, a, v)
                                                     : gime_write(&m->gime, a, v);
-        if (vid) vid_log(m, w, was, off >= 0xB0u && off < 0xC0u && !m->gime.y1987 ? off & 15u
-                                                                                  : VIDEO_REGS);
+        if (vid) vid_log(m, w, was, off >= 0xB0u && off < 0xC0u ? off & 15u : VIDEO_REGS);
         uint64_t l0 = m->vid_hb_due ? m->vid_hb_due - line_tick(m, m->vid_hb_due) : UINT64_MAX;
         if (off == 0x9Fu && w >= l0) {
             /* HOFF is taken as the active area begins, after the VB

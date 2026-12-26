@@ -13,6 +13,7 @@ set(PICO_COCO3_HOST_TESTS
     test_irq
     test_video
     test_raster
+    test_gime_measured
     test_keymap
     test_panel
     test_composite

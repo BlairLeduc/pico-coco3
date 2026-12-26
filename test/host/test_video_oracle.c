@@ -13,7 +13,10 @@
  * the middle of a line is not split here (XRoar's is; design.md §6 M4).
  * What real chips do otherwise than XRoar (design.md §7) is test_video's:
  * CRES 3, 16 colours in rows of 16 or 20 bytes, and the steps of rows of
- * 20 bytes and, on the 1986, of 40, which are drawn here with HVEN.
+ * 20 bytes and, on the 1986, of 40, which are drawn here with HVEN. So
+ * is what test_gime_measured has: the underline but at LPR 3 and 4, and in
+ * the CoCo 1/2's modes VSC but $0F, and in graphics every GM but 0, 7 and,
+ * with the SAM's V even, 2, 4 and 6.
  * Skips without XRoar's checkout. ORACLE_VERBOSE=1 prints each scene's
  * lines and how much of its picture changes, to show it is not empty.
  */
@@ -143,6 +146,9 @@ static void gime_mode(const char *what, unsigned s, uint8_t vmode, uint8_t vres,
     snprintf(name, sizeof name, "%s VMODE $%02X VRES $%02X VSC %u HOFF $%02X Y $%02X%02X",
              what, vmode, vres, vsc, hoff, y_hi, y_lo);
     open_both(s);
+    unsigned lpr = vmode & 7u;
+    if (!(vmode & 0x80u) && (vres & 1u) && lpr != 3u && lpr != 4u)
+        for (size_t i = 1; i < sizeof xram; i += 2) ram[i] = xram[i] &= 0xBFu;   /* no underline */
     w(0xFF90, 0x00);
     w(0xFF98, vmode);
     w(0xFF99, vres);
@@ -233,20 +239,17 @@ static void coco_mode(const char *what, unsigned s, uint8_t pb, unsigned v, unsi
 
 static void coco_modes(void) {
     unsigned s = 1000;
-    /* Text and semigraphics, by GM and CSS, and VSC. */
+    /* Text and semigraphics, by GM and CSS. */
     for (unsigned gm = 0; gm < 8; gm++)
         for (unsigned css = 0; css < 2; css++)
-            coco_mode("text", s++, (uint8_t)((gm << 4) | (css << 3)), 0, 2, 0, 0x80);
-    for (unsigned vsc = 0; vsc < 16; vsc++)
-        coco_mode("text VSC", s++, 0x00, 0, 2, (uint8_t)vsc, 0x80);
-    /* Graphics: every GM by CSS, and by the SAM's V. */
-    for (unsigned gm = 0; gm < 8; gm++)
-        for (unsigned css = 0; css < 2; css++)
-            coco_mode("graphics", s++, (uint8_t)(0x80u | (gm << 4) | (css << 3)),
-                      (gm >> 1) + 1u, 0x0E, 0, 0x80);
+            coco_mode("text", s++, (uint8_t)((gm << 4) | (css << 3)), 0, 2, 0x0F, 0x80);
+    /* Graphics: GM by CSS and the SAM's V. */
     for (unsigned v = 0; v < 8; v++)
-        for (unsigned gm = 0; gm < 8; gm += 7)
-            coco_mode("graphics V", s++, (uint8_t)(0x80u | (gm << 4)), v, 0x0E, 0, 0x80);
+        for (unsigned gm = 0; gm < 8; gm++)
+            for (unsigned css = 0; css < 2; css++) {
+                if (gm != 7u && ((gm & 1u) || (gm && (v & 1u)))) continue;
+                coco_mode("graphics", s++, (uint8_t)(0x80u | (gm << 4) | (css << 3)), v, 0x0E, 0x0F, 0x80);
+            }
     /* 50 Hz in the CoCo's modes is H50 of VMODE: not set above. */
 }
 

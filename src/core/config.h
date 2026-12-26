@@ -156,12 +156,14 @@
  * its cycle begins at, by XRoar's place for the active area, since the
  * picture leaves the chip that much later (design.md §7, measured on
  * GIMETORT's photograph): the border; the mode, which the next byte is
- * drawn by; and the palette's new colour. On the 1986 part the register
- * written shows in place of the picture for 8 ticks, from 2 before. */
+ * drawn by; and the palette's new colour. A slow cycle's shows 4 ticks
+ * later than a fast one's, as E rises 4 later (M24). While a palette
+ * register is read or written it shows in place of the picture, for the
+ * ticks video.c's `marks` has. */
 #define COCO3_VIDEO_LAG_BORDER      8
 #define COCO3_VIDEO_LAG_MODE       21
 #define COCO3_VIDEO_LAG_PALETTE    19
-#define COCO3_VIDEO_FLASH_TICKS     8
+#define COCO3_VIDEO_SLOW_TICKS      4
 /* The earliest a line's 640 ticks begin (gime_aa_ticks). */
 #define COCO3_VIDEO_FIRST_TICK    175u
 

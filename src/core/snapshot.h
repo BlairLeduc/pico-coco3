@@ -71,6 +71,11 @@
  * file reads them as zero, and they are worked out as it loads
  * (coco3_state_before_m23).
  *
+ * Version 7 (design.md §6 M24) adds the half a semigraphics block is in,
+ * likewise. An older file has the upper, which the block's next row puts
+ * right; its row counter, in the CoCo 1/2's modes, was a line out besides,
+ * which the next picture does.
+ *
  * The media are the disks in the four drives, by name, not contents,
  * which stay on the card; and each slot's ROM image by name, "" for a
  * slot whose kind says what it is. The core carries them and never
@@ -99,10 +104,11 @@
 
 #include "coco3.h"
 
-#define SNAP_VERSION     6u
+#define SNAP_VERSION     7u
 #define SNAP_HEADER_LEN  20u
 #define SNAP_STATE_LEN   1024u
 #define SNAP_V6_LEN      16u    /* version 6's, the last of its state used */
+#define SNAP_V7_LEN      1u     /* and version 7's after them             */
 #define SNAP_SSC_LEN     3072u  /* version 3's: the Speech/Sound Cartridge */
 #define SNAP_RS232_LEN   640u   /* version 3's: the RS-232 pak's 6551     */
 #define SNAP_SYM12_LEN   768u   /* version 4's: the Symphony 12            */
