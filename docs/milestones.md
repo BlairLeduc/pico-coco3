@@ -4,6 +4,21 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## v1.11: the GIME held to real ones' reports
+
+On `main` at d15b577, 2026-12-26. **Done: released as v1.11, and the owner
+reports that it works on the PicoCalc.** It has M23, the entry below, and
+nothing else since v1.10.
+
+- All 63 host tests pass on the Mac and none skips, with the ROMs, GIMESCOR's
+  disk, XRoar 1.13 and GIME Twins' reports all present. CI passes.
+- The release's file was built from the tag, so that it reports `v1.11`,
+  and the one downloaded from GitHub is the same byte for byte.
+- Its notes say that a snapshot saved by it does not load in v1.10 or
+  earlier.
+
+Not measured on the device: the load, which that build does not report.
+
 ## M23: the GIME held to real ones' reports
 
 On branch `m23-gime-twins`, 2026-12-26. **Done: checked on the host,
