@@ -6,10 +6,10 @@ file keeps the record (EL §14.3).
 
 ## M23: the GIME held to real ones' reports
 
-On branch `m23-gime-twins`, 2026-12-26. **Checked on the host; not yet on
-the PicoCalc.** Asked for by the owner, who found Luc Dion's GIME Twins 0.2:
-reports from a real CoCo 3 of each GIME, and a model of them. `design.md` §6
-has its shape, and §7 a row for each fact.
+On branch `m23-gime-twins`, 2026-12-26. **Done: checked on the host,
+and by the owner on the PicoCalc.** Asked for by the owner, who found Luc
+Dion's GIME Twins 0.2: reports from a real CoCo 3 of each GIME, and a model
+of them. `design.md` §6 has its shape, and §7 a row for each fact.
 
 - `test_gime_twins` replays the reports in eight parts, one a control. It was
   written before anything was changed, and failed: the timer matched in 591
@@ -39,10 +39,11 @@ has its shape, and §7 a row for each fact.
   from version 6's.
 - The firmware links in all three builds. The development build has 6,556
   bytes of SRAM free, 64 fewer than before.
+- The owner ran the release build, `v1.10-1-g857adaf`, on the PicoCalc and
+  reports that it works.
 
-**Not checked:** on the device, nothing: not the load, nor Pac-Man, whose
-margin of speed is thin and whose sound is the timer's. The rules taken from the die alone (§7) are not measured by
-anyone.
+Not measured on the device: the load, which that build does not report. The
+rules taken from the die alone (§7) are not measured by anyone.
 
 ## Screenshots
 
