@@ -29,6 +29,7 @@
 #include "sdcio.h"
 #include "serial.h"
 #include "settingsio.h"
+#include "shotio.h"
 #include "southbridge.h"
 #include "storage.h"
 
@@ -37,6 +38,15 @@ extern const uint8_t gime_font[1536];
 static panel_t  s_panel;
 static uint16_t s_row[2][COCO3_PANEL_W];
 static bool     s_dirty[COCO3_PANEL_H];
+static int      s_shown = -1;   /* the pool's frame on the panel          */
+static uint32_t s_next_poll;    /* the guest's keyboard                   */
+
+/* What a screenshot came to, on a row of text_line's below the picture,
+ * and until when. The guest runs on behind it. */
+#define NOTE_ROW 24u
+#define NOTE_US  2000000u
+static bool     s_note;
+static uint32_t s_note_until;
 
 /* ---- the missing-ROM page ---------------------------------------------- */
 
@@ -101,6 +111,60 @@ static unsigned present(const video_frame_t *f) {
     return n;
 }
 
+/* A frame of the pool's onto the panel. */
+static void show(int i) {
+    uint32_t ts = time_us_32();
+    if (g_view != s_panel.view) panel_set_view(&s_panel, g_view);
+    /* The monitor: `set` is this core's while the menu is up, and
+     * nobody's to change after (handoff.h). */
+    panel_set_video(&s_panel, g_ui.set.composite != 0u, g_ui.set.artefacts,
+                    g_ui.set.artefact_red != 0u);
+#if PICO_COCO3_PRESENT
+    unsigned rows = present(&g_pool.buf[i]);
+#else
+    /* The control (design.md §6 M5): frames taken and not shown, so
+     * core 0's load can be told from the presenter's. */
+    unsigned rows = 0;
+    (void)present;
+#endif
+    s_shown = i;
+    uint32_t us = time_us_32() - ts;
+    g_c1.presents++;
+    g_c1.rows += rows;
+    g_c1.busy_us += us;
+    g_c1.last_us = us;
+    if (us > g_c1.max_us) g_c1.max_us = us;
+}
+
+/* The keyboard, when it is due. One poll is an I2C transaction of ~4.8 ms
+ * (hardware-notes.md §6.1; CoCo §11.1); it also feeds the stock MCU's
+ * 2.5 s bus watchdog. */
+static void poll_keys(void) {
+    uint32_t now = time_us_32();
+    if ((int32_t)(now - s_next_poll) < 0) return;
+    s_next_poll = now + kbd_guest_poll_us();
+    g_c1.key_events += g_boot.report.state == ROMS_FOUND ? kbd_poll_guest() : kbd_poll();
+    uint32_t us = time_us_32() - now;
+    if (us > g_c1.poll_max_us) g_c1.poll_max_us = us;
+    g_c1.poll_us += us;
+    g_c1.polls++;
+}
+
+/* The guest's last whole field, shown first if it is still waiting, to
+ * the card (shotio.h). Keys pressed meanwhile are the guest's; the UART's,
+ * which core 0 sends for a menu, are nobody's. */
+static void take_shot(void) {
+    int i = pool_take();
+    if (i >= 0) show(i);
+    if (s_shown < 0) return;
+    const char *said = shotio_take(&s_panel, &g_pool.buf[s_shown], s_row, poll_keys);
+    text_line(NOTE_ROW, said, 0xFFFFu, 0x001Fu);
+    s_note = true;
+    s_note_until = time_us_32() + NOTE_US;
+    uint8_t st, c;
+    while (kbd_pop_uart(&st, &c)) { }
+}
+
 /* The settings' backlight, or the panel's own where they leave it
  * (settings.h): register values step by 16, 16-240 (hardware-notes.md
  * §6). */
@@ -113,9 +177,10 @@ static void apply_backlight(settings_t *st) {
     }
 }
 
-/* The guest parked for the menu or pause (handoff.h): the machine and the
- * keyboard are core 1's until PARK_NONE goes back; then the guest's
- * picture is drawn again whole. */
+/* The guest parked for the menu, pause or a screenshot (handoff.h): the
+ * machine and the keyboard are core 1's until PARK_NONE goes back; then
+ * the guest's picture is drawn again whole, but after a screenshot, which
+ * leaves it there. */
 static void serve_park(void) {
     uint8_t why = g_park.why;
     if (why == PARK_NONE) return;
@@ -134,12 +199,14 @@ static void serve_park(void) {
         g_ui.power = true;
     } else if (why == PARK_MENU) {
         menu_run(m, g_park.page, g_park.alt);
+    } else if (why == PARK_SHOT) {
+        take_shot();
     } else {
         bool alt;
         int page = pause_run(g_park.alt, &alt);
         if (page >= 0) menu_run(m, (unsigned)page, alt);
     }
-    panel_invalidate(&s_panel);
+    if (why != PARK_SHOT) panel_invalidate(&s_panel);
     kbd_handoff();
     __dmb();
     g_park.why = PARK_NONE;
@@ -198,34 +265,16 @@ void core1_main(void) {
     __dmb();
     g_c1.ready = true;
 
-    uint32_t next_poll = time_us_32();
+    s_next_poll = time_us_32();
     for (;;) {
         int i = pool_take();
-        if (i >= 0) {
-            uint32_t ts = time_us_32();
-            if (g_view != s_panel.view) panel_set_view(&s_panel, g_view);
-            /* The monitor: `set` is this core's while the menu is up, and
-             * nobody's to change after (handoff.h). */
-            panel_set_video(&s_panel, g_ui.set.composite != 0u, g_ui.set.artefacts,
-                            g_ui.set.artefact_red != 0u);
-#if PICO_COCO3_PRESENT
-            unsigned rows = present(&g_pool.buf[i]);
-#else
-            /* The control (design.md §6 M5): frames taken and given back
-             * unseen, so core 0's load can be told from the presenter's. */
-            unsigned rows = 0;
-            (void)present;
-#endif
-            pool_release(i);
-            uint32_t us = time_us_32() - ts;
-            g_c1.presents++;
-            g_c1.rows += rows;
-            g_c1.busy_us += us;
-            g_c1.last_us = us;
-            if (us > g_c1.max_us) g_c1.max_us = us;
-        }
+        if (i >= 0) show(i);
 
         serve_park();
+        if (s_note && (int32_t)(time_us_32() - s_note_until) >= 0) {
+            s_note = false;
+            panel_invalidate(&s_panel);
+        }
         /* The disks' changes back to the card once the drives are quiet
          * (dskio.h). After serve_park, on the same core: never while the
          * menu, which serve_park runs, has the card. */
@@ -236,18 +285,7 @@ void core1_main(void) {
         log_pump();
         serial_pump();
 
-        /* One poll is an I2C transaction of ~4.8 ms (hardware-notes.md
-         * §6.1; CoCo §11.1); it also feeds the stock MCU's 2.5 s bus
-         * watchdog. */
-        uint32_t now = time_us_32();
-        if ((int32_t)(now - next_poll) >= 0) {
-            next_poll = now + kbd_guest_poll_us();
-            g_c1.key_events += g_boot.report.state == ROMS_FOUND ? kbd_poll_guest() : kbd_poll();
-            uint32_t us = time_us_32() - now;
-            if (us > g_c1.poll_max_us) g_c1.poll_max_us = us;
-            g_c1.poll_us += us;
-            g_c1.polls++;
-        }
+        poll_keys();
 
         if (i < 0) busy_wait_us_32(20);
     }

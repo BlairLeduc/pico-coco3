@@ -1550,7 +1550,7 @@ static void draw_help(void) {
         { "F4",     "Setup" },
         { "F5",     "Machine" },
         { "F8",     "Snapshots" },
-        { "F9",     "Screenshot (not yet)" },
+        { "F9",     "Screenshot" },
         { "F10",    "About" },
         { "", "" },
         { "Alt+M",  "Menu", "Ctrl+F3" },

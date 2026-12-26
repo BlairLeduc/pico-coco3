@@ -36,8 +36,10 @@ void handoff_init(void);
 
 int  pool_claim(void);          /* core 0: a frame to fill, or -1 */
 void pool_publish(int i);       /* core 0: it is whole            */
-int  pool_take(void);           /* core 1: the newest whole, or -1 */
-void pool_release(int i);       /* core 1: shown                  */
+/* Core 1: the newest whole, or -1. It is core 1's until the next one is
+ * taken, so that a screenshot has what the panel shows (core1.c); that
+ * leaves core 0 a frame at each claim after a publish. */
+int  pool_take(void);
 
 /* Core 1's, read by core 0. */
 typedef struct {
@@ -119,6 +121,7 @@ extern ui_t g_ui;
 #define PARK_PAUSE 2u   /* Alt+P                                       */
 #define PARK_POWER 3u   /* Alt+O: the settings' cartridges read in, then
                            off and on (design.md §6 M13)              */
+#define PARK_SHOT  4u   /* F9: a screenshot to the card (shotio.h)     */
 typedef struct {
     struct coco3_s  *m;
     unsigned         page;   /* KM_PAGE_ (keymatrix.h)                 */

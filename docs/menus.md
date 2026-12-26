@@ -15,6 +15,12 @@ F4 - SETUP             F9 - Screenshot
 F5 - MACHINE           F10 - ABOUT
 ```
 
+F9 (Shift+F4) saves the CoCo 3's screen to
+`/coco/shots/SHOTnnnn.BMP`, and says so at the
+foot of the panel for two seconds. It does
+nothing in a menu, and in pause it resumes,
+as other keys do.
+
 F1, F2 and Esc (BREAK) go to the guest, with
 Shift, Ctrl and Alt too, on either keyboard firmware. Alt
 with F3, F4 or F5 does nothing.

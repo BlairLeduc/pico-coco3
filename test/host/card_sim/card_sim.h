@@ -29,6 +29,7 @@ typedef struct {
     bool     out;         /* the card is not in its slot                */
     unsigned fail;        /* this many transfers fail, the volume with
                              them until it is mounted again             */
+    bool     full;        /* no room: writes take nothing, without error */
     unsigned mounts;
     unsigned got;         /* bytes read from its files                  */
     unsigned us;          /* time_us_32's                               */

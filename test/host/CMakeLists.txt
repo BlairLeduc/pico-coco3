@@ -99,6 +99,12 @@ add_executable(test_sdc test_sdc.c)
 target_link_libraries(test_sdc PRIVATE card_sim)
 target_compile_options(test_sdc PRIVATE ${PICO_COCO3_WARNINGS})
 add_test(NAME test_sdc COMMAND test_sdc)
+# Screenshots (design.md §6), by the port's own file on the same card.
+add_executable(test_shot test_shot.c ${PROJECT_SOURCE_DIR}/src/port/shotio.c)
+target_link_libraries(test_shot PRIVATE card_sim)
+target_include_directories(test_shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_shot PRIVATE ${PICO_COCO3_WARNINGS})
+add_test(NAME test_shot COMMAND test_shot)
 # The Games Master Cartridge (design.md §6 M22), its ROMs off the same card.
 add_executable(test_gmc test_gmc.c)
 target_link_libraries(test_gmc PRIVATE card_sim)

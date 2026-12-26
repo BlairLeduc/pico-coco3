@@ -266,8 +266,8 @@ static uint32_t park(coco3_t *m, uint8_t why, unsigned page, bool alt) {
  * (CoCo §14): the menu and pause park the guest; Alt+K is the reset
  * button; Alt+O switches it off and on, with the settings' RAM, CPU and
  * cartridges, as the menu's Hard reset does, parked while core 1 reads
- * the cartridges in; Alt+V steps the 640-wide view. Returns
- * the park, or PARK_NONE. */
+ * the cartridges in; Alt+V steps the 640-wide view; F9 parks it while
+ * core 1 saves a screenshot. Returns the park, or PARK_NONE. */
 static uint8_t requests(keymatrix_t *k, coco3_t *m) {
     uint8_t why = PARK_NONE;
     if (k->power_request) {
@@ -283,8 +283,9 @@ static uint8_t requests(keymatrix_t *k, coco3_t *m) {
         why = PARK_MENU;
     } else if (k->pause_request && why == PARK_NONE) {
         why = PARK_PAUSE;
+    } else if (k->shot_request && why == PARK_NONE) {
+        why = PARK_SHOT;
     }
-    if (k->shot_request) log_printf("  keys         : screenshots are not in this firmware\n");
     k->reset_request = k->menu_request = k->pause_request = false;
     k->power_request = k->shot_request = false;
     return why;
@@ -520,7 +521,8 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
         /* The menu or pause, between two fields; then what it changed,
          * and an Alt+O's power. Guest time does not pass, so the
          * measuring window and any timer schedule start again from now,
-         * and the keys from none held: theirs were not the guest's. */
+         * and the keys from none held: theirs were not the guest's. A
+         * screenshot's are, and it changes nothing. */
         if (why != PARK_NONE || g_ui.power) {
             AT(AUDIO_AT_PARK);
 #if PICO_COCO3_LOAD
@@ -528,19 +530,22 @@ void core0_run(coco3_t *m, keymatrix_t *k) {
 #endif
             uint32_t parked = why != PARK_NONE ? park(m, why, page, alt) : 0u;
             AT(AUDIO_AT_APPLY);
-            keymatrix_init(k);
-            if (apply_ui(m, k)) {
-                ok_seen = false;
-                power_on_us = time_us_32();
-                coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
+            if (why != PARK_SHOT) {
+                keymatrix_init(k);
+                if (apply_ui(m, k)) {
+                    ok_seen = false;
+                    power_on_us = time_us_32();
+                    coco3_set_frame(m, fi >= 0 ? &g_pool.buf[fi] : NULL);
+                }
+                /* The keys held now, before the field that starts a reset
+                 * (kbd_handoff); a power-on has just let go the machine's. */
+                kbd_feed_guest(k);
+                keymatrix_field(k, m);
             }
-            /* The keys held now, before the field that starts a reset
-             * (kbd_handoff); a power-on has just let go the machine's. */
-            kbd_feed_guest(k);
-            keymatrix_field(k, m);
             if (why != PARK_NONE)
                 log_printf("  park         : %s, %lu us\n", why == PARK_MENU    ? "the menu"
                                                          : why == PARK_POWER ? "the cartridges read"
+                                                         : why == PARK_SHOT  ? "a screenshot"
                                                                              : "pause",
                            (unsigned long)parked);
             window_start(&hb, m, late);

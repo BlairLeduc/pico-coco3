@@ -4,6 +4,36 @@ What each milestone verified, on which board, on what date, and what was
 not checked, newest first. `design.md` §6 holds the order of work; this
 file keeps the record (EL §14.3).
 
+## Screenshots
+
+On branch `t3/save-screenshots`, 2026-12-25. **Done: checked on the
+host, and by the owner on the PicoCalc.** Asked for by the owner. F9 (Shift+F4)
+saves the guest's screen to `/coco/shots/SHOTnnnn.BMP`. `design.md` §6 has
+its shape, and why it is not the panel's picture.
+
+- `test_shot` runs the port's own `shotio.c` on the host's card and reads
+  the files back with a BMP reader of its own. In RGB every pixel is the
+  GIME's, 640×225 in four colours; in composite, 18 settings of artefacts,
+  phase, BPI and MOCH are each the panel's picture. It holds the numbering
+  and the failures: no card, a full one, an error half way, and SHOT9999.
+- Nineteen bugs were planted one at a time. `test_shot` caught 18; the
+  other, MOCH's greys in `panel.c`, changes both pictures alike, and
+  `test_composite` catches it.
+- Pictures were looked at, opened by macOS: BASIC in 80 columns in RGB and
+  in 32 on a composite monitor, from the real ROM, and artefacts from the
+  test's own.
+- `panel.c` was parted so that both pictures are drawn from the same lines;
+  `test_composite_oracle` and `test_video_oracle` pass on XRoar 1.13.
+- The firmware links in all three builds and with the presenter off. The
+  development build has 6,620 bytes of SRAM free, 888 fewer than before.
+- The owner ran the release build, `v1.9-1-g76b860e-dirty`, on the PicoCalc
+  and reports that it works, that the screenshots look good, and that
+  Pac-Man, whose margin of speed is thin, had no problems.
+
+Not measured on the device: how long the guest stops, about a second by
+HW §7.1, and the load and frames dropped, now that core 1 keeps a frame.
+A full card and a composite monitor's picture were checked on the host only.
+
 ## v1.9: the GIME's row faults
 
 On `main` at 23c19cb, 2026-12-25. **Done: released as v1.9, and the owner

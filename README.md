@@ -103,6 +103,12 @@ F1 and F2 go to the emulated CoCo 3, with Shift, Ctrl and Alt too. Use
 F3 for **Disks**, F4 for **Setup** and F5 for **Machine**. Shift+F3
 opens **Snapshots** and Shift+F5 opens **About**.
 
+Shift+F4 saves a screenshot to `/coco/shots/` on the card, as
+`SHOT0001.BMP` and up. The CoCo 3 stops for about a second while the card
+takes it, and a line at the foot of the screen says where it went. The
+picture is 640×480 in the colours of the monitor you have set. It works
+while the CoCo 3 is running, not in the menus or while paused.
+
 | Action | Stock keyboard firmware | PKB2 firmware |
 | --- | --- | --- |
 | Main menu | Alt+M | Ctrl+F3 |
